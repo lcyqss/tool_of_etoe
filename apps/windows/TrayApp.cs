@@ -19,10 +19,17 @@ public sealed class TrayApp : ApplicationContext
     private readonly TaskPanel _panel;
     private bool _syncing;
     private int _ticks;
+    private Point _hoverAt;
+    private DateTime _suppressUntil = DateTime.MinValue;
+    private ToolStripMenuItem? _hoverItem;
 
     public TrayApp()
     {
         _state = AppState.Load();
+
+        // 先建面板：菜单项的回调里会用到它
+        _panel = new TaskPanel(GetPanelItems, CompleteFromPanel, () => ToastHandler.OpenToday(_state.Server));
+        _panel.Hidden += (_, _) => _suppressUntil = DateTime.Now.AddMilliseconds(1500);
 
         var menu = new ContextMenuStrip();
         menu.Items.Add("打开今日", null, (_, _) => ToastHandler.OpenToday(_state.Server));
@@ -31,6 +38,16 @@ public sealed class TrayApp : ApplicationContext
         var auto = new ToolStripMenuItem("开机自启") { CheckOnClick = true, Checked = Autostart.IsEnabled() };
         auto.CheckedChanged += (_, _) => Autostart.Set(auto.Checked);
         menu.Items.Add(auto);
+
+        var hoverItem = new ToolStripMenuItem("悬停显示面板") { CheckOnClick = true, Checked = _state.HoverPanel };
+        hoverItem.CheckedChanged += (_, _) =>
+        {
+            _state.HoverPanel = hoverItem.Checked;
+            _state.Save();
+            if (!hoverItem.Checked) _panel.HidePanel();
+        };
+        menu.Items.Add(hoverItem);
+        _hoverItem = hoverItem;
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("退出", null, (_, _) => Quit());
 
@@ -43,17 +60,24 @@ public sealed class TrayApp : ApplicationContext
         };
         _tray.DoubleClick += (_, _) => ToastHandler.OpenToday(_state.Server);
 
-        // 悬浮小面板：鼠标停在图标上 260ms 弹出，左键点击立刻弹出
-        _panel = new TaskPanel(GetPanelItems, CompleteFromPanel, () => ToastHandler.OpenToday(_state.Server));
-        _hoverTimer = new System.Windows.Forms.Timer { Interval = 260 };
+        // 悬浮小面板：停在图标上 500ms 才弹，左键点击立刻弹
+
+        _hoverTimer = new System.Windows.Forms.Timer { Interval = 500 };
         _hoverTimer.Tick += (_, _) =>
         {
             _hoverTimer.Stop();
-            ShowPanel();
+            if (!_state.HoverPanel) return;
+            if (DateTime.Now < _suppressUntil) return;
+            // 鼠标必须还停在原处、且还在托盘区域，否则视为"只是路过"
+            if (Cursor.Position != _hoverAt) return;
+            if (!InTrayArea(Cursor.Position)) return;
+            if (!_panel.Visible) ShowPanel();
         };
         _tray.MouseMove += (_, _) =>
         {
-            if (!_panel.Visible && !_hoverTimer.Enabled) _hoverTimer.Start();
+            if (_panel.Visible || !_state.HoverPanel) return;
+            _hoverAt = Cursor.Position;
+            if (!_hoverTimer.Enabled) _hoverTimer.Start();
         };
         _tray.MouseClick += (_, e) =>
         {
@@ -135,6 +159,16 @@ public sealed class TrayApp : ApplicationContext
         CheckDue();
         // 30 秒一跳，30 跳 ≈ 15 分钟同步一次
         if (++_ticks % 30 == 0) _ = SyncAsync();
+    }
+
+    /// <summary>光标是否还在托盘的条状区域里（只处理底部任务栏；其它布局放行）</summary>
+    private static bool InTrayArea(Point p)
+    {
+        var scr = Screen.FromPoint(p);
+        var b = scr.Bounds;
+        var wa = scr.WorkingArea;
+        if (wa.Bottom >= b.Bottom) return true;
+        return p.Y >= wa.Bottom - 6 && p.X >= b.Right - 320;
     }
 
     // ---------- 悬浮面板 ----------

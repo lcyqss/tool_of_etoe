@@ -49,6 +49,9 @@ public sealed class AppState
     public HashSet<string> Fired { get; set; } = new();
     public DateTimeOffset LastSync { get; set; }
 
+    /// <summary>鼠标悬停是否弹出面板（关掉后只能左键点开）</summary>
+    public bool HoverPanel { get; set; } = true;
+
     private static readonly string Dir = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "eToe");
     private static readonly string FilePath = Path.Combine(Dir, "state.json");

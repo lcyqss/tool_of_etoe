@@ -90,8 +90,13 @@ public sealed class TaskPanel : Form
     public void HidePanel()
     {
         _hideTimer.Stop();
+        if (!Visible) return;
         Hide();
+        Hidden?.Invoke(this, EventArgs.Empty);
     }
+
+    /// <summary>面板被收起时触发（用于设置冷却时间）</summary>
+    public event EventHandler? Hidden;
 
     private void CheckMouseLeave()
     {
