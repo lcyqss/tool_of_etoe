@@ -9,13 +9,27 @@ import {
   type ReactNode,
 } from "react";
 import type { AppState, Instance, Row, Settings, Task } from "./types";
-import { makeSeed } from "./data/seed";
-import { addDays, atTime, todayKey } from "./lib/date";
-import { rebuildInstances, toRows } from "./lib/recurrence";
+import { todayKey } from "./lib/date";
+import { toRows } from "./lib/recurrence";
+import { ApiError, api, instanceFromApi, taskFromApi, toPayload } from "./lib/api";
 
-const KEY = "etoe.proto.v1";
-const BACK = 10;
-const AHEAD = 14;
+const EMPTY_STATE: AppState = {
+  projects: [],
+  tasks: [],
+  instances: [],
+  settings: {
+    quietHours: { enabled: true, from: "23:00", to: "07:30" },
+    digestMorning: { enabled: true, time: "07:30" },
+    digestEvening: { enabled: true, time: "21:30" },
+    allDayRemindAt: "09:00",
+    muteUntil: null,
+  },
+  devices: [],
+  planVersion: 0,
+  lastSyncedAt: "",
+};
+
+type Status = "loading" | "anon" | "ready" | "error";
 
 interface ToastState {
   msg: string;
@@ -23,57 +37,42 @@ interface ToastState {
 }
 
 interface StoreValue {
+  status: Status;
+  initialized: boolean;
+  error: string;
   state: AppState;
   today: string;
   rows: Row[];
   toast: ToastState | null;
   notify: (msg: string, action?: ToastState["action"]) => void;
   dismiss: () => void;
-  toggle: (id: string) => void;
-  skip: (id: string) => void;
-  snooze: (id: string, minutes: number) => void;
-  postpone: (id: string) => void;
-  abandon: (id: string) => void;
-  saveTask: (task: Task) => void;
-  archiveTask: (id: string) => void;
-  restoreTask: (id: string) => void;
-  addProject: (name: string, color: string) => void;
+  login: (username: string, password: string) => Promise<void>;
+  setup: (username: string, password: string) => Promise<void>;
+  logout: () => Promise<void>;
+  retry: () => void;
+  reload: () => Promise<void>;
+  toggle: (id: number) => void;
+  skip: (id: number) => void;
+  snooze: (id: number, minutes: number) => void;
+  postpone: (id: number) => void;
+  abandon: (id: number) => void;
+  saveTask: (task: Task, opts?: { effectiveFrom?: "today" | "tomorrow" }) => Promise<void>;
+  archiveTask: (id: number) => Promise<void>;
+  restoreTask: (id: number) => Promise<void>;
+  addProject: (name: string, color: string) => Promise<void>;
   updateSettings: (patch: Partial<Settings>) => void;
-  resetDemo: () => void;
 }
 
 const Ctx = createContext<StoreValue | null>(null);
 
-function rehydrate(state: AppState): AppState {
-  const today = todayKey();
-  return {
-    ...state,
-    instances: rebuildInstances(state.tasks, state.instances, addDays(today, -BACK), addDays(today, AHEAD)),
-  };
-}
-
-function load(): AppState {
-  try {
-    const raw = localStorage.getItem(KEY);
-    if (raw) return rehydrate(JSON.parse(raw) as AppState);
-  } catch {
-    /* 坏数据就当第一次打开 */
-  }
-  return makeSeed();
-}
-
-let seq = 0;
-const newId = () => `t-${Date.now().toString(36)}-${seq++}`;
-
 export function StoreProvider({ children }: { children: ReactNode }) {
-  const [state, setState] = useState<AppState>(load);
+  const [state, setState] = useState<AppState>(EMPTY_STATE);
+  const [status, setStatus] = useState<Status>("loading");
+  const [initialized, setInitialized] = useState(true);
+  const [error, setError] = useState("");
   const [toast, setToast] = useState<ToastState | null>(null);
   const timer = useRef<number | undefined>(undefined);
   const today = todayKey();
-
-  useEffect(() => {
-    localStorage.setItem(KEY, JSON.stringify(state));
-  }, [state]);
 
   const notify = useCallback((msg: string, action?: ToastState["action"]) => {
     setToast({ msg, action });
@@ -86,210 +85,271 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setToast(null);
   }, []);
 
-  const commit = useCallback((fn: (s: AppState) => AppState) => {
-    setState((s) => {
-      const next = fn(s);
-      return { ...next, planVersion: next.planVersion + 1, lastSyncedAt: new Date().toISOString() };
+  const loadAll = useCallback(async () => {
+    const [projects, active, archived, instances, me] = await Promise.all([
+      api.projects(),
+      api.tasks("active"),
+      api.tasks("archived"),
+      api.instances(),
+      api.me(),
+    ]);
+    setState({
+      projects: projects.map((p) => ({ id: p.id, name: p.name, color: p.color, icon: p.icon ?? undefined })),
+      tasks: [...active, ...archived].map(taskFromApi),
+      instances: instances.items.map(instanceFromApi),
+      settings: me.settings,
+      devices: [],
+      planVersion: instances.planVersion,
+      lastSyncedAt: new Date().toISOString(),
     });
+    setStatus("ready");
   }, []);
 
-  const rebuild = useCallback((s: AppState): AppState => {
-    const t = todayKey();
-    return {
-      ...s,
-      instances: rebuildInstances(s.tasks, s.instances, addDays(t, -BACK), addDays(t, AHEAD)),
-    };
-  }, []);
+  const boot = useCallback(async () => {
+    setStatus("loading");
+    setError("");
+    try {
+      const health = await api.health();
+      setInitialized(health.initialized);
+      if (!health.initialized) {
+        setStatus("anon");
+        return;
+      }
+      await loadAll();
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        setStatus("anon");
+        return;
+      }
+      setError(err instanceof Error ? err.message : "连不上服务器");
+      setStatus("error");
+    }
+  }, [loadAll]);
 
-  const patchInstance = useCallback(
-    (id: string, fn: (i: Instance) => Instance) => {
-      setState((s) => ({
-        ...s,
-        instances: s.instances.map((i) => (i.id === id ? fn(i) : i)),
-      }));
+  useEffect(() => {
+    void boot();
+  }, [boot]);
+
+  const retry = useCallback(() => {
+    void boot();
+  }, [boot]);
+
+  const reload = useCallback(async () => {
+    try {
+      await loadAll();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "同步失败");
+    }
+  }, [loadAll, notify]);
+
+  const login = useCallback(
+    async (username: string, password: string) => {
+      await api.login(username, password);
+      await loadAll();
     },
-    [],
+    [loadAll],
+  );
+
+  const setup = useCallback(
+    async (username: string, password: string) => {
+      await api.setup(username, password);
+      setInitialized(true);
+      await loadAll();
+    },
+    [loadAll],
+  );
+
+  const logout = useCallback(async () => {
+    try {
+      await api.logout();
+    } finally {
+      setState(EMPTY_STATE);
+      setStatus("anon");
+    }
+  }, []);
+
+  const patchLocal = useCallback((id: number, patch: Partial<Instance>) => {
+    setState((s) => ({ ...s, instances: s.instances.map((i) => (i.id === id ? { ...i, ...patch } : i)) }));
+  }, []);
+
+  const setDone = useCallback(
+    (id: number, done: boolean) => {
+      patchLocal(id, {
+        status: done ? "done" : "pending",
+        doneAt: done ? new Date().toISOString() : undefined,
+        doneBy: done ? "web" : undefined,
+      });
+      api.instanceAction(id, done ? "done" : "undone", { by: "web" }).catch((err: Error) => {
+        notify(err.message);
+        void reload();
+      });
+    },
+    [patchLocal, notify, reload],
   );
 
   const toggle = useCallback(
-    (id: string) => {
+    (id: number) => {
       const inst = state.instances.find((i) => i.id === id);
       if (!inst) return;
       const wasDone = inst.status === "done";
-      commit((s) => ({
-        ...s,
-        instances: s.instances.map((i) =>
-          i.id === id
-            ? {
-                ...i,
-                status: wasDone ? "pending" : "done",
-                doneAt: wasDone ? undefined : new Date().toISOString(),
-                doneBy: wasDone ? undefined : "web",
-              }
-            : i,
-        ),
-      }));
-      notify(wasDone ? "已恢复" : "已完成", {
-        label: "撤销",
-        run: () =>
-          setState((s) => ({
-            ...s,
-            instances: s.instances.map((i) =>
-              i.id === id ? { ...i, status: wasDone ? "done" : "pending", doneAt: wasDone ? new Date().toISOString() : undefined } : i,
-            ),
-          })),
+      setDone(id, !wasDone);
+      notify(wasDone ? "已恢复" : "已完成", { label: "撤销", run: () => setDone(id, wasDone) });
+    },
+    [state.instances, setDone, notify],
+  );
+
+  const setSkipped = useCallback(
+    (id: number, skipped: boolean) => {
+      patchLocal(id, { status: skipped ? "skipped" : "pending", skipReason: skipped ? "user" : undefined });
+      api.instanceAction(id, skipped ? "skip" : "undone").catch((err: Error) => {
+        notify(err.message);
+        void reload();
       });
     },
-    [state.instances, commit, notify],
+    [patchLocal, notify, reload],
   );
 
   const skip = useCallback(
-    (id: string) => {
-      commit((s) => ({
-        ...s,
-        instances: s.instances.map((i) =>
-          i.id === id ? { ...i, status: "skipped", skipReason: "user", doneAt: new Date().toISOString() } : i,
-        ),
-      }));
-      notify("今天不做了", {
-        label: "撤销",
-        run: () => patchInstance(id, (i) => ({ ...i, status: "pending", skipReason: undefined, doneAt: undefined })),
-      });
+    (id: number) => {
+      setSkipped(id, true);
+      notify("今天不做了", { label: "撤销", run: () => setSkipped(id, false) });
     },
-    [commit, notify, patchInstance],
+    [setSkipped, notify],
   );
 
   const snooze = useCallback(
-    (id: string, minutes: number) => {
-      const until = new Date(Date.now() + minutes * 60_000).toISOString();
-      commit((s) => ({
-        ...s,
-        instances: s.instances.map((i) => (i.id === id ? { ...i, snoozeUntil: until } : i)),
-      }));
-      notify(`${minutes} 分钟后再提醒`);
+    (id: number, minutes: number) => {
+      api
+        .instanceAction(id, "snooze", { minutes })
+        .then((inst) => {
+          patchLocal(id, { snoozeUntil: inst.snoozeUntil, snoozeCount: inst.snoozeCount });
+          notify(`${minutes} 分钟后再提醒`);
+        })
+        .catch((err: Error) => notify(err.message));
     },
-    [commit, notify],
+    [patchLocal, notify],
   );
 
   const postpone = useCallback(
-    (id: string) => {
-      const inst = state.instances.find((i) => i.id === id);
-      if (!inst) return;
-      const task = state.tasks.find((t) => t.id === inst.taskId);
-      if (!task) return;
-      const time = task.dueTime ?? task.remindAt;
-      const newId = `${task.id}@${today}`;
-      commit((s) => ({
-        ...s,
-        instances: [
-          ...s.instances.filter((i) => i.id !== id && i.id !== newId),
-          {
-            ...inst,
-            id: newId,
-            dueDate: today,
-            dueAt: atTime(today, time),
-            status: "pending" as const,
-            promptedAt: new Date().toISOString(),
-          },
-        ],
-      }));
-      notify("已顺延到今天");
+    (id: number) => {
+      api
+        .patchInstance(id, { dueDate: today })
+        .then(() => {
+          notify("已顺延到今天");
+          return reload();
+        })
+        .catch((err: Error) => notify(err.message));
     },
-    [state.instances, state.tasks, today, commit, notify],
+    [today, notify, reload],
   );
 
   const abandon = useCallback(
-    (id: string) => {
-      commit((s) => ({
-        ...s,
-        instances: s.instances.map((i) =>
-          i.id === id
-            ? { ...i, status: "skipped", skipReason: "abandoned", promptedAt: new Date().toISOString() }
-            : i,
-        ),
-      }));
-      notify("已放弃这条");
+    (id: number) => {
+      api
+        .instanceAction(id, "skip", { reason: "abandoned" })
+        .then(() => {
+          patchLocal(id, { status: "skipped", skipReason: "abandoned", promptedAt: new Date().toISOString() });
+          notify("已放弃这条");
+        })
+        .catch((err: Error) => notify(err.message));
     },
-    [commit, notify],
+    [patchLocal, notify],
   );
 
   const saveTask = useCallback(
-    (task: Task) => {
-      commit((s) => {
-        const exists = s.tasks.some((t) => t.id === task.id);
-        const tasks = exists ? s.tasks.map((t) => (t.id === task.id ? task : t)) : [...s.tasks, task];
-        return rebuild({ ...s, tasks });
-      });
-      notify("已保存");
+    async (task: Task, opts?: { effectiveFrom?: "today" | "tomorrow" }) => {
+      const payload = toPayload(task);
+      try {
+        if (task.id < 0) {
+          await api.createTask(payload);
+        } else {
+          await api.updateTask(task.id, { ...payload, effectiveFrom: opts?.effectiveFrom ?? "today" });
+        }
+        await loadAll();
+        notify("已保存");
+      } catch (err) {
+        notify(err instanceof Error ? err.message : "保存失败");
+        throw err;
+      }
     },
-    [commit, notify, rebuild],
+    [loadAll, notify],
   );
 
   const archiveTask = useCallback(
-    (id: string) => {
-      commit((s) =>
-        rebuild({
-          ...s,
-          tasks: s.tasks.map((t) =>
-            t.id === id ? { ...t, status: "archived", deletedAt: new Date().toISOString() } : t,
-          ),
-          instances: s.instances.filter((i) => !(i.taskId === id && i.status === "pending")),
-        }),
-      );
-      notify("已移到归档");
+    async (id: number) => {
+      try {
+        await api.deleteTask(id);
+        await loadAll();
+        notify("已移到归档", {
+          label: "撤销",
+          run: () => {
+            api
+              .restoreTask(id)
+              .then(loadAll)
+              .catch((err: Error) => notify(err.message));
+          },
+        });
+      } catch (err) {
+        notify(err instanceof Error ? err.message : "删除失败");
+      }
     },
-    [commit, notify, rebuild],
+    [loadAll, notify],
   );
 
   const restoreTask = useCallback(
-    (id: string) => {
-      commit((s) =>
-        rebuild({
-          ...s,
-          tasks: s.tasks.map((t) =>
-            t.id === id ? { ...t, status: "active", deletedAt: null, effectiveFrom: todayKey() } : t,
-          ),
-        }),
-      );
-      notify("已恢复");
+    async (id: number) => {
+      try {
+        await api.restoreTask(id);
+        await loadAll();
+        notify("已恢复");
+      } catch (err) {
+        notify(err instanceof Error ? err.message : "恢复失败");
+      }
     },
-    [commit, notify, rebuild],
+    [loadAll, notify],
   );
 
   const addProject = useCallback(
-    (name: string, color: string) => {
-      const id = `p-${Date.now().toString(36)}`;
-      commit((s) => ({ ...s, projects: [...s.projects, { id, name, color }] }));
-      notify(`已创建项目「${name}」`);
+    async (name: string, color: string) => {
+      try {
+        await api.createProject(name, color);
+        await loadAll();
+        notify(`已创建项目「${name}」`);
+      } catch (err) {
+        notify(err instanceof Error ? err.message : "创建失败");
+      }
     },
-    [commit, notify],
+    [loadAll, notify],
   );
 
   const updateSettings = useCallback(
     (patch: Partial<Settings>) => {
-      commit((s) => ({ ...s, settings: { ...s.settings, ...patch } }));
+      setState((s) => ({ ...s, settings: { ...s.settings, ...patch } }));
+      api.patchSettings(patch).catch((err: Error) => {
+        notify(err.message);
+        void reload();
+      });
     },
-    [commit],
+    [notify, reload],
   );
 
-  const resetDemo = useCallback(() => {
-    const seed = makeSeed();
-    setState(seed);
-    notify("演示数据已重置");
-  }, [notify]);
-
-  const rows = useMemo(
-    () => toRows(state.instances, state.tasks, state.projects),
-    [state.instances, state.tasks, state.projects],
-  );
+  const rows = useMemo(() => toRows(state.instances, state.tasks, state.projects), [state]);
 
   const value: StoreValue = {
+    status,
+    initialized,
+    error,
     state,
     today,
     rows,
     toast,
     notify,
     dismiss,
+    login,
+    setup,
+    logout,
+    retry,
+    reload,
     toggle,
     skip,
     snooze,
@@ -300,7 +360,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     restoreTask,
     addProject,
     updateSettings,
-    resetDemo,
   };
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
@@ -312,10 +371,11 @@ export function useStore(): StoreValue {
   return v;
 }
 
+let seq = 0;
 export function emptyTask(): Task {
   const today = todayKey();
   return {
-    id: newId(),
+    id: -Date.now() - seq++,
     title: "",
     projectId: null,
     notes: "",

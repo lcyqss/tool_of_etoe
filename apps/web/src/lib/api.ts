@@ -1,0 +1,236 @@
+import type { Instance, Project, Repeat, Settings, Task } from "../types";
+
+export class ApiError extends Error {
+  status: number;
+  code: string;
+  constructor(status: number, code: string, message: string) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const res = await fetch(`/api/v1${path}`, {
+    credentials: "include",
+    ...init,
+    headers: { "Content-Type": "application/json", ...(init.headers ?? {}) },
+  });
+  const text = await res.text();
+  const data = text ? JSON.parse(text) : null;
+  if (!res.ok) {
+    throw new ApiError(res.status, data?.error?.code ?? "ERROR", data?.error?.message ?? "请求失败");
+  }
+  return data as T;
+}
+
+export interface ApiUser {
+  id: number;
+  username: string;
+  timezone: string;
+}
+
+export interface ApiHealth {
+  ok: boolean;
+  version: string;
+  initialized: boolean;
+  planVersion: number;
+  lastTickAt: string;
+}
+
+export interface ApiRrule {
+  type: "daily" | "weekly" | "monthly";
+  interval?: number;
+  days?: number[];
+  day?: number;
+  until?: string;
+}
+
+export interface ApiTask {
+  id: number;
+  projectId: number | null;
+  title: string;
+  notes: string;
+  priority: 0 | 1 | 2;
+  tags: string[];
+  checklist: { text: string; done: boolean }[];
+  kind: "once" | "recurring";
+  startDate: string;
+  dueTime: string | null;
+  remindAt: string | null;
+  rrule: ApiRrule | null;
+  remindOffsets: number[];
+  remindMax: number;
+  status: "active" | "paused" | "archived";
+  version: number;
+  effectiveFrom: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ApiInstance {
+  id: number;
+  taskId: number;
+  dueDate: string;
+  dueAt: string;
+  status: "pending" | "done" | "skipped";
+  doneAt: string | null;
+  doneBy: string | null;
+  skipReason: string | null;
+  snoozeUntil: string | null;
+  snoozeCount: number;
+  remindCount: number;
+  promptedAt: string | null;
+  isOverridden: boolean;
+  title: string;
+  projectId: number | null;
+  projectName: string | null;
+  projectColor: string | null;
+  repeatLabel: string;
+}
+
+export interface ApiProject {
+  id: number;
+  name: string;
+  color: string;
+  icon: string | null;
+  sort: number;
+  taskCount: number;
+}
+
+/* ---------- 适配层：API 的 snake/rrule ↔ 界面的 Repeat ---------- */
+
+export function toRepeat(rrule: ApiRrule | null): Repeat {
+  if (!rrule) return { kind: "once" };
+  if (rrule.type === "daily") return { kind: "daily", interval: rrule.interval ?? 1 };
+  if (rrule.type === "weekly") return { kind: "weekly", days: [...(rrule.days ?? [])].sort((a, b) => a - b) };
+  return { kind: "monthly", day: rrule.day ?? 1 };
+}
+
+export function toRrule(repeat: Repeat): ApiRrule | null {
+  switch (repeat.kind) {
+    case "once":
+      return null;
+    case "daily":
+      return { type: "daily", interval: repeat.interval };
+    case "weekly":
+      return { type: "weekly", days: repeat.days };
+    case "monthly":
+      return { type: "monthly", day: repeat.day };
+  }
+}
+
+export function taskFromApi(t: ApiTask): Task {
+  return {
+    id: t.id,
+    title: t.title,
+    projectId: t.projectId,
+    notes: t.notes ?? "",
+    priority: t.priority,
+    tags: t.tags ?? [],
+    checklist: t.checklist ?? [],
+    repeat: toRepeat(t.rrule),
+    startDate: t.startDate,
+    dueTime: t.dueTime,
+    remindAt: t.remindAt ?? "09:00",
+    remindOffsets: t.remindOffsets ?? [0],
+    remindMax: t.remindMax,
+    status: t.status,
+    version: t.version,
+    effectiveFrom: t.effectiveFrom,
+    createdAt: t.createdAt,
+    deletedAt: t.status === "archived" ? t.updatedAt : null,
+  };
+}
+
+export function instanceFromApi(i: ApiInstance): Instance {
+  return {
+    id: i.id,
+    taskId: i.taskId,
+    dueDate: i.dueDate,
+    dueAt: i.dueAt,
+    status: i.status,
+    doneAt: i.doneAt ?? undefined,
+    doneBy: i.doneBy ?? undefined,
+    skipReason: i.skipReason ?? undefined,
+    snoozeUntil: i.snoozeUntil,
+    snoozeCount: i.snoozeCount,
+    remindCount: i.remindCount,
+    promptedAt: i.promptedAt,
+    isOverridden: i.isOverridden,
+  };
+}
+
+export interface TaskPayload {
+  title: string;
+  projectId: number | null;
+  notes: string;
+  priority: number;
+  tags: string[];
+  checklist: { text: string; done: boolean }[];
+  kind: "once" | "recurring";
+  startDate: string;
+  dueTime: string | null;
+  remindAt: string;
+  rrule: ApiRrule | null;
+  remindOffsets: number[];
+  remindMax: number;
+}
+
+export function toPayload(task: Task): TaskPayload {
+  return {
+    title: task.title,
+    projectId: task.projectId,
+    notes: task.notes ?? "",
+    priority: task.priority,
+    tags: task.tags,
+    checklist: task.checklist,
+    kind: task.repeat.kind === "once" ? "once" : "recurring",
+    startDate: task.startDate,
+    dueTime: task.dueTime,
+    remindAt: task.remindAt,
+    rrule: toRrule(task.repeat),
+    remindOffsets: task.remindOffsets,
+    remindMax: task.remindMax,
+  };
+}
+
+/* ---------- 接口 ---------- */
+
+export const api = {
+  health: () => request<ApiHealth>("/health"),
+
+  me: () => request<{ user: ApiUser; settings: Settings; planVersion: number; serverTime: string }>("/auth/me"),
+  login: (username: string, password: string) =>
+    request<{ user: ApiUser }>("/auth/login", { method: "POST", body: JSON.stringify({ username, password }) }),
+  setup: (username: string, password: string) =>
+    request<{ user: ApiUser }>("/auth/setup", { method: "POST", body: JSON.stringify({ username, password }) }),
+  logout: () => request<{ ok: true }>("/auth/logout", { method: "POST", body: "{}" }),
+
+  projects: () => request<ApiProject[]>("/projects"),
+  createProject: (name: string, color: string) =>
+    request<ApiProject>("/projects", { method: "POST", body: JSON.stringify({ name, color }) }),
+  deleteProject: (id: number) => request<{ ok: true }>(`/projects/${id}`, { method: "DELETE" }),
+
+  tasks: (status = "active") => request<ApiTask[]>(`/tasks?status=${status}`),
+  createTask: (payload: TaskPayload) =>
+    request<ApiTask & { generated: number }>("/tasks", { method: "POST", body: JSON.stringify(payload) }),
+  updateTask: (id: number, payload: Partial<TaskPayload> & { effectiveFrom?: "today" | "tomorrow" }) =>
+    request<ApiTask>(`/tasks/${id}`, { method: "PATCH", body: JSON.stringify(payload) }),
+  deleteTask: (id: number) => request<{ ok: true }>(`/tasks/${id}`, { method: "DELETE" }),
+  restoreTask: (id: number) => request<{ ok: true }>(`/tasks/${id}/restore`, { method: "POST", body: "{}" }),
+
+  instances: () =>
+    request<{ today: string; planVersion: number; items: ApiInstance[] }>("/instances"),
+
+  instanceAction: (id: number, action: "done" | "undone" | "skip" | "snooze", body: Record<string, unknown> = {}) =>
+    request<ApiInstance>(`/instances/${id}/${action}`, { method: "POST", body: JSON.stringify(body) }),
+  patchInstance: (id: number, body: { dueDate?: string; dueAt?: string }) =>
+    request<ApiInstance>(`/instances/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+
+  settings: () => request<Settings>("/settings"),
+  patchSettings: (patch: Partial<Settings>) =>
+    request<Settings>("/settings", { method: "PATCH", body: JSON.stringify(patch) }),
+};
+
+export type { Project, Settings };

@@ -181,10 +181,11 @@ export async function registerRoutes(app: FastifyInstance) {
     if (err instanceof ApiError) {
       return reply.status(err.status).send({ error: { code: err.code, message: err.message, field: err.field } });
     }
-    const status = (err as { statusCode?: number }).statusCode ?? 500;
+    const e = err as { statusCode?: number; code?: string; message?: string };
+    const status = e.statusCode ?? 500;
     if (status >= 400 && status < 500) {
       return reply.status(status).send({
-        error: { code: (err as { code?: string }).code ?? "BAD_REQUEST", message: err.message },
+        error: { code: e.code ?? "BAD_REQUEST", message: e.message ?? "请求有误" },
       });
     }
     req.log.error({ err }, "unhandled");

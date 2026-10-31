@@ -7,13 +7,14 @@ import { QuickAdd } from "./components/QuickAdd";
 import { NotifyPreview } from "./components/NotifyPreview";
 import { Toast } from "./components/Toast";
 import { Bell, Calendar, Chevron, Gear, Inbox, Phone, Plus, Search, X } from "./components/Icons";
+import { AuthScreen, BootScreen, ErrorScreen } from "./components/Auth";
 import { bucketToday, nextOccurrence, repeatLabel } from "./lib/recurrence";
 import { dateLabel, diffDays, minutesLabel, relativeDay, todayKey } from "./lib/date";
 
 type View =
   | { kind: "today" }
   | { kind: "inbox" }
-  | { kind: "project"; id: string }
+  | { kind: "project"; id: number }
   | { kind: "tag"; name: string }
   | { kind: "archive" }
   | { kind: "settings" };
@@ -21,9 +22,17 @@ type View =
 export default function App() {
   return (
     <StoreProvider>
-      <Shell />
+      <Gate />
     </StoreProvider>
   );
+}
+
+function Gate() {
+  const { status } = useStore();
+  if (status === "loading") return <BootScreen label="正在连接服务器…" />;
+  if (status === "error") return <ErrorScreen />;
+  if (status === "anon") return <AuthScreen />;
+  return <Shell />;
 }
 
 function Shell() {
@@ -64,7 +73,7 @@ function Shell() {
     if (demo === "quick") setQuick(true);
     if (demo === "notify") setNotifyOpen(true);
     if (demo === "phone") setPhoneOpen(true);
-    if (demo === "drawer") setEditing(state.tasks.find((t) => t.id === "t-words") ?? state.tasks[0] ?? emptyTask());
+    if (demo === "drawer") setEditing(state.tasks.find((t) => t.title.includes("单词")) ?? state.tasks[0] ?? emptyTask());
     if (demo === "new") setEditing(emptyTask());
     // 只在首次挂载时读一次
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -196,8 +205,8 @@ function Sidebar({
     return [...m.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6);
   }, [state.tasks]);
 
-  const active = (k: string, id?: string) =>
-    view.kind === k && (id === undefined || (view as { id?: string }).id === id);
+  const active = (k: string, id?: number) =>
+    view.kind === k && (id === undefined || (view as { id?: number }).id === id);
 
   return (
     <aside className="sidebar">
@@ -294,7 +303,7 @@ function Sidebar({
 
       <div className="sidebar-foot">
         <span className="sync-dot" />
-        已同步 · {state.devices.length} 台设备
+        已连接 · 计划版本 {state.planVersion}
       </div>
     </aside>
   );
@@ -535,7 +544,7 @@ function ArchiveView({ onOpen }: { onOpen: (t: Task) => void }) {
 }
 
 function SettingsView() {
-  const { state, updateSettings, resetDemo } = useStore();
+  const { state, updateSettings, reload, logout } = useStore();
 
   function exportJson() {
     const blob = new Blob([JSON.stringify(state, null, 2)], { type: "application/json" });
@@ -641,20 +650,12 @@ function SettingsView() {
 
       <section>
         <h3>设备</h3>
-        {state.devices.map((d) => (
-          <div key={d.id} className="setting-row">
-            <div>
-              <div className="setting-title">
-                {d.platform === "android" ? "📱" : "💻"} {d.name}
-              </div>
-              <div className="hint">
-                {d.platform === "android" ? "Android" : "Windows 10"} · 最后同步{" "}
-                {minutesLabel(Math.max(1, Math.round((Date.now() - new Date(d.lastSeenAt).getTime()) / 60000)))}前
-              </div>
-            </div>
-            <button className="ghost sm danger">移除</button>
+        <div className="setting-row">
+          <div>
+            <div className="setting-title">还没有绑定客户端</div>
+            <div className="hint">Android / Windows 客户端接入后会出现在这里，可以单独静默或移除</div>
           </div>
-        ))}
+        </div>
       </section>
 
       <section>
@@ -670,17 +671,26 @@ function SettingsView() {
         </div>
         <div className="setting-row">
           <div>
-            <div className="setting-title">演示数据</div>
-            <div className="hint">重置成初始的样子</div>
+            <div className="setting-title">重新同步</div>
+            <div className="hint">从服务器重新拉一遍项目、任务和实例</div>
           </div>
-          <button className="ghost sm danger" onClick={resetDemo}>
-            重置
+          <button className="ghost sm" onClick={() => void reload()}>
+            同步
+          </button>
+        </div>
+        <div className="setting-row">
+          <div>
+            <div className="setting-title">账户</div>
+            <div className="hint">退出后需要重新输入密码</div>
+          </div>
+          <button className="ghost sm danger" onClick={() => void logout()}>
+            退出登录
           </button>
         </div>
       </section>
 
       <p className="foot-note">
-        这是界面原型（假数据，存在浏览器里）。接口按 <code>docs/spec/03</code> 的契约来，切换后端时界面不用改。
+        已连接 <code>/api/v1</code>，数据存在服务器的 SQLite 里。计划版本 {state.planVersion}。
       </p>
     </div>
   );

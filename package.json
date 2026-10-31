@@ -7,7 +7,10 @@
     "onlyBuiltDependencies": ["esbuild"]
   },
   "scripts": {
-    "dev": "pnpm --filter web dev",
+    "dev": "pnpm -r --parallel dev",
+    "dev:web": "pnpm --filter web dev",
+    "dev:api": "pnpm --filter api dev",
+    "seed": "pnpm --filter api seed",
     "build": "pnpm --filter web build"
   }
 }

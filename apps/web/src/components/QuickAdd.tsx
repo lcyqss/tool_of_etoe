@@ -25,7 +25,7 @@ export function QuickAdd({ onClose, initial = "" }: { onClose: () => void; initi
       return;
     }
     const task: Task = {
-      id: `t-${Date.now().toString(36)}`,
+      id: -Date.now(),
       title: parsed.title,
       projectId: null,
       notes: "",
@@ -44,8 +44,11 @@ export function QuickAdd({ onClose, initial = "" }: { onClose: () => void; initi
       createdAt: new Date().toISOString(),
       deletedAt: null,
     };
-    saveTask(task);
-    onClose();
+    saveTask(task)
+      .then(onClose)
+      .catch(() => {
+        /* 错误已 toast，保持打开让用户改 */
+      });
   }
 
   return (

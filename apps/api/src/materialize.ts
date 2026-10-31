@@ -1,6 +1,6 @@
 import { db, bumpPlan, type TaskRow, type UserRow } from "./db.ts";
 import { occursOn } from "./recurrence.ts";
-import { addDays, localDate, nowIso, zonedToUtc } from "./time.ts";
+import { addDays, diffDays, localDate, nowIso, zonedToUtc } from "./time.ts";
 
 export const WINDOW_BACK = 1;
 export const WINDOW_AHEAD = 14;
@@ -20,6 +20,15 @@ export function materialize(user: UserRow): number {
 
   const desired = new Map<string, { task: TaskRow; date: string }>();
   for (const task of tasks) {
+    // 一次性任务只有一天，而且可能已经过期很久——不能被生成窗口排除掉，
+    // 否则"9 天前该交的周报"会直接从界面上消失。
+    if (task.kind === "once") {
+      const date = task.start_date;
+      if (date <= to && diffDays(date, today) <= 365 && occursOn(task, date)) {
+        desired.set(`${task.id}@${date}`, { task, date });
+      }
+      continue;
+    }
     for (let d = from; d <= to; d = addDays(d, 1)) {
       if (occursOn(task, d)) desired.set(`${task.id}@${d}`, { task, date: d });
     }

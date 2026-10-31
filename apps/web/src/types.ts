@@ -8,7 +8,7 @@ export type Repeat =
   | { kind: "monthly"; day: number };
 
 export interface Project {
-  id: string;
+  id: number;
   name: string;
   color: string;
   icon?: string;
@@ -18,9 +18,9 @@ export interface Project {
 export type TaskStatus = "active" | "paused" | "archived";
 
 export interface Task {
-  id: string;
+  id: number;
   title: string;
-  projectId: string | null; // null = 收件箱
+  projectId: number | null; // null = 收件箱
   notes?: string;
   priority: Priority;
   tags: string[];
@@ -41,8 +41,8 @@ export interface Task {
 export type InstanceStatus = "pending" | "done" | "skipped";
 
 export interface Instance {
-  id: string; // `${taskId}@${dueDate}`
-  taskId: string;
+  id: number; // 服务端实例 id
+  taskId: number;
   dueDate: string;
   dueAt: string; // ISO
   status: InstanceStatus;
@@ -50,6 +50,7 @@ export interface Instance {
   doneBy?: string;
   skipReason?: string;
   snoozeUntil?: string | null;
+  snoozeCount?: number;
   remindCount: number;
   promptedAt?: string | null;
   isOverridden?: boolean;

@@ -28,7 +28,7 @@ export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void 
 
   const init = initRepeat(task.repeat);
   const [title, setTitle] = useState(task.title);
-  const [projectId, setProjectId] = useState<string | null>(task.projectId);
+  const [projectId, setProjectId] = useState<number | null>(task.projectId);
   const [date, setDate] = useState(task.startDate);
   const [allDay, setAllDay] = useState(task.dueTime === null);
   const [time, setTime] = useState(task.dueTime ?? task.remindAt ?? "09:00");
@@ -84,7 +84,7 @@ export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void 
     setTagText("");
   }
 
-  function save() {
+  async function save() {
     if (!title.trim()) {
       setError("先写点什么吧");
       return;
@@ -106,8 +106,12 @@ export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void 
       version: task.version + 1,
       status: "active",
     };
-    saveTask(next);
-    onClose();
+    try {
+      await saveTask(next, { effectiveFrom: fromToday || !isEdit ? "today" : "tomorrow" });
+      onClose();
+    } catch {
+      /* 错误已经 toast 过，抽屉保持打开 */
+    }
   }
 
   function remove() {
@@ -116,8 +120,7 @@ export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void 
       window.setTimeout(() => setConfirmDel(false), 3000);
       return;
     }
-    archiveTask(task.id);
-    onClose();
+    void archiveTask(task.id).then(onClose);
   }
 
   return (
@@ -383,7 +386,7 @@ export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void 
                 {confirmDel ? "确认删除？" : "删除"}
               </button>
             )}
-            <button className="primary" onClick={save}>
+            <button className="primary" onClick={() => void save()}>
               保存
             </button>
           </div>

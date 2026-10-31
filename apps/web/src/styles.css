@@ -1285,6 +1285,91 @@ textarea.control {
   line-height: 1.8;
 }
 
+/* ---------- 登录 / 启动 ---------- */
+.auth {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: radial-gradient(1200px 600px at 50% -10%, #eef3f0 0%, var(--bg) 60%);
+}
+.auth-card {
+  width: 380px;
+  max-width: 100%;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 28px;
+  box-shadow: 0 18px 50px rgba(28, 27, 24, 0.08);
+}
+.auth-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 22px;
+}
+.auth-card h1 {
+  margin: 0 0 6px;
+  font-size: 20px;
+  font-weight: 600;
+}
+.auth-card > .hint {
+  display: block;
+  margin-bottom: 20px;
+  line-height: 1.7;
+}
+.auth-label {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+  margin: 14px 0 6px;
+}
+.auth-submit {
+  width: 100%;
+  justify-content: center;
+  height: 40px;
+  margin-top: 22px;
+}
+.auth-submit:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.auth-foot {
+  margin: 16px 0 0;
+  font-size: 11.5px;
+  color: #b0aca2;
+  line-height: 1.7;
+  text-align: center;
+}
+.boot {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  color: var(--muted);
+  font-size: 13.5px;
+}
+.boot.error .hint {
+  max-width: 320px;
+  text-align: center;
+  line-height: 1.7;
+}
+.boot-dot {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 2px solid var(--line);
+  border-top-color: var(--accent);
+  animation: spin 0.8s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 /* ---------- 响应式 ---------- */
 @media (max-width: 880px) {
   .sidebar {

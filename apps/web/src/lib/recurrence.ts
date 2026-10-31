@@ -67,45 +67,6 @@ export function dueAtFor(task: Task, date: string): string {
   return atTime(date, time);
 }
 
-/**
- * 重建实例表：已完成/已跳过的保留，pending 的按当前规则重新生成。
- * 正式版由服务端调度器做（docs/spec/02 §1.3），原型里在每次保存后跑一次。
- */
-export function rebuildInstances(
-  tasks: Task[],
-  prev: Instance[],
-  from: string,
-  to: string,
-): Instance[] {
-  // 已完成/已跳过的保留；此外，生效日之前的 pending 实例属于"旧规则"，也保留
-  const eff = new Map(tasks.map((t) => [t.id, t.effectiveFrom]));
-  const kept = prev.filter(
-    (i) => i.status !== "pending" || i.dueDate < (eff.get(i.taskId) ?? ""),
-  );
-  const keptIds = new Set(kept.map((i) => i.id));
-  const out = [...kept];
-
-  for (const task of tasks) {
-    if (task.status !== "active") continue;
-    for (let key = from; key <= to; key = addDays(key, 1)) {
-      if (!occursOn(task, key)) continue;
-      const id = `${task.id}@${key}`;
-      if (keptIds.has(id)) continue;
-      out.push({
-        id,
-        taskId: task.id,
-        dueDate: key,
-        dueAt: dueAtFor(task, key),
-        status: "pending",
-        remindCount: 0,
-        snoozeUntil: null,
-        promptedAt: null,
-      });
-    }
-  }
-  return out;
-}
-
 /** 把实例补上 task / project，便于渲染 */
 export function toRows(
   instances: Instance[],
