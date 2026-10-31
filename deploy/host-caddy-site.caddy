@@ -3,7 +3,16 @@
 # 容器只监听 127.0.0.1:8088，证书和 TLS 都由这个 Caddy 负责
 etoe.pidexe.eu.org {
 	encode zstd gzip
-	reverse_proxy 127.0.0.1:8088
+
+	# APK 下载（debug 包，放进 /opt/etoe/apk/）
+	handle_path /download/* {
+		root * /opt/etoe/apk
+		file_server
+	}
+
+	handle {
+		reverse_proxy 127.0.0.1:8088
+	}
 
 	header {
 		Strict-Transport-Security "max-age=31536000"

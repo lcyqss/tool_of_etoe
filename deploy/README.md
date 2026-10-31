@@ -137,6 +137,36 @@ scp etoe.tar.gz root@192.129.217.20:/opt/etoe/
 ssh root@192.129.217.20 'cd /opt/etoe && tar -xzf etoe.tar.gz && docker compose -f docker-compose.hostproxy.yml up -d --build'
 ```
 
+## 构建 Android APK
+
+需要 **JDK 21**（Capacitor 8 的插件用 Java 21 编译，JDK 17 会报 `languageVersion=21` 找不到）和 **Android SDK 35**。
+
+```bash
+# 一次性装环境（Linux）
+bash deploy/vps-setup-android.sh
+
+# 构建
+REPO=/opt/etoe-build bash deploy/build-android.sh
+# → apps/web/android/app/build/outputs/apk/debug/app-debug.apk
+```
+
+**坑 1：老 CPU 上 vite 会崩。** 这台构建机是 Xeon E5-2697 v2（无 AVX2），`vite build` 直接 `Illegal instruction (core dumped)`，但 `tsc` 和 `gradle` 都正常。绕法：
+
+```bash
+# 本地构建 Web 资源并同步进 Android 工程
+pnpm --filter web build && (cd apps/web && npx cap sync android)
+# 只把 android 工程 + capacitor 模块传上去，在服务器上跑 gradle
+tar -czf android-build.tar.gz apps/web/android apps/web/dist apps/web/node_modules/@capacitor
+```
+
+注意 `capacitor.settings.gradle` 里的路径指向 pnpm 的 `.pnpm` 目录，所以要么把 `.pnpm/@capacitor+*` 一起传，要么在构建机上装一份依赖。
+
+**坑 2：内存。** 2G 内存的机器建议先加 2G swap，否则 Gradle 容易 OOM。
+
+**坑 3：debug 签名。** `app-debug.apk` 用的是构建机 `~/.android/debug.keystore`，**换机器重新构建会签名不一致，覆盖安装会失败**（必须先卸载）。正式发版要生成自己的 release keystore 并备份。
+
+APK 放在 `/opt/etoe/apk/`，通过 `https://你的域名/download/etoe-debug.apk` 下载（Caddy 的 `handle_path /download/*`）。
+
 ## 安全底线
 
 - [ ] 只有 80/443 暴露，3000 不对公网（compose 里 api 没有 ports）

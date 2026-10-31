@@ -4,3 +4,16 @@ data/
 .shots/
 *.log
 .DS_Store
+
+# Android 构建产物
+dist-apk/
+*.apk
+*.aab
+apps/web/android/.gradle/
+apps/web/android/build/
+apps/web/android/app/build/
+apps/web/android/app/src/main/assets/public/
+
+# 打包 / 传输用的临时文件
+*.tar.gz
+*.tgz
