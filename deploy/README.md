@@ -102,6 +102,41 @@ docker compose up -d --build
 | 磁盘写满 | `docker system prune -af`，并检查 `data/backup` 保留份数 |
 | 时区不对 | compose 里已设 `TZ=Asia/Shanghai`，数据库里存的是 UTC，展示按用户时区 |
 
+## 已经有 Caddy 的机器（当前这台就是这样）
+
+这台 VPS 上原本就有一个宿主 Caddy 在管 `debug.pidexe.eu.org`（→ `127.0.0.1:8080`），80/443 被它占着。所以 eToe 不能用 `docker-compose.yml`，改用 `docker-compose.hostproxy.yml`：
+
+- 容器只监听 `127.0.0.1:8088`（web，纯 HTTP），API 只在容器网络里
+- 证书和 TLS 全部交给宿主机 Caddy
+
+```bash
+docker compose -f docker-compose.hostproxy.yml up -d --build
+
+cp /etc/caddy/Caddyfile /etc/caddy/Caddyfile.bak
+cat deploy/host-caddy-site.caddy >> /etc/caddy/Caddyfile
+caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+systemctl reload caddy
+```
+
+> 踩过的坑：给站点加 `log { output file ... }` 会因为没有 `/var/log/caddy/` 写权限导致 reload 失败（旧的 Caddy 还活着，但新配置没生效）。要么别加文件日志，要么先 `chown caddy:caddy /var/log/caddy`。
+
+### 当前实例
+
+| 项 | 值 |
+|---|---|
+| 地址 | `https://etoe.pidexe.eu.org` |
+| 代码 | `/opt/etoe`（部署方式：本地打包 tar 上传，不是 git clone） |
+| 数据 | `/opt/etoe/data/app.db`；备份在 `data/backup`，每天 03:10，保留 14 份 |
+| 拓扑 | 宿主机 Caddy:80/443 → `127.0.0.1:8088` → web 容器 → api:3000 |
+| 自启 | docker 开机自启 + 容器 `restart: unless-stopped` |
+
+更新代码：
+
+```bash
+scp etoe.tar.gz root@192.129.217.20:/opt/etoe/
+ssh root@192.129.217.20 'cd /opt/etoe && tar -xzf etoe.tar.gz && docker compose -f docker-compose.hostproxy.yml up -d --build'
+```
+
 ## 安全底线
 
 - [ ] 只有 80/443 暴露，3000 不对公网（compose 里 api 没有 ports）

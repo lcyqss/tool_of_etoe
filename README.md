@@ -41,12 +41,20 @@ Web 通过 Vite 代理把 `/api` 转到 3000 端口，所以浏览器里是同�
 
 ## 部署（VPS）
 
+两种拓扑，按机器情况选：
+
+| 场景 | 用哪个 compose |
+|---|---|
+| 干净的机器，80/443 空闲 | `docker-compose.yml`，Caddy 在容器里签证书 |
+| 机器上已经有 Caddy 管着别的站 | `docker-compose.hostproxy.yml`，容器只听 `127.0.0.1:8088` |
+
 ```bash
 cp deploy/.env.example .env      # 把 ETOE_DOMAIN 改成你的域名
 docker compose up -d --build
 ```
 
-Caddy 自动申请证书，`/api` 反代到后端，其余走静态文件。第一次打开会进「建账号」页。
+**当前线上实例：<https://etoe.pidexe.eu.org>**（走 hostproxy 模式，拓扑和运维命令见
+[deploy/README.md](deploy/README.md)）。
 
 备份（建议加进 crontab）：
 
