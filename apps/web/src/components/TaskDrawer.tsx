@@ -329,19 +329,31 @@ export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void 
                 </span>
               ))}
               {tags.length < 5 && (
-                <input
-                  className="tag-input"
-                  placeholder="回车添加"
-                  value={tagText}
-                  maxLength={12}
-                  onChange={(e) => setTagText(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && !e.nativeEvent.isComposing) {
-                      e.preventDefault();
-                      addTag();
-                    }
-                  }}
-                />
+                <span className="tag-add">
+                  <input
+                    className="tag-input"
+                    placeholder="标签"
+                    value={tagText}
+                    maxLength={12}
+                    enterKeyHint="done"
+                    onChange={(e) => setTagText(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        addTag();
+                      }
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="tag-add-btn"
+                    onClick={addTag}
+                    disabled={!tagText.trim()}
+                    aria-label="添加标签"
+                  >
+                    ＋
+                  </button>
+                </span>
               )}
             </div>
           </div>

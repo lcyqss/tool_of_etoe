@@ -857,6 +857,27 @@ textarea.control {
   width: 110px;
   background: none;
 }
+.tag-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.tag-add-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 1px solid #a9c8bd;
+  background: var(--accent-weak);
+  color: var(--accent);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0;
+}
+.tag-add-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
 .seg {
   display: inline-flex;
   background: #f1efe9;

@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { App as CapApp } from "@capacitor/app";
 import { StoreProvider, emptyTask, useStore } from "./store";
 import type { Row, Task } from "./types";
 import { TaskRow } from "./components/TaskRow";
@@ -46,6 +47,43 @@ function Shell() {
   const [phoneOpen, setPhoneOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [quickSeed, setQuickSeed] = useState("");
+
+  // 安卓返回键：先关弹层，再回今日，最后才退出
+  const backRef = useRef<() => boolean>(() => false);
+  backRef.current = () => {
+    if (quick) {
+      setQuick(false);
+      return true;
+    }
+    if (editing) {
+      setEditing(null);
+      return true;
+    }
+    if (notifyOpen) {
+      setNotifyOpen(false);
+      return true;
+    }
+    if (phoneOpen) {
+      setPhoneOpen(false);
+      return true;
+    }
+    if (view.kind !== "today") {
+      setView({ kind: "today" });
+      return true;
+    }
+    return false;
+  };
+
+  useEffect(() => {
+    if (!isNative()) return;
+    let remove: (() => void) | undefined;
+    void CapApp.addListener("backButton", () => {
+      if (!backRef.current()) void CapApp.exitApp();
+    }).then((handle) => {
+      remove = () => void handle.remove();
+    });
+    return () => remove?.();
+  }, []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
