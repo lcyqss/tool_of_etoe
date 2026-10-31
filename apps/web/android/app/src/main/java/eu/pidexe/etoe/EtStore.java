@@ -102,9 +102,17 @@ public final class EtStore {
     public static int page(Context c, int widgetId) {
         return prefs(c).getInt("page_" + widgetId, 0);
     }
-
     public static void savePage(Context c, int widgetId, int page) {
         prefs(c).edit().putInt("page_" + widgetId, Math.max(0, page)).apply();
+    }
+
+    /** 服务端下发的同步间隔（分钟），默认 15 */
+    public static int syncMinutes(Context c) {
+        return prefs(c).getInt("sync_minutes", 15);
+    }
+
+    public static void saveSyncMinutes(Context c, int minutes) {
+        prefs(c).edit().putInt("sync_minutes", minutes).apply();
     }
 
     public static void clear(Context c) {

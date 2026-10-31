@@ -55,12 +55,7 @@ public class MainActivity extends BridgeActivity {
 
     /** WorkManager 最小周期是 15 分钟；这是「不打开 App 也能排上」的关键 */
     private void scheduleBackgroundSync() {
-        Constraints constraints = new Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build();
-        PeriodicWorkRequest req = new PeriodicWorkRequest.Builder(EtSyncWorker.class, 15, TimeUnit.MINUTES)
-            .setConstraints(constraints)
-            .build();
-        WorkManager.getInstance(this)
-            .enqueueUniquePeriodicWork("etoe-sync", ExistingPeriodicWorkPolicy.UPDATE, req);
+        EtSyncWorker.schedule(this, EtStore.syncMinutes(this));
     }
 
     @Override

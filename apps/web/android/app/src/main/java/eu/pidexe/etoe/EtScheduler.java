@@ -29,6 +29,7 @@ public final class EtScheduler {
         String json = EtApi.get(c, "/plan");
         EtStore.savePlan(c, json);
         int n = scheduleFromJson(c, json);
+        applyServerSyncInterval(c, json);
         // 顺带缓存今日清单给小部件用；这个失败不影响闹钟
         try {
             EtStore.saveToday(c, EtApi.get(c, "/instances"));
@@ -38,6 +39,21 @@ public final class EtScheduler {
             EtWidgetProvider.refresh(c);
         } catch (Exception ignored) {}
         return n;
+    }
+
+    /** 服务端建议的同步间隔变了就重排后台同步（WorkManager 下限 15 分钟） */
+    private static void applyServerSyncInterval(Context c, String json) {
+        try {
+            JSONObject client = new JSONObject(json).optJSONObject("client");
+            if (client == null) return;
+            int minutes = client.optInt("syncMinutes", 0);
+            if (minutes <= 0) return;
+            if (minutes == EtStore.syncMinutes(c)) return;
+            EtStore.saveSyncMinutes(c, minutes);
+            EtSyncWorker.schedule(c, minutes);
+        } catch (Exception ignored) {
+            // 解析失败就保持原样
+        }
     }
 
     /** 撤掉所有已排的闹钟（退出登录、清空数据时用） */

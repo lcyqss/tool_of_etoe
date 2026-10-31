@@ -35,8 +35,18 @@ public sealed class PlanResponse
     [JsonPropertyName("planVersion")]
     public long PlanVersion { get; set; }
 
+    /// <summary>服务端建议的同步间隔（分钟）</summary>
+    [JsonPropertyName("client")]
+    public PlanClient? Client { get; set; }
+
     [JsonPropertyName("items")]
     public List<PlanItem> Items { get; set; } = new();
+}
+
+public sealed class PlanClient
+{
+    [JsonPropertyName("syncMinutes")]
+    public int SyncMinutes { get; set; } = 15;
 }
 
 /// <summary>本地状态：登录信息 + 提醒计划 + 已经弹过的提醒</summary>
@@ -52,8 +62,14 @@ public sealed class AppState
     /// <summary>鼠标悬停是否弹出面板（关掉后只能左键点开）</summary>
     public bool HoverPanel { get; set; } = true;
 
-    /// <summary>每几分钟拉一次 /plan</summary>
+    /// <summary>每几分钟拉一次 /plan（用户自定义时生效）</summary>
     public int SyncMinutes { get; set; } = 15;
+
+    /// <summary>是否跟随服务端下发的同步间隔（默认跟）</summary>
+    public bool UseServerSync { get; set; } = true;
+
+    /// <summary>服务端最近一次下发的间隔，仅用于显示</summary>
+    public int ServerSyncMinutes { get; set; } = 15;
 
     /// <summary>是否弹 Toast</summary>
     public bool Notify { get; set; } = true;
@@ -66,6 +82,11 @@ public sealed class AppState
     /// <summary>登录用户名，仅用于设置页显示</summary>
     public string? Username { get; set; }
     public string? Role { get; set; }
+
+    /// <summary>实际生效的同步间隔：跟服务端还是听自己的</summary>
+    public int EffectiveSyncMinutes => UseServerSync
+        ? Math.Max(5, ServerSyncMinutes > 0 ? ServerSyncMinutes : 15)
+        : Math.Max(1, SyncMinutes);
 
     private static readonly string Dir = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "eToe");

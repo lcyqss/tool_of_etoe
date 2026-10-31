@@ -426,6 +426,7 @@ export async function registerRoutes(app: FastifyInstance) {
     const user = requireUser(req);
     return {
       user: { id: user.id, username: user.username, timezone: user.timezone, role: user.role },
+      client: { syncMinutes: syncMinutes() },
       settings: getSettings(user.id),
       planVersion: planVersion(),
       serverTime: nowIso(),
@@ -883,6 +884,7 @@ export async function registerRoutes(app: FastifyInstance) {
 
     return reply.header("ETag", etag).send({
       planVersion: version,
+      client: { syncMinutes: syncMinutes() },
       serverTime: nowIso(),
       generatedAt: nowIso(),
       items: rows.map((i) => ({
@@ -1188,6 +1190,9 @@ export async function registerRoutes(app: FastifyInstance) {
   // ---------- 管理员：用户管理 ----------
   const maxUsers = () => Number(getState("max_users", "5"));
 
+  /** 建议的客户端同步间隔（分钟）。Android 侧会被夹到 ≥15（WorkManager 限制） */
+  const syncMinutes = () => Math.min(240, Math.max(15, Number(getState("sync_interval_minutes", "15")) || 15));
+
   function userOut(u: UserRow) {
     const count = (sql: string) => (db.prepare(sql).get(u.id) as { n: number }).n;
     return {
@@ -1311,11 +1316,18 @@ export async function registerRoutes(app: FastifyInstance) {
   app.patch("/api/v1/admin/settings", async (req) => {
     requireAdmin(req);
     const body = (req.body ?? {}) as Record<string, unknown>;
-    const next = intIn(body.maxUsers, "maxUsers", 1, 100, maxUsers());
-    const total = (db.prepare("SELECT COUNT(*) AS n FROM user").get() as { n: number }).n;
-    if (next < total) throw bad(`当前已经有 ${total} 个账号，上限不能低于这个数`, "maxUsers");
-    setState("max_users", String(next));
-    return { maxUsers: next };
+
+    if (body.syncMinutes !== undefined) {
+      const next = intIn(body.syncMinutes, "syncMinutes", 15, 240, syncMinutes());
+      setState("sync_interval_minutes", String(next));
+    }
+    if (body.maxUsers !== undefined) {
+      const next = intIn(body.maxUsers, "maxUsers", 1, 100, maxUsers());
+      const total = (db.prepare("SELECT COUNT(*) AS n FROM user").get() as { n: number }).n;
+      if (next < total) throw bad(`当前已经有 ${total} 个账号，上限不能低于这个数`, "maxUsers");
+      setState("max_users", String(next));
+    }
+    return { maxUsers: maxUsers(), syncMinutes: syncMinutes() };
   });
 
   app.get("/api/v1/admin/overview", async (req) => {
@@ -1356,6 +1368,7 @@ export async function registerRoutes(app: FastifyInstance) {
       dbBytes: sizeOf(dbFile),
       backupBytes,
       backups,
+      syncMinutes: syncMinutes(),
       diskFreeBytes,
       diskTotalBytes,
       users: (db.prepare("SELECT COUNT(*) AS n FROM user").get() as { n: number }).n,

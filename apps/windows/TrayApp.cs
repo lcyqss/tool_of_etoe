@@ -139,6 +139,10 @@ public sealed class TrayApp : ApplicationContext
             var plan = await _api.GetPlanAsync(_state.Server, _state.Token!);
             _state.Items = plan.Items;
             _state.PlanVersion = plan.PlanVersion;
+            if (plan.Client is { SyncMinutes: > 0 })
+            {
+                _state.ServerSyncMinutes = plan.Client.SyncMinutes;
+            }
             _state.LastSync = DateTimeOffset.Now;
             _state.Save();
             _tray.Text = $"eToe · {PendingToday()} 件待办 · {_state.LastSync:HH:mm} 同步";
@@ -173,8 +177,8 @@ public sealed class TrayApp : ApplicationContext
     private void Tick()
     {
         CheckDue();
-        // 30 秒一跳；间隔按设置换算成跳数
-        var every = Math.Max(1, _state.SyncMinutes * 2);
+        // 30 秒一跳；间隔按生效值换算成跳数
+        var every = Math.Max(1, _state.EffectiveSyncMinutes * 2);
         if (++_ticks % every == 0) _ = SyncAsync();
     }
 

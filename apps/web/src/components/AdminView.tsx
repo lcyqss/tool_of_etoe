@@ -29,6 +29,7 @@ export function AdminView() {
   const { notify, me } = useStore();
   const [users, setUsers] = useState<ApiAdminUser[]>([]);
   const [maxUsers, setMaxUsers] = useState(5);
+  const [syncMinutes, setSyncMinutes] = useState(15);
   const [overview, setOverview] = useState<ApiAdminOverview | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -43,6 +44,7 @@ export function AdminView() {
       const [list, ov] = await Promise.all([api.adminUsers(), api.adminOverview()]);
       setUsers(list.items);
       setMaxUsers(list.maxUsers);
+      setSyncMinutes(ov.syncMinutes ?? 15);
       setOverview(ov);
     } catch (e) {
       notify(e instanceof Error ? e.message : "加载失败");
@@ -109,6 +111,27 @@ export function AdminView() {
         <div className="admin-head">
           <h3>用户</h3>
           <div className="inline">
+            <label className="hint">同步间隔</label>
+            <input
+              className="control num-input"
+              type="number"
+              min={15}
+              max={240}
+              value={syncMinutes}
+              onChange={(e) => setSyncMinutes(Number(e.target.value))}
+              onBlur={async () => {
+                try {
+                  const r = await api.adminSetSyncMinutes(syncMinutes);
+                  setSyncMinutes(r.syncMinutes);
+                  notify(`设备将每 ${r.syncMinutes} 分钟同步一次`);
+                } catch (e) {
+                  notify(e instanceof Error ? e.message : "改不了");
+                  void load();
+                }
+              }}
+              title="设备默认按这个间隔拉取计划；Android 最低 15 分钟"
+            />
+            <label className="hint">分钟</label>
             <label className="hint">上限</label>
             <input
               className="control num-input"

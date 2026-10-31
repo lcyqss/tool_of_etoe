@@ -92,6 +92,7 @@ export interface ApiAdminOverview {
   dbBytes: number;
   backupBytes: number;
   backups: number;
+  syncMinutes: number;
   diskFreeBytes: number;
   diskTotalBytes: number;
   users: number;
@@ -301,6 +302,11 @@ export const api = {
   adminDeleteUser: (id: number) => request<{ ok: true }>(`/admin/users/${id}`, { method: "DELETE" }),
   adminSetMaxUsers: (maxUsers: number) =>
     request<{ maxUsers: number }>("/admin/settings", { method: "PATCH", body: JSON.stringify({ maxUsers }) }),
+  adminSetSyncMinutes: (syncMinutes: number) =>
+    request<{ maxUsers: number; syncMinutes: number }>("/admin/settings", {
+      method: "PATCH",
+      body: JSON.stringify({ syncMinutes }),
+    }),
   adminOverview: () => request<ApiAdminOverview>("/admin/overview"),
   stats: (days = 30) => request<ApiStats>(`/stats?days=${days}`),
   icsUrl: () => `${getBase()}/api/v1/export.ics`,

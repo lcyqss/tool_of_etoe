@@ -23,6 +23,8 @@ public sealed class SettingsForm : Form
     private readonly DateTimePicker _quietTo = TimePicker();
 
     private readonly ComboBox _syncEvery = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 110 };
+    private readonly CheckBox _followServer = new() { Text = "跟随服务器", AutoSize = true };
+    private readonly Label _serverHint = new() { AutoSize = true, ForeColor = Color.FromArgb(0xA0, 0x9C, 0x92) };
     private readonly CheckBox _autostart = new() { Text = "开机自启", AutoSize = true };
 
     public SettingsForm(AppState state, Api api, Action syncNow)
@@ -36,7 +38,7 @@ public sealed class SettingsForm : Form
         StartPosition = FormStartPosition.CenterScreen;
         MaximizeBox = false;
         MinimizeBox = false;
-        ClientSize = new Size(460, 660);
+        ClientSize = new Size(460, 700);
         Font = new Font("Microsoft YaHei UI", 9F);
         BackColor = Color.FromArgb(0xFB, 0xFA, 0xF7);
 
@@ -56,8 +58,16 @@ public sealed class SettingsForm : Form
             _quietTo.Enabled = _quiet.Checked;
         };
 
-        _syncEvery.Items.AddRange(new object[] { "5 分钟", "10 分钟", "15 分钟", "30 分钟" });
-        _syncEvery.SelectedIndex = state.SyncMinutes switch { 5 => 0, 10 => 1, 30 => 3, _ => 2 };
+        _syncEvery.Items.AddRange(new object[] { "5 分钟", "10 分钟", "15 分钟", "30 分钟", "60 分钟" });
+        _syncEvery.SelectedIndex = state.SyncMinutes switch { 5 => 0, 10 => 1, 30 => 3, 60 => 4, _ => 2 };
+        _followServer.Checked = state.UseServerSync;
+        _syncEvery.Enabled = !state.UseServerSync;
+        _followServer.CheckedChanged += (_, _) =>
+        {
+            _syncEvery.Enabled = !_followServer.Checked;
+            UpdateServerHint();
+        };
+        UpdateServerHint();
         _autostart.Checked = Autostart.IsEnabled();
 
         var table = new TableLayoutPanel
@@ -120,10 +130,12 @@ public sealed class SettingsForm : Form
         // ---------- 同步 ----------
         Section(table, "同步");
         var syncRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 3, 0, 3) };
-        syncRow.Controls.Add(new Label { Text = "每", AutoSize = true, Margin = new Padding(0, 6, 6, 0) });
+        syncRow.Controls.Add(_followServer);
+        syncRow.Controls.Add(new Label { Text = "", Width = 10, AutoSize = false, Height = 20 });
         syncRow.Controls.Add(_syncEvery);
         syncRow.Controls.Add(new Label { Text = "拉一次计划", AutoSize = true, Margin = new Padding(6, 6, 0, 0) });
         Row(table, "", syncRow);
+        Row(table, "", _serverHint);
         Row(table, "", _lastSync);
         var syncNowBtn = new Button { Text = "立即同步", AutoSize = true, Height = 28 };
         syncNowBtn.Click += (_, _) =>
@@ -167,6 +179,13 @@ public sealed class SettingsForm : Form
         }
     }
 
+    private void UpdateServerHint()
+    {
+        _serverHint.Text = _followServer.Checked
+            ? $"服务端当前建议每 {_state.ServerSyncMinutes} 分钟同步一次"
+            : "自定义间隔会覆盖服务端的建议";
+    }
+
     /// <summary>把界面上的选择写回 state</summary>
     public void Apply()
     {
@@ -174,7 +193,8 @@ public sealed class SettingsForm : Form
         _state.QuietEnabled = _quiet.Checked;
         _state.QuietFrom = _quietFrom.Value.ToString("HH:mm");
         _state.QuietTo = _quietTo.Value.ToString("HH:mm");
-        _state.SyncMinutes = _syncEvery.SelectedIndex switch { 0 => 5, 1 => 10, 3 => 30, _ => 15 };
+        _state.UseServerSync = _followServer.Checked;
+        _state.SyncMinutes = _syncEvery.SelectedIndex switch { 0 => 5, 1 => 10, 3 => 30, 4 => 60, _ => 15 };
         _state.Save();
 
         Autostart.Set(_autostart.Checked);
