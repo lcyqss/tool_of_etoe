@@ -65,7 +65,7 @@ public class EtWidgetProvider extends AppWidgetProvider {
         manager.updateAppWidget(widgetId, build(c, widgetId));
     }
 
-    /** 小部件高度决定能放几行 */
+    /** 小部件高度决定能放几行（宁少勿多，多了会把底部裁掉） */
     private static int rowsFor(AppWidgetManager manager, int widgetId) {
         int h;
         try {
@@ -73,10 +73,11 @@ public class EtWidgetProvider extends AppWidgetProvider {
         } catch (Exception e) {
             h = 110;
         }
-        if (h >= 280) return MAX_ROWS;
-        if (h >= 200) return 6;
-        if (h >= 140) return 4;
-        return 3;
+        if (h >= 320) return MAX_ROWS;
+        if (h >= 260) return 6;
+        if (h >= 200) return 4;
+        if (h >= 130) return 3;
+        return 2;
     }
 
     private static RemoteViews build(Context c, int widgetId) {
@@ -171,12 +172,15 @@ public class EtWidgetProvider extends AppWidgetProvider {
 
                 if (done) {
                     rv.setInt(CHECK_IDS[i], "setBackgroundResource", R.drawable.widget_check_bg_done);
+                    rv.setTextViewText(CHECK_IDS[i], "✓");
                     rv.setInt(TITLE_IDS[i], "setPaintFlags", android.graphics.Paint.STRIKE_THRU_TEXT_FLAG);
                     rv.setTextColor(TITLE_IDS[i], android.graphics.Color.parseColor("#9A978E"));
                     rv.setOnClickPendingIntent(ROW_IDS[i], openPi);
                     rv.setOnClickPendingIntent(CHECK_IDS[i], openPi);
                 } else {
                     rv.setInt(CHECK_IDS[i], "setBackgroundResource", R.drawable.widget_check_bg);
+                    // 未完成时不画勾，空圆圈就是"点我完成"的按钮
+                    rv.setTextViewText(CHECK_IDS[i], "");
                     rv.setInt(TITLE_IDS[i], "setPaintFlags", 0);
                     rv.setTextColor(TITLE_IDS[i], android.graphics.Color.parseColor("#1C1B18"));
                     rv.setOnClickPendingIntent(ROW_IDS[i], openPi);
