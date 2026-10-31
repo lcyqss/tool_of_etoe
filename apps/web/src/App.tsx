@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { App as CapApp } from "@capacitor/app";
 import { StoreProvider, emptyTask, useStore } from "./store";
-import type { Project, Row, Task } from "./types";
+import type { Instance, Project, Row, Task } from "./types";
 import { TaskRow } from "./components/TaskRow";
 import { TaskDrawer } from "./components/TaskDrawer";
 import { QuickAdd } from "./components/QuickAdd";
@@ -12,7 +12,7 @@ import { AuthScreen, BootScreen, ErrorScreen } from "./components/Auth";
 import { NativePanel } from "./components/NativePanel";
 import { ProjectDialog } from "./components/ProjectDialog";
 import { isNative } from "./native";
-import { bucketToday, nextOccurrence, repeatLabel } from "./lib/recurrence";
+import { bucketToday, nextOccurrence, remindLabel, repeatLabel } from "./lib/recurrence";
 import { dateLabel, diffDays, minutesLabel, relativeDay, todayKey } from "./lib/date";
 
 type View =
@@ -129,6 +129,7 @@ function Shell() {
     if (demo === "new") setEditing(emptyTask());
     if (demo === "nav") setNavOpen(true);
     if (demo === "archive") setView({ kind: "archive" });
+    if (demo === "inbox") setView({ kind: "inbox" });
     if (demo === "project") setProjectDialog(state.projects[0] ?? "new");
     // 只在首次挂载时读一次
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -196,7 +197,7 @@ function Shell() {
           {view.kind === "today" && <TodayView onOpen={setEditing} query={query} />}
           {view.kind === "inbox" && (
             <TaskList
-              tasks={state.tasks.filter((t) => t.status === "active" && t.projectId === null)}
+              tasks={state.tasks.filter((t) => t.status !== "archived" && t.projectId === null)}
               onOpen={setEditing}
               query={query}
               empty="收件箱是空的。随手记的东西先放这儿，之后归到项目里。"
@@ -204,7 +205,7 @@ function Shell() {
           )}
           {view.kind === "project" && (
             <TaskList
-              tasks={state.tasks.filter((t) => t.status === "active" && t.projectId === view.id)}
+              tasks={state.tasks.filter((t) => t.status !== "archived" && t.projectId === view.id)}
               onOpen={setEditing}
               query={query}
               empty="这个项目还没有任务。"
@@ -212,7 +213,7 @@ function Shell() {
           )}
           {view.kind === "tag" && (
             <TaskList
-              tasks={state.tasks.filter((t) => t.status === "active" && t.tags.includes(view.name))}
+              tasks={state.tasks.filter((t) => t.status !== "archived" && t.tags.includes(view.name))}
               onOpen={setEditing}
               query={query}
               empty="没有带这个标签的任务。"
@@ -518,6 +519,8 @@ function PromptCard({ rows }: { rows: Row[] }) {
   );
 }
 
+type SortKey = "due" | "priority" | "created";
+
 function TaskList({
   tasks,
   onOpen,
@@ -530,50 +533,138 @@ function TaskList({
   empty: string;
 }) {
   const { state, today } = useStore();
-  const list = useMemo(() => {
+  const [sortKey, setSortKey] = useState<SortKey>("due");
+  const [desc, setDesc] = useState(false);
+  const [showDone, setShowDone] = useState(false);
+
+  const { pending, done } = useMemo(() => {
     const q = query.toLowerCase();
     const filtered = tasks.filter(
-      (t) => !q || t.title.toLowerCase().includes(q) || t.tags.some((tag) => tag.toLowerCase().includes(q)),
+      (t) =>
+        !q ||
+        t.title.toLowerCase().includes(q) ||
+        t.tags.some((tag) => tag.toLowerCase().includes(q)) ||
+        (t.notes ?? "").toLowerCase().includes(q),
     );
-    return filtered
-      .map((t) => ({ task: t, next: nextOccurrence(t, today) }))
-      .sort((a, b) => (a.next ?? "9999") < (b.next ?? "9999") ? -1 : 1);
-  }, [tasks, query, today]);
 
-  if (list.length === 0) return <div className="empty">{empty}</div>;
+    const pend: { task: Task; next: string | null }[] = [];
+    const fin: { task: Task; inst: Instance }[] = [];
+
+    for (const t of filtered) {
+      const inst = t.repeat.kind === "once" ? state.instances.find((i) => i.taskId === t.id) : undefined;
+      if (t.repeat.kind === "once" && inst && (inst.status === "done" || inst.status === "skipped")) {
+        fin.push({ task: t, inst });
+      } else {
+        pend.push({ task: t, next: nextOccurrence(t, today) });
+      }
+    }
+
+    const dir = desc ? -1 : 1;
+    const dueKey = (x: { task: Task; next: string | null }) =>
+      `${x.next ?? "9999-99-99"} ${x.task.dueTime ?? "99:99"}`;
+
+    pend.sort((a, b) => {
+      if (sortKey === "priority") {
+        const d = a.task.priority - b.task.priority;
+        if (d !== 0) return d * dir;
+        return dueKey(a) < dueKey(b) ? -1 : 1;
+      }
+      if (sortKey === "created") {
+        return (a.task.createdAt < b.task.createdAt ? -1 : 1) * dir;
+      }
+      const ak = dueKey(a);
+      const bk = dueKey(b);
+      return (ak < bk ? -1 : ak > bk ? 1 : 0) * dir;
+    });
+
+    fin.sort((a, b) => ((a.inst.doneAt ?? "") < (b.inst.doneAt ?? "") ? 1 : -1));
+
+    return { pending: pend, done: fin };
+  }, [tasks, query, today, state.instances, sortKey, desc]);
+
+  if (pending.length === 0 && done.length === 0) return <div className="empty">{empty}</div>;
+
+  const renderRow = (task: Task, next: string | null, inst?: Instance) => {
+    const project = state.projects.find((p) => p.id === task.projectId);
+    const paused = task.status === "paused";
+    const finished = !!inst;
+    const checklistDone = task.checklist.filter((c) => c.done).length;
+    const remind = task.remindOffsets.length > 0;
+
+    return (
+      <button key={task.id} className={`line${finished ? " is-done" : ""}`} onClick={() => onOpen(task)}>
+        <span className={`prio p${task.priority}`} />
+        <span className="line-main">
+          <span className="line-title">
+            {task.priority === 2 && <em className="badge high">高</em>}
+            {task.title}
+            {paused && <em className="badge">已暂停</em>}
+          </span>
+
+          <span className="line-meta">
+            {project && <span>{project.name}</span>}
+            <span>{repeatLabel(task.repeat)}</span>
+            {task.dueTime && <span className="num">{task.dueTime}</span>}
+            {task.tags.slice(0, 3).map((t) => (
+              <span key={t}>#{t}</span>
+            ))}
+            {checklistDone > 0 && (
+              <span className="num">
+                清单 {checklistDone}/{task.checklist.length}
+              </span>
+            )}
+            {remind && <span className="bell-mark">🔔 {remindLabel(task.remindOffsets)}</span>}
+          </span>
+
+          {task.notes && <span className="line-notes">{task.notes}</span>}
+        </span>
+
+        <span className="line-side">
+          {finished ? (
+            <span className="next muted">
+              完成 {inst?.doneAt ? new Date(inst.doneAt).toLocaleTimeString("zh-CN", { hour12: false, hour: "2-digit", minute: "2-digit" }) : ""}
+            </span>
+          ) : next ? (
+            <span className="next">{`${relativeDay(next, today)}${task.dueTime ? " " + task.dueTime : ""}`}</span>
+          ) : (
+            <span className="next muted">不出现</span>
+          )}
+        </span>
+      </button>
+    );
+  };
 
   return (
     <div className="task-list">
-      {list.map(({ task, next }) => {
-        const project = state.projects.find((p) => p.id === task.projectId);
-        const paused = task.status === "paused";
-        return (
-          <button key={task.id} className="line" onClick={() => onOpen(task)}>
-            <span className={`prio p${task.priority}`} />
-            <span className="line-main">
-              <span className="line-title">
-                {task.title}
-                {paused && <em className="badge">已暂停</em>}
-              </span>
-              <span className="line-meta">
-                {project && <span>{project.name}</span>}
-                <span>{repeatLabel(task.repeat)}</span>
-                {task.dueTime && <span className="num">{task.dueTime}</span>}
-                {task.tags.slice(0, 2).map((t) => (
-                  <span key={t}>#{t}</span>
-                ))}
-              </span>
-            </span>
-            <span className="line-side">
-              {next ? (
-                <span className="next">{`${relativeDay(next, today)}${task.dueTime ? " " + task.dueTime : ""}`}</span>
-              ) : (
-                <span className="next muted">不出现</span>
-              )}
-            </span>
+      <div className="list-bar">
+        <span className="list-count">未完成 {pending.length}</span>
+        <div className="sort-mini">
+          <select value={sortKey} onChange={(e) => setSortKey(e.target.value as SortKey)} aria-label="排序方式">
+            <option value="due">按时间</option>
+            <option value="priority">按优先级</option>
+            <option value="created">按创建</option>
+          </select>
+          <button onClick={() => setDesc((d) => !d)} title={desc ? "当前：倒序" : "当前：正序"}>
+            {desc ? "↓" : "↑"}
           </button>
-        );
-      })}
+        </div>
+      </div>
+
+      {pending.length === 0 && done.length > 0 && (
+        <div className="empty sm">没有未完成的任务了</div>
+      )}
+      {pending.map(({ task, next }) => renderRow(task, next))}
+
+      {done.length > 0 && (
+        <>
+          <button className="section-head as-button" onClick={() => setShowDone((v) => !v)}>
+            <span className="section-title muted">已完成</span>
+            <span className="section-count">{done.length}</span>
+            <Chevron size={14} className={showDone ? "rot" : ""} />
+          </button>
+          {showDone && done.map(({ task, inst }) => renderRow(task, null, inst))}
+        </>
+      )}
     </div>
   );
 }
