@@ -16,12 +16,15 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
- * 今日清单小部件：4×2 显示 3 行，4×4 显示 5 行。
- * 数据来自原生缓存的 /instances，不依赖 WebView，App 没开也能显示。
+ * 今日清单小部件。4×2 显示 3 行，4×4 显示 5 行。
+ * 交互：只有左侧圆圈会「完成」任务，点其它地方打开 App（避免整行误触）。
  */
 public class EtWidgetProvider extends AppWidgetProvider {
     private static final int[] ROW_IDS = {
         R.id.widget_row1, R.id.widget_row2, R.id.widget_row3, R.id.widget_row4, R.id.widget_row5,
+    };
+    private static final int[] CHECK_IDS = {
+        R.id.widget_check1, R.id.widget_check2, R.id.widget_check3, R.id.widget_check4, R.id.widget_check5,
     };
     private static final int[] TITLE_IDS = {
         R.id.widget_t1, R.id.widget_t2, R.id.widget_t3, R.id.widget_t4, R.id.widget_t5,
@@ -57,7 +60,8 @@ public class EtWidgetProvider extends AppWidgetProvider {
                     for (int i = 0; i < items.length(); i++) {
                         JSONObject it = items.getJSONObject(i);
                         if (!today.equals(it.optString("dueDate", ""))) continue;
-                        if ("done".equals(it.optString("status")) || "skipped".equals(it.optString("status"))) {
+                        String st = it.optString("status");
+                        if ("done".equals(st) || "skipped".equals(st)) {
                             doneCount++;
                             continue;
                         }
@@ -78,55 +82,60 @@ public class EtWidgetProvider extends AppWidgetProvider {
             }
         );
 
-        rv.setTextViewText(R.id.widget_title, "今天 · " + pending.size() + " 件");
-        rv.setTextViewText(R.id.widget_date, dateText.isEmpty() ? "" : dateText.substring(5).replace("-", "/"));
-        rv.setTextViewText(R.id.widget_foot, doneCount > 0 ? "已完成 " + doneCount + " 件" : "打开 eToe");
-
-        boolean any = false;
-        for (int i = 0; i < ROW_IDS.length; i++) {
-            if (i < pending.size()) {
-                JSONObject it = pending.get(i);
-                any = true;
-                rv.setViewVisibility(ROW_IDS[i], View.VISIBLE);
-                rv.setTextViewText(TITLE_IDS[i], it.optString("title", ""));
-                rv.setTextViewText(TIME_IDS[i], shortTime(it.optString("dueAt", "")));
-
-                Intent done = new Intent(c, EtActionReceiver.class)
-                    .setAction(EtActionReceiver.ACTION_DONE)
-                    .putExtra("instanceId", it.optLong("id", 0));
-                PendingIntent pi = PendingIntent.getBroadcast(
-                    c,
-                    7000 + i,
-                    done,
-                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
-                );
-                rv.setOnClickPendingIntent(ROW_IDS[i], pi);
-            } else {
-                rv.setViewVisibility(ROW_IDS[i], View.GONE);
-            }
-        }
-
-        if (!any) {
-            rv.setViewVisibility(ROW_IDS[0], View.VISIBLE);
-            rv.setTextViewText(TITLE_IDS[0], "今天空着");
-            rv.setTextViewText(TIME_IDS[0], "");
-            rv.setViewVisibility(ROW_IDS[1], View.GONE);
-        }
-
         Intent open = new Intent(c, MainActivity.class);
         PendingIntent openPi = PendingIntent.getActivity(
             c, 7001, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
+
+        rv.setTextViewText(R.id.widget_title, "今天 · " + pending.size() + " 件");
+        rv.setTextViewText(R.id.widget_date, dateText.isEmpty() ? "" : dateText.substring(5).replace("-", "/"));
+        rv.setTextViewText(R.id.widget_foot, doneCount > 0 ? "已完成 " + doneCount + " 件 · 打开" : "打开 eToe");
+
+        if (pending.isEmpty()) {
+            rv.setViewVisibility(ROW_IDS[0], View.VISIBLE);
+            rv.setViewVisibility(CHECK_IDS[0], View.INVISIBLE);
+            rv.setTextViewText(TITLE_IDS[0], "今天空着");
+            rv.setTextViewText(TIME_IDS[0], "");
+            rv.setOnClickPendingIntent(ROW_IDS[0], openPi);
+            for (int i = 1; i < ROW_IDS.length; i++) rv.setViewVisibility(ROW_IDS[i], View.GONE);
+        } else {
+            for (int i = 0; i < ROW_IDS.length; i++) {
+                if (i >= pending.size()) {
+                    rv.setViewVisibility(ROW_IDS[i], View.GONE);
+                    continue;
+                }
+                JSONObject it = pending.get(i);
+                rv.setViewVisibility(ROW_IDS[i], View.VISIBLE);
+                rv.setViewVisibility(CHECK_IDS[i], View.VISIBLE);
+                rv.setTextViewText(TITLE_IDS[i], it.optString("title", ""));
+                rv.setTextViewText(TIME_IDS[i], shortTime(it.optString("dueAt", "")));
+
+                // 整行 → 打开 App（不会误标完成）
+                rv.setOnClickPendingIntent(ROW_IDS[i], openPi);
+
+                // 只有这个圆圈 → 完成
+                Intent done = new Intent(c, EtActionReceiver.class)
+                    .setAction(EtActionReceiver.ACTION_DONE)
+                    .putExtra("instanceId", it.optLong("id", 0));
+                PendingIntent donePi = PendingIntent.getBroadcast(
+                    c, 7000 + i, done, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+                );
+                rv.setOnClickPendingIntent(CHECK_IDS[i], donePi);
+            }
+        }
+
         rv.setOnClickPendingIntent(R.id.widget_foot, openPi);
         rv.setOnClickPendingIntent(R.id.widget_title, openPi);
-
         return rv;
     }
 
     /** 2026-11-01T00:30:00.000Z → 08:30（按设备时区） */
     private static String shortTime(String iso) {
         try {
-            java.text.SimpleDateFormat in = new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US);
+            java.text.SimpleDateFormat in = new java.text.SimpleDateFormat(
+                "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
+                java.util.Locale.US
+            );
             in.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
             java.util.Date d = in.parse(iso);
             if (d == null) return "";
