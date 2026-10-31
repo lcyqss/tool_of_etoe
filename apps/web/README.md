@@ -1,57 +1,27 @@
-# eToe Web 原型
+# apps/web
 
-界面原型：**假数据 + localStorage**，接口形状按 [`docs/spec/03-接口契约.md`](../../docs/spec/03-接口契约.md) 来。
-确认手感之后，把 `src/store.tsx` 里的本地实现换成 `fetch('/api/v1/...')` 即可，组件不用动。
+React 管理端。运行方式、演示账号、已打通的功能见根目录 [README](../../README.md)。
 
-## 长这样
-
-| 今日 | 任务抽屉 |
-|---|---|
-| ![今日](../../docs/screens/web-today.png) | ![抽屉](../../docs/screens/web-task-drawer.png) |
-
-| 快速添加 | 通知预览 |
-|---|---|
-| ![快速添加](../../docs/screens/web-quick-add.png) | ![通知](../../docs/screens/notify-preview.png) |
-
-## 跑起来
-
-在仓库根目录：
-
-```bash
-pnpm install
-pnpm dev
-```
-
-打开 <http://127.0.0.1:5177>。数据存在浏览器 localStorage，右上角设置里可以重置。
-
-## 已经能点的东西
-
-| 位置 | 能做什么 |
-|---|---|
-| 今日 | 勾选完成（带撤销）、逾期分组、**逾期满 7 天的「顺延 / 放弃」卡片** |
-| 侧栏 | 切换项目 / 收件箱 / 标签 / 归档 / 设置，新建项目 |
-| 任务抽屉 | 标题、项目、日期、全天、循环（每天/每 N 天/每周/每月）、提醒、优先级、标签、备注、下次预览 |
-| 快速添加 | `Ctrl+K`，试 `明天 9点 交周报 #工作` |
-| 通知预览 | 顶栏「通知」，手机 / 电脑两种样式，按钮真的会改数据 |
-| 手机预览 | 顶栏「手机」，390px 画框里的今日页 |
-| 设置 | 免打扰、汇总时间、设备列表、导出 JSON、重置演示数据 |
-
-## 直接从某一屏开始（截图 / 演示用）
+## 结构
 
 ```
-/?demo=drawer     打开任务编辑抽屉
-/?demo=new        打开「新建任务」
-/?demo=quick      打开快速添加
-/?demo=quick&q=明天 9点 交周报 #工作   预填解析结果
-/?demo=notify     打开通知预览
-/?demo=phone      打开手机预览
+src/
+├─ App.tsx            路由/布局：今日、项目、标签、归档、设置 + 抽屉/浮层
+├─ store.tsx          全应用状态：认证、加载、乐观更新、Toast
+├─ lib/api.ts         接口封装 + 字段适配（rrule ↔ Repeat、实例）
+├─ lib/recurrence.ts  纯展示逻辑：下次时间、今日分组、逾期判定
+├─ lib/date.ts        日期与时区
+├─ lib/quickparse.ts  快速添加的自然语言解析
+└─ components/        Auth / TaskRow / TaskDrawer / QuickAdd / NotifyPreview / Toast
 ```
 
-## 和正式版的差异（原型故意没做）
+## 和规格的对应
 
-- 没有登录、没有后端、没有真实同步
-- 拖拽排序、右键菜单、搜索高亮未做
-- 手机端是画框预览，不是真的 Capacitor 壳
-- 汇总通知只做了预览，没有真的定时
+| 界面 | 规格 |
+|---|---|
+| 今日三组 + 逾期待处理卡片 | `docs/spec/04` §3.3 |
+| 任务抽屉字段与「今天/明天生效」 | `docs/spec/04` §3.5 |
+| 通知三按钮样式 | `docs/spec/02` §3、`docs/spec/04` §4.4 |
+| 手机端布局 | `docs/spec/04` §4 |
 
-这些都在 `docs/spec/` 里有规格，接后端时按 03 的契约补齐。
+改界面之前先改规格，再改这里。
