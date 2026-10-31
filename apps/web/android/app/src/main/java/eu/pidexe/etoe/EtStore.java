@@ -98,6 +98,15 @@ public final class EtStore {
         return prefs(c).getString(KEY_LAST_ERROR, "");
     }
 
+    /** 每块小部件各记各的页码 */
+    public static int page(Context c, int widgetId) {
+        return prefs(c).getInt("page_" + widgetId, 0);
+    }
+
+    public static void savePage(Context c, int widgetId, int page) {
+        prefs(c).edit().putInt("page_" + widgetId, Math.max(0, page)).apply();
+    }
+
     public static void clear(Context c) {
         prefs(c).edit().clear().apply();
     }

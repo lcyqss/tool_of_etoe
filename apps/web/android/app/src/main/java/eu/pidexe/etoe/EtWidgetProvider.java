@@ -6,6 +6,7 @@ import android.appwidget.AppWidgetProvider;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.os.Bundle;
 import android.view.View;
 import android.widget.RemoteViews;
 import java.util.ArrayList;
@@ -16,21 +17,29 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
- * 今日清单小部件。4×2 显示 3 行，4×4 显示 5 行。
- * 交互：只有左侧圆圈会「完成」任务，点其它地方打开 App（避免整行误触）。
+ * 今日清单小部件。
+ * - 行数跟着小部件高度走（4×2 三行，4×4 六行，再大八行）
+ * - 条数超出一页时，底部出现 ‹ 1/3 › 翻页
+ * - 只有左侧圆圈会「完成」，点其它地方打开 App
  */
 public class EtWidgetProvider extends AppWidgetProvider {
+    private static final int MAX_ROWS = 8;
+
     private static final int[] ROW_IDS = {
-        R.id.widget_row1, R.id.widget_row2, R.id.widget_row3, R.id.widget_row4, R.id.widget_row5,
+        R.id.widget_row1, R.id.widget_row2, R.id.widget_row3, R.id.widget_row4,
+        R.id.widget_row5, R.id.widget_row6, R.id.widget_row7, R.id.widget_row8,
     };
     private static final int[] CHECK_IDS = {
-        R.id.widget_check1, R.id.widget_check2, R.id.widget_check3, R.id.widget_check4, R.id.widget_check5,
+        R.id.widget_check1, R.id.widget_check2, R.id.widget_check3, R.id.widget_check4,
+        R.id.widget_check5, R.id.widget_check6, R.id.widget_check7, R.id.widget_check8,
     };
     private static final int[] TITLE_IDS = {
-        R.id.widget_t1, R.id.widget_t2, R.id.widget_t3, R.id.widget_t4, R.id.widget_t5,
+        R.id.widget_t1, R.id.widget_t2, R.id.widget_t3, R.id.widget_t4,
+        R.id.widget_t5, R.id.widget_t6, R.id.widget_t7, R.id.widget_t8,
     };
     private static final int[] TIME_IDS = {
-        R.id.widget_time1, R.id.widget_time2, R.id.widget_time3, R.id.widget_time4, R.id.widget_time5,
+        R.id.widget_time1, R.id.widget_time2, R.id.widget_time3, R.id.widget_time4,
+        R.id.widget_time5, R.id.widget_time6, R.id.widget_time7, R.id.widget_time8,
     };
 
     @Override
@@ -38,14 +47,41 @@ public class EtWidgetProvider extends AppWidgetProvider {
         for (int id : appWidgetIds) manager.updateAppWidget(id, build(context, id));
     }
 
+    @Override
+    public void onAppWidgetOptionsChanged(Context context, AppWidgetManager manager, int widgetId, Bundle newOptions) {
+        // 用户拉大小部件 → 行数变了，重绘
+        manager.updateAppWidget(widgetId, build(context, widgetId));
+    }
+
     public static void refresh(Context c) {
         AppWidgetManager manager = AppWidgetManager.getInstance(c);
-        int[] ids = manager.getAppWidgetIds(new ComponentName(c, EtWidgetProvider.class));
-        for (int id : ids) manager.updateAppWidget(id, build(c, id));
+        for (int id : manager.getAppWidgetIds(new ComponentName(c, EtWidgetProvider.class))) {
+            manager.updateAppWidget(id, build(c, id));
+        }
+    }
+
+    public static void updateOne(Context c, int widgetId) {
+        AppWidgetManager manager = AppWidgetManager.getInstance(c);
+        manager.updateAppWidget(widgetId, build(c, widgetId));
+    }
+
+    /** 小部件高度决定能放几行 */
+    private static int rowsFor(AppWidgetManager manager, int widgetId) {
+        int h;
+        try {
+            h = manager.getAppWidgetOptions(widgetId).getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 110);
+        } catch (Exception e) {
+            h = 110;
+        }
+        if (h >= 280) return MAX_ROWS;
+        if (h >= 200) return 6;
+        if (h >= 140) return 4;
+        return 3;
     }
 
     private static RemoteViews build(Context c, int widgetId) {
         RemoteViews rv = new RemoteViews(c.getPackageName(), R.layout.etoe_widget);
+        AppWidgetManager manager = AppWidgetManager.getInstance(c);
 
         List<JSONObject> rows = new ArrayList<>();
         int doneCount = 0;
@@ -73,7 +109,6 @@ public class EtWidgetProvider extends AppWidgetProvider {
             }
         } catch (Exception ignored) {}
 
-        // 刚点掉的排到最后，未完成的按时间升序
         Collections.sort(
             rows,
             new Comparator<JSONObject>() {
@@ -87,6 +122,15 @@ public class EtWidgetProvider extends AppWidgetProvider {
             }
         );
 
+        int perPage = rowsFor(manager, widgetId);
+        int pages = Math.max(1, (rows.size() + perPage - 1) / perPage);
+        int page = EtStore.page(c, widgetId);
+        if (page > pages - 1) {
+            page = pages - 1;
+            EtStore.savePage(c, widgetId, page);
+        }
+        if (page < 0) page = 0;
+
         int pendingCount = 0;
         for (JSONObject it : rows) if (!"donelocal".equals(it.optString("status"))) pendingCount++;
 
@@ -97,11 +141,9 @@ public class EtWidgetProvider extends AppWidgetProvider {
 
         rv.setTextViewText(R.id.widget_title, "今天 · " + pendingCount + " 件");
         rv.setTextViewText(R.id.widget_date, dateText.isEmpty() ? "" : dateText.substring(5).replace("-", "/"));
-        rv.setTextViewText(R.id.widget_foot, doneCount > 0 ? "已完成 " + doneCount + " 件 · 打开" : "打开 eToe");
-
-        // 整个小部件（含空白处）点哪儿都能进 App；行/圆圈有自己的点击会优先
         rv.setOnClickPendingIntent(R.id.widget_root, openPi);
 
+        // ---- 行 ----
         if (rows.isEmpty()) {
             rv.setViewVisibility(ROW_IDS[0], View.VISIBLE);
             rv.setViewVisibility(CHECK_IDS[0], View.INVISIBLE);
@@ -110,14 +152,16 @@ public class EtWidgetProvider extends AppWidgetProvider {
             rv.setInt(TITLE_IDS[0], "setPaintFlags", 0);
             rv.setTextColor(TITLE_IDS[0], android.graphics.Color.parseColor("#1C1B18"));
             rv.setOnClickPendingIntent(ROW_IDS[0], openPi);
-            for (int i = 1; i < ROW_IDS.length; i++) rv.setViewVisibility(ROW_IDS[i], View.GONE);
+            for (int i = 1; i < MAX_ROWS; i++) rv.setViewVisibility(ROW_IDS[i], View.GONE);
         } else {
-            for (int i = 0; i < ROW_IDS.length; i++) {
-                if (i >= rows.size()) {
+            int start = page * perPage;
+            for (int i = 0; i < MAX_ROWS; i++) {
+                int idx = start + i;
+                if (i >= perPage || idx >= rows.size()) {
                     rv.setViewVisibility(ROW_IDS[i], View.GONE);
                     continue;
                 }
-                JSONObject it = rows.get(i);
+                JSONObject it = rows.get(idx);
                 boolean done = "donelocal".equals(it.optString("status"));
 
                 rv.setViewVisibility(ROW_IDS[i], View.VISIBLE);
@@ -126,7 +170,6 @@ public class EtWidgetProvider extends AppWidgetProvider {
                 rv.setTextViewText(TIME_IDS[i], shortTime(it.optString("dueAt", "")));
 
                 if (done) {
-                    // 点下立刻变成「已完成」的样子，给点击反馈
                     rv.setInt(CHECK_IDS[i], "setBackgroundResource", R.drawable.widget_check_bg_done);
                     rv.setInt(TITLE_IDS[i], "setPaintFlags", android.graphics.Paint.STRIKE_THRU_TEXT_FLAG);
                     rv.setTextColor(TITLE_IDS[i], android.graphics.Color.parseColor("#9A978E"));
@@ -142,19 +185,43 @@ public class EtWidgetProvider extends AppWidgetProvider {
                         .setAction(EtActionReceiver.ACTION_DONE)
                         .putExtra("instanceId", it.optLong("id", 0));
                     PendingIntent donePi = PendingIntent.getBroadcast(
-                        c,
-                        7000 + i,
-                        doneIntent,
-                        PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+                        c, 7000 + i, doneIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
                     );
                     rv.setOnClickPendingIntent(CHECK_IDS[i], donePi);
                 }
             }
         }
 
+        // ---- 分页 ----
+        boolean many = pages > 1;
+        rv.setViewVisibility(R.id.widget_prev, many ? View.VISIBLE : View.INVISIBLE);
+        rv.setViewVisibility(R.id.widget_next, many ? View.VISIBLE : View.INVISIBLE);
+        rv.setViewVisibility(R.id.widget_page, many ? View.VISIBLE : View.INVISIBLE);
+        if (many) {
+            rv.setTextViewText(R.id.widget_page, (page + 1) + "/" + pages);
+            rv.setTextColor(R.id.widget_prev, page > 0 ? android.graphics.Color.parseColor("#57544C") : android.graphics.Color.parseColor("#D9D6CD"));
+            rv.setTextColor(R.id.widget_next, page < pages - 1 ? android.graphics.Color.parseColor("#57544C") : android.graphics.Color.parseColor("#D9D6CD"));
+
+            rv.setOnClickPendingIntent(R.id.widget_prev, pagePi(c, widgetId, -1));
+            rv.setOnClickPendingIntent(R.id.widget_next, pagePi(c, widgetId, +1));
+        }
+
+        // ---- 底部 ----
+        rv.setTextViewText(R.id.widget_foot, doneCount > 0 ? "完成 " + doneCount + " · 打开" : "打开");
         rv.setOnClickPendingIntent(R.id.widget_foot, openPi);
         rv.setOnClickPendingIntent(R.id.widget_title, openPi);
+
         return rv;
+    }
+
+    private static PendingIntent pagePi(Context c, int widgetId, int delta) {
+        Intent i = new Intent(c, EtPageReceiver.class)
+            .setAction(EtPageReceiver.ACTION_PAGE)
+            .putExtra("widgetId", widgetId)
+            .putExtra("delta", delta);
+        // widgetId 可能很大，直接 *10 会溢出 int
+        int req = (widgetId % 100000) * 10 + (delta > 0 ? 2 : 1);
+        return PendingIntent.getBroadcast(c, req, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
 
     /** 2026-11-01T00:30:00.000Z → 08:30（按设备时区） */

@@ -55,6 +55,11 @@
             </intent-filter>
         </receiver>
 
+        <!-- 小部件翻页 -->
+        <receiver
+            android:name=".EtPageReceiver"
+            android:exported="false" />
+
         <!-- 桌面小部件 -->
         <receiver
             android:name=".EtWidgetProvider"
