@@ -9,6 +9,18 @@ import { nowIso } from "./time.ts";
 const app = Fastify({ logger: true, bodyLimit: 1_000_000 });
 
 await app.register(cookie);
+
+// 容忍"声明了 JSON 但没有 body"的请求（DELETE 等）：当成 {} 处理，
+// 否则 Fastify 会以 FST_ERR_CTP_EMPTY_JSON_BODY 直接 400
+app.addContentTypeParser("application/json", { parseAs: "string" }, (_req, body, done) => {
+  const text = typeof body === "string" ? body.trim() : "";
+  if (!text) return done(null, {});
+  try {
+    done(null, JSON.parse(text));
+  } catch (err) {
+    done(err as Error, undefined);
+  }
+});
 // Capacitor WebView 的页面来源是 https://localhost / capacitor://localhost，
 // 跨源调 API 必须放行（客户端用 Bearer，不依赖 Cookie）
 await app.register(cors, {

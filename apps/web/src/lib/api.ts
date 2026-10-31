@@ -14,9 +14,12 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const base = getBase();
   const token = getToken();
   const headers: Record<string, string> = {
-    "Content-Type": "application/json",
     ...((init.headers as Record<string, string> | undefined) ?? {}),
   };
+  // 只有带 body 时才声明 JSON，否则 DELETE 这类空体会被 Fastify 拒成 400
+  if (init.body !== undefined && init.body !== null) {
+    headers["Content-Type"] = "application/json";
+  }
   if (token) headers.Authorization = `Bearer ${token}`;
 
   const res = await fetch(`${base}/api/v1${path}`, {
