@@ -273,13 +273,21 @@ function Sidebar({
   const inboxCount = state.tasks.filter((t) => t.status === "active" && t.projectId === null).length;
   const archivedCount = state.tasks.filter((t) => t.status === "archived").length;
   const tags = useMemo(() => {
+    // 标签是"还有事要做"的入口：做完的一次性任务不再计数，
+    // 否则侧栏会长期挂着一堆点进去什么都没有的标签
+    const finished = new Set(
+      state.instances
+        .filter((i) => i.status === "done" || i.status === "skipped")
+        .map((i) => i.taskId),
+    );
     const m = new Map<string, number>();
     for (const t of state.tasks) {
       if (t.status !== "active") continue;
+      if (t.repeat.kind === "once" && finished.has(t.id)) continue;
       for (const tag of t.tags) m.set(tag, (m.get(tag) ?? 0) + 1);
     }
     return [...m.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6);
-  }, [state.tasks]);
+  }, [state.tasks, state.instances]);
 
   const active = (k: string, id?: number) =>
     view.kind === k && (id === undefined || (view as { id?: number }).id === id);
