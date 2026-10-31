@@ -13,6 +13,28 @@ const schema = readFileSync(fileURLToPath(new URL("./schema.sql", import.meta.ur
 export const db = new DatabaseSync(file);
 db.exec(schema);
 
+/**
+ * 老库补列。schema.sql 用的是 CREATE TABLE IF NOT EXISTS，
+ * 对已存在的表不会加字段，所以增量迁移只能写在这里。
+ */
+function migrate(): void {
+  const cols = db.prepare("PRAGMA table_info(user)").all() as unknown as { name: string }[];
+  const has = (name: string) => cols.some((c) => c.name === name);
+
+  if (!has("role")) db.exec("ALTER TABLE user ADD COLUMN role TEXT NOT NULL DEFAULT 'member'");
+  if (!has("status")) db.exec("ALTER TABLE user ADD COLUMN status TEXT NOT NULL DEFAULT 'active'");
+  if (!has("disabled_at")) db.exec("ALTER TABLE user ADD COLUMN disabled_at TEXT");
+  if (!has("last_login_at")) db.exec("ALTER TABLE user ADD COLUMN last_login_at TEXT");
+
+  // 没有管理员时，把最早创建的那个用户升为管理员，否则没人能进管理页
+  const admins = (db.prepare("SELECT COUNT(*) AS n FROM user WHERE role = 'admin'").get() as { n: number }).n;
+  if (admins === 0) {
+    db.exec("UPDATE user SET role = 'admin' WHERE id = (SELECT MIN(id) FROM user)");
+  }
+}
+
+migrate();
+
 export interface UserRow {
   id: number;
   username: string;
@@ -21,6 +43,10 @@ export interface UserRow {
   timezone: string;
   all_day_remind_at: string;
   created_at: string;
+  role: "admin" | "member";
+  status: "active" | "disabled";
+  disabled_at: string | null;
+  last_login_at: string | null;
 }
 
 export interface TaskRow {

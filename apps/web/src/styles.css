@@ -1054,6 +1054,132 @@ textarea.control {
   margin-top: 20px;
   gap: 10px;
 }
+
+.pwd-inline {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 220px;
+}
+.pwd-inline .inline {
+  justify-content: flex-end;
+}
+
+/* ---------- 管理员页 ---------- */.admin {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  padding-bottom: 40px;
+}
+.admin-board {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+}
+.board-card {
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px 14px;
+}
+.board-label {
+  font-size: 12px;
+  color: #8b877d;
+}
+.board-value {
+  font-size: 20px;
+  font-weight: 600;
+  margin-top: 4px;
+  color: #1c1b18;
+}
+.board-unit {
+  font-size: 11px;
+  font-weight: 400;
+  color: #a09c92;
+  margin-left: 4px;
+}
+.board-sub {
+  font-size: 11.5px;
+  color: #a09c92;
+  margin-top: 2px;
+}
+.admin-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.admin-head h3 {
+  margin: 0;
+  font-size: 14px;
+}
+.num-input {
+  width: 64px;
+  text-align: center;
+}
+.user-table {
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.user-row {
+  display: grid;
+  grid-template-columns: minmax(120px, 1.4fr) 90px 70px 60px 110px minmax(190px, 1.4fr);
+  gap: 8px;
+  align-items: center;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+}
+.user-row:last-child {
+  border-bottom: 0;
+}
+.user-row.head {
+  background: #fbfaf6;
+  font-size: 12px;
+  color: #8b877d;
+}
+.user-row.off {
+  color: #a09c92;
+}
+.user-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.user-actions {
+  display: flex;
+  gap: 6px;
+  justify-content: flex-end;
+}
+.user-actions button:disabled {
+  opacity: 0.35;
+}
+
+@media (max-width: 760px) {
+  .user-row {
+    grid-template-columns: 1fr auto;
+    grid-auto-rows: min-content;
+  }
+  .user-row.head {
+    display: none;
+  }
+  .user-row > span:nth-child(2),
+  .user-row > span:nth-child(3),
+  .user-row > span:nth-child(4),
+  .user-row > span:nth-child(5) {
+    display: none;
+  }
+  .user-actions {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+  }
+}
 .seg {
   display: inline-flex;
   background: #f1efe9;

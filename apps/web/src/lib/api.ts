@@ -56,6 +56,35 @@ export interface ApiUser {
   id: number;
   username: string;
   timezone: string;
+  role?: "admin" | "member";
+}
+
+export interface ApiAdminUser {
+  id: number;
+  username: string;
+  role: "admin" | "member";
+  status: "active" | "disabled";
+  createdAt: string;
+  lastLoginAt: string | null;
+  disabledAt: string | null;
+  tasks: number;
+  instances: number;
+  projects: number;
+  devices: number;
+}
+
+export interface ApiAdminOverview {
+  dbBytes: number;
+  backupBytes: number;
+  backups: number;
+  diskFreeBytes: number;
+  diskTotalBytes: number;
+  users: number;
+  maxUsers: number;
+  activeUsers: number;
+  tasks: number;
+  instances: number;
+  logins: number;
 }
 
 export interface ApiHealth {
@@ -234,6 +263,20 @@ export const api = {
   setup: (username: string, password: string) =>
     request<{ user: ApiUser }>("/auth/setup", { method: "POST", body: JSON.stringify({ username, password }) }),
   logout: () => request<{ ok: true }>("/auth/logout", { method: "POST", body: "{}" }),
+  changePassword: (current: string, next: string) =>
+    request<{ ok: true }>("/auth/password", { method: "POST", body: JSON.stringify({ current, next }) }),
+
+  adminUsers: () => request<{ items: ApiAdminUser[]; maxUsers: number }>("/admin/users"),
+  adminCreateUser: (body: { username: string; password: string; role: "admin" | "member" }) =>
+    request<ApiAdminUser>("/admin/users", { method: "POST", body: JSON.stringify(body) }),
+  adminDisableUser: (id: number) => request<{ ok: true }>(`/admin/users/${id}/disable`, { method: "POST", body: "{}" }),
+  adminEnableUser: (id: number) => request<{ ok: true }>(`/admin/users/${id}/enable`, { method: "POST", body: "{}" }),
+  adminResetPassword: (id: number, password: string) =>
+    request<{ ok: true }>(`/admin/users/${id}/password`, { method: "POST", body: JSON.stringify({ password }) }),
+  adminDeleteUser: (id: number) => request<{ ok: true }>(`/admin/users/${id}`, { method: "DELETE" }),
+  adminSetMaxUsers: (maxUsers: number) =>
+    request<{ maxUsers: number }>("/admin/settings", { method: "PATCH", body: JSON.stringify({ maxUsers }) }),
+  adminOverview: () => request<ApiAdminOverview>("/admin/overview"),
 
   projects: () => request<ApiProject[]>("/projects"),
   createProject: (name: string, color: string) =>

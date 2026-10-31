@@ -7,12 +7,14 @@ import { TaskDrawer } from "./components/TaskDrawer";
 import { QuickAdd } from "./components/QuickAdd";
 import { NotifyPreview } from "./components/NotifyPreview";
 import { Toast } from "./components/Toast";
-import { Calendar, Chevron, Gear, Inbox, Menu, Plus, Search, X } from "./components/Icons";
+import { Calendar, Chevron, Gear, Inbox, Menu, Plus, Search, Users, X } from "./components/Icons";
 import { AuthScreen, BootScreen, ErrorScreen } from "./components/Auth";
 import { NativePanel } from "./components/NativePanel";
+import { AdminView } from "./components/AdminView";
 import { ProjectDialog } from "./components/ProjectDialog";
 import { isNative } from "./native";
 import { bucketToday, nextOccurrence, remindLabel, repeatLabel } from "./lib/recurrence";
+import { api } from "./lib/api";
 import { atTime, dateLabel, diffDays, minutesLabel, relativeDay, todayKey } from "./lib/date";
 
 type View =
@@ -21,6 +23,7 @@ type View =
   | { kind: "project"; id: number }
   | { kind: "tag"; name: string }
   | { kind: "archive" }
+  | { kind: "admin" }
   | { kind: "settings" };
 
 export default function App() {
@@ -128,6 +131,7 @@ function Shell() {
     if (demo === "drawer") setEditing(state.tasks.find((t) => t.title.includes("单词")) ?? state.tasks[0] ?? emptyTask());
     if (demo === "new") setEditing(emptyTask());
     if (demo === "nav") setNavOpen(true);
+    if (demo === "admin") setView({ kind: "admin" });
     if (demo === "archive") setView({ kind: "archive" });
     if (demo === "inbox") setView({ kind: "inbox" });
     if (demo === "project") setProjectDialog(state.projects[0] ?? "new");
@@ -146,7 +150,9 @@ function Shell() {
             ? `#${view.name}`
             : view.kind === "archive"
               ? "归档"
-              : "设置";
+              : view.kind === "admin"
+                ? "管理员"
+                : "设置";
 
   return (
     <div className={`app${navOpen ? " nav-open" : ""}`}>
@@ -212,6 +218,7 @@ function Shell() {
             />
           )}
           {view.kind === "archive" && <ArchiveView onOpen={setEditing} />}
+          {view.kind === "admin" && <AdminView />}
           {view.kind === "settings" && <SettingsView />}
         </div>
       </main>
@@ -257,7 +264,7 @@ function Sidebar({
   onNewProject: () => void;
   onEditProject: (p: Project) => void;
 }) {
-  const { state } = useStore();
+  const { state, me } = useStore();
 
   const todayCount = rows.filter(
     (r) => r.inst.status === "pending" && r.inst.dueDate <= todayKey(),
@@ -357,6 +364,14 @@ function Sidebar({
           归档
           {archivedCount > 0 && <span className="count">{archivedCount}</span>}
         </button>
+
+        {me?.role === "admin" && (
+          <button className={`nav${view.kind === "admin" ? " on" : ""}`} onClick={() => setView({ kind: "admin" })}>
+            <Users size={16} />
+            管理员
+          </button>
+        )}
+
         <button className={`nav${view.kind === "settings" ? " on" : ""}`} onClick={() => setView({ kind: "settings" })}>
           <Gear size={16} />
           设置
@@ -750,8 +765,69 @@ function ArchiveView({ onOpen }: { onOpen: (t: Task) => void }) {
   );
 }
 
+function ChangePassword() {
+  const { notify } = useStore();
+  const [open, setOpen] = useState(false);
+  const [current, setCurrent] = useState("");
+  const [next, setNext] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function submit() {
+    setBusy(true);
+    setError("");
+    try {
+      await api.changePassword(current, next);
+      notify("密码已修改");
+      setOpen(false);
+      setCurrent("");
+      setNext("");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "修改失败");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!open) {
+    return (
+      <button className="ghost sm" onClick={() => setOpen(true)}>
+        修改密码
+      </button>
+    );
+  }
+
+  return (
+    <div className="pwd-inline">
+      <input
+        className="control"
+        type="password"
+        placeholder="当前密码"
+        value={current}
+        onChange={(e) => setCurrent(e.target.value)}
+      />
+      <input
+        className="control"
+        type="password"
+        placeholder="新密码（至少 8 位）"
+        value={next}
+        onChange={(e) => setNext(e.target.value)}
+      />
+      <div className="inline">
+        <button className="ghost sm" onClick={() => setOpen(false)}>
+          取消
+        </button>
+        <button className="primary sm" disabled={busy || !current || next.length < 8} onClick={() => void submit()}>
+          保存
+        </button>
+      </div>
+      {error && <div className="field-error">{error}</div>}
+    </div>
+  );
+}
+
 function SettingsView() {
-  const { state, updateSettings, reload, logout } = useStore();
+  const { state, updateSettings, reload, logout, me } = useStore();
 
   function exportJson() {
     const blob = new Blob([JSON.stringify(state, null, 2)], { type: "application/json" });
@@ -863,6 +939,22 @@ function SettingsView() {
             <div className="setting-title">还没有绑定客户端</div>
             <div className="hint">Android / Windows 客户端接入后会出现在这里，可以单独静默或移除</div>
           </div>
+        </div>
+      </section>
+
+      <section>
+        <h3>账号</h3>
+        <div className="setting-row">
+          <div>
+            <div className="setting-title">
+              {me?.username}
+              <em className={`badge${me?.role === "admin" ? " high" : ""}`}>
+                {me?.role === "admin" ? "管理员" : "成员"}
+              </em>
+            </div>
+            <div className="hint">修改密码后，除当前设备外的其他登录会失效</div>
+          </div>
+          <ChangePassword />
         </div>
       </section>
 

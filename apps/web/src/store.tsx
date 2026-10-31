@@ -44,6 +44,7 @@ interface StoreValue {
   state: AppState;
   today: string;
   rows: Row[];
+  me: { username: string; role: "admin" | "member" } | null;
   toast: ToastState | null;
   notify: (msg: string, action?: ToastState["action"]) => void;
   dismiss: () => void;
@@ -74,6 +75,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [initialized, setInitialized] = useState(true);
   const [error, setError] = useState("");
   const [toast, setToast] = useState<ToastState | null>(null);
+  const [me, setMe] = useState<{ username: string; role: "admin" | "member" } | null>(null);
   const timer = useRef<number | undefined>(undefined);
   const today = todayKey();
 
@@ -106,6 +108,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       lastSyncedAt: new Date().toISOString(),
     });
     setStatus("ready");
+    setMe({ username: me.user.username, role: me.user.role === "admin" ? "admin" : "member" });
     // 让桌面小部件立刻反映刚拉到的数据
     void pushToday(instances);
   }, []);
@@ -389,6 +392,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     state,
     today,
     rows,
+    me,
     toast,
     notify,
     dismiss,

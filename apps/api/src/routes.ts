@@ -1,9 +1,12 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { readdirSync, statfsSync, statSync } from "node:fs";
 import {
   db,
   bumpPlan,
+  dbFile,
   getState,
   planVersion,
+  setState,
   type InstanceRow,
   type TaskRow,
   type UserRow,
@@ -207,6 +210,7 @@ export async function registerRoutes(app: FastifyInstance) {
         .get(hashToken(token), nowIso()) as unknown as (UserRow & { device_id: number }) | undefined;
       if (!row) return null;
       db.prepare("UPDATE device SET last_seen_at = ? WHERE id = ?").run(nowIso(), row.device_id);
+      assertEnabled(row);
       return row;
     }
 
@@ -221,13 +225,34 @@ export async function registerRoutes(app: FastifyInstance) {
       .get(hashToken(token), nowIso()) as unknown as UserRow | undefined;
     if (!row) return null;
     db.prepare("UPDATE session SET last_used_at = ? WHERE token_hash = ?").run(nowIso(), hashToken(token));
+    assertEnabled(row);
     return row;
+  }
+
+  /** 被停用的账号即使还拿着有效令牌也不能用 */
+  function assertEnabled(user: UserRow): void {
+    if (user.status === "disabled") {
+      throw new ApiError(403, "ACCOUNT_DISABLED", "账号已停用，请联系管理员");
+    }
   }
 
   function requireUser(req: FastifyRequest): UserRow {
     const user = currentUser(req);
     if (!user) throw new ApiError(401, "UNAUTHENTICATED", "请先登录");
     return user;
+  }
+
+  function requireAdmin(req: FastifyRequest): UserRow {
+    const user = requireUser(req);
+    if (user.role !== "admin") throw new ApiError(403, "FORBIDDEN", "需要管理员权限");
+    return user;
+  }
+
+  /** 吊销某个用户的全部登录态（停用、重置密码时用） */
+  function revokeAll(userId: number): void {
+    const ts = nowIso();
+    db.prepare("UPDATE session SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").run(ts, userId);
+    db.prepare("UPDATE device SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").run(ts, userId);
   }
 
   function startSession(userId: number, req: FastifyRequest, reply: FastifyReply): void {
@@ -269,7 +294,7 @@ export async function registerRoutes(app: FastifyInstance) {
 
     const info = db
       .prepare(
-        "INSERT INTO user(username, password_hash, timezone, all_day_remind_at, created_at) VALUES(?,?,?,?,?)",
+        "INSERT INTO user(username, password_hash, timezone, all_day_remind_at, created_at, role, status) VALUES(?,?,?,?,?,'admin','active')",
       )
       .run(username, hashPassword(password), timezone, "09:00", createdAt);
 
@@ -278,14 +303,42 @@ export async function registerRoutes(app: FastifyInstance) {
     return reply.status(201).send({ user: { id: user.id, username: user.username, timezone: user.timezone } });
   });
 
+  // ---------- 登录限流（内存，重启清零） ----------
+  const loginAttempts = new Map<string, { count: number; until: number }>();
+  const WINDOW_MS = 15 * 60_000;
+  const MAX_FAILS = 10;
+
+  function throttleKey(req: FastifyRequest, username: string): string {
+    return `${req.ip}:${username.toLowerCase()}`;
+  }
+  function checkThrottle(key: string): void {
+    const rec = loginAttempts.get(key);
+    if (rec && rec.until > Date.now() && rec.count >= MAX_FAILS) {
+      throw new ApiError(429, "TOO_MANY_ATTEMPTS", "尝试太多次了，15 分钟后再试");
+    }
+  }
+  function noteFailure(key: string): void {
+    const now = Date.now();
+    const rec = loginAttempts.get(key);
+    if (!rec || rec.until < now) loginAttempts.set(key, { count: 1, until: now + WINDOW_MS });
+    else rec.count += 1;
+  }
+
   app.post("/api/v1/auth/login", async (req, reply) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
     const username = str(body.username, "username", 1, 64);
     const password = typeof body.password === "string" ? body.password : "";
+    const key = throttleKey(req, username);
+    checkThrottle(key);
+
     const user = db.prepare("SELECT * FROM user WHERE username = ?").get(username) as unknown as UserRow | undefined;
     if (!user || !verifyPassword(password, user.password_hash)) {
+      noteFailure(key);
       throw new ApiError(401, "UNAUTHENTICATED", "用户名或密码不对");
     }
+    assertEnabled(user);
+    loginAttempts.delete(key);
+    db.prepare("UPDATE user SET last_login_at = ? WHERE id = ?").run(nowIso(), user.id);
 
     // 客户端登录：带 device 字段就发设备令牌（90 天），不下发 Cookie
     const device = body.device as { name?: string; platform?: string } | undefined;
@@ -363,7 +416,7 @@ export async function registerRoutes(app: FastifyInstance) {
   app.get("/api/v1/auth/me", async (req) => {
     const user = requireUser(req);
     return {
-      user: { id: user.id, username: user.username, timezone: user.timezone },
+      user: { id: user.id, username: user.username, timezone: user.timezone, role: user.role },
       settings: getSettings(user.id),
       planVersion: planVersion(),
       serverTime: nowIso(),
@@ -853,6 +906,215 @@ export async function registerRoutes(app: FastifyInstance) {
       instances,
       settings: getSettings(user.id),
       serverTime: localTime(user.timezone),
+    };
+  });
+
+  // ---------- 自助：修改自己的密码 ----------
+  app.post("/api/v1/auth/password", async (req, reply) => {
+    const user = requireUser(req);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const current = typeof body.current === "string" ? body.current : "";
+    const next = str(body.next, "next", 8, 128);
+
+    if (!verifyPassword(current, user.password_hash)) {
+      throw new ApiError(400, "WRONG_PASSWORD", "当前密码不对", "current");
+    }
+    db.prepare("UPDATE user SET password_hash = ? WHERE id = ?").run(hashPassword(next), user.id);
+
+    // 改完密码让其它设备重新登录，但保持当前这个会话可用
+    const keep = (req.cookies as Record<string, string | undefined> | undefined)?.sid;
+    const ts = nowIso();
+    if (keep) {
+      db.prepare("UPDATE session SET revoked_at = ? WHERE user_id = ? AND token_hash <> ? AND revoked_at IS NULL").run(
+        ts,
+        user.id,
+        hashToken(keep),
+      );
+    } else {
+      db.prepare("UPDATE device SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").run(ts, user.id);
+    }
+    return { ok: true };
+  });
+
+  // ---------- 管理员：用户管理 ----------
+  const maxUsers = () => Number(getState("max_users", "5"));
+
+  function userOut(u: UserRow) {
+    const count = (sql: string) => (db.prepare(sql).get(u.id) as { n: number }).n;
+    return {
+      id: u.id,
+      username: u.username,
+      role: u.role,
+      status: u.status,
+      createdAt: u.created_at,
+      lastLoginAt: u.last_login_at,
+      disabledAt: u.disabled_at,
+      tasks: count("SELECT COUNT(*) AS n FROM task WHERE user_id = ? AND status <> 'archived'"),
+      instances: count("SELECT COUNT(*) AS n FROM task_instance WHERE user_id = ?"),
+      projects: count("SELECT COUNT(*) AS n FROM project WHERE user_id = ? AND deleted_at IS NULL"),
+      devices: count("SELECT COUNT(*) AS n FROM device WHERE user_id = ? AND revoked_at IS NULL"),
+    };
+  }
+
+  app.get("/api/v1/admin/users", async (req) => {
+    requireAdmin(req);
+    const users = db.prepare("SELECT * FROM user ORDER BY id").all() as unknown as UserRow[];
+    return { items: users.map(userOut), maxUsers: maxUsers() };
+  });
+
+  app.post("/api/v1/admin/users", async (req, reply) => {
+    requireAdmin(req);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const username = str(body.username, "username", 3, 32);
+    const password = str(body.password, "password", 8, 128);
+    const role = body.role === "admin" ? "admin" : "member";
+
+    const total = (db.prepare("SELECT COUNT(*) AS n FROM user").get() as { n: number }).n;
+    if (total >= maxUsers()) {
+      throw new ApiError(409, "USER_LIMIT", `最多 ${maxUsers()} 个账号，要加请先提高上限`);
+    }
+    const exists = db.prepare("SELECT id FROM user WHERE username = ?").get(username);
+    if (exists) throw new ApiError(409, "USERNAME_TAKEN", "这个用户名已经有人用了", "username");
+
+    const info = db
+      .prepare(
+        "INSERT INTO user(username, password_hash, timezone, all_day_remind_at, created_at, role, status) VALUES(?,?,?,?,?,?,'active')",
+      )
+      .run(username, hashPassword(password), "Asia/Shanghai", "09:00", nowIso(), role);
+
+    const created = db.prepare("SELECT * FROM user WHERE id = ?").get(Number(info.lastInsertRowid)) as unknown as UserRow;
+    return reply.status(201).send(userOut(created));
+  });
+
+  app.post("/api/v1/admin/users/:id/disable", async (req) => {
+    const me = requireAdmin(req);
+    const id = Number((req.params as { id: string }).id);
+    if (id === me.id) throw new ApiError(400, "CANNOT_DISABLE_SELF", "不能停用自己");
+    const target = db.prepare("SELECT * FROM user WHERE id = ?").get(id) as unknown as UserRow | undefined;
+    if (!target) throw new ApiError(404, "NOT_FOUND", "用户不存在");
+
+    db.prepare("UPDATE user SET status = 'disabled', disabled_at = ? WHERE id = ?").run(nowIso(), id);
+    revokeAll(id);
+    return { ok: true };
+  });
+
+  app.post("/api/v1/admin/users/:id/enable", async (req) => {
+    requireAdmin(req);
+    const id = Number((req.params as { id: string }).id);
+    const target = db.prepare("SELECT id FROM user WHERE id = ?").get(id);
+    if (!target) throw new ApiError(404, "NOT_FOUND", "用户不存在");
+    db.prepare("UPDATE user SET status = 'active', disabled_at = NULL WHERE id = ?").run(id);
+    return { ok: true };
+  });
+
+  app.post("/api/v1/admin/users/:id/password", async (req) => {
+    const me = requireAdmin(req);
+    const id = Number((req.params as { id: string }).id);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const password = str(body.password, "password", 8, 128);
+    const target = db.prepare("SELECT * FROM user WHERE id = ?").get(id) as unknown as UserRow | undefined;
+    if (!target) throw new ApiError(404, "NOT_FOUND", "用户不存在");
+
+    db.prepare("UPDATE user SET password_hash = ? WHERE id = ?").run(hashPassword(password), id);
+    // 改别人的密码会踢掉他所有设备；改自己的会踢掉除当前会话外的其它会话
+    if (id !== me.id) {
+      revokeAll(id);
+    } else {
+      const keep = (req.cookies as Record<string, string | undefined> | undefined)?.sid;
+      if (keep) {
+        db.prepare("UPDATE session SET revoked_at = ? WHERE user_id = ? AND token_hash <> ? AND revoked_at IS NULL").run(
+          nowIso(),
+          id,
+          hashToken(keep),
+        );
+      }
+    }
+    return { ok: true };
+  });
+
+  app.delete("/api/v1/admin/users/:id", async (req) => {
+    const me = requireAdmin(req);
+    const id = Number((req.params as { id: string }).id);
+    if (id === me.id) throw new ApiError(400, "CANNOT_DELETE_SELF", "不能删除自己");
+    const target = db.prepare("SELECT * FROM user WHERE id = ?").get(id) as unknown as UserRow | undefined;
+    if (!target) throw new ApiError(404, "NOT_FOUND", "用户不存在");
+
+    db.exec("BEGIN");
+    try {
+      db.prepare("DELETE FROM notification_log WHERE user_id = ?").run(id);
+      db.prepare("DELETE FROM channel WHERE user_id = ?").run(id);
+      db.prepare("DELETE FROM setting WHERE user_id = ?").run(id);
+      db.prepare("DELETE FROM task_instance WHERE user_id = ?").run(id);
+      db.prepare("DELETE FROM task WHERE user_id = ?").run(id);
+      db.prepare("DELETE FROM project WHERE user_id = ?").run(id);
+      db.prepare("DELETE FROM device WHERE user_id = ?").run(id);
+      db.prepare("DELETE FROM session WHERE user_id = ?").run(id);
+      db.prepare("DELETE FROM user WHERE id = ?").run(id);
+      db.exec("COMMIT");
+    } catch (err) {
+      db.exec("ROLLBACK");
+      throw err;
+    }
+    bumpPlan();
+    return { ok: true };
+  });
+
+  app.patch("/api/v1/admin/settings", async (req) => {
+    requireAdmin(req);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const next = intIn(body.maxUsers, "maxUsers", 1, 100, maxUsers());
+    const total = (db.prepare("SELECT COUNT(*) AS n FROM user").get() as { n: number }).n;
+    if (next < total) throw bad(`当前已经有 ${total} 个账号，上限不能低于这个数`, "maxUsers");
+    setState("max_users", String(next));
+    return { maxUsers: next };
+  });
+
+  app.get("/api/v1/admin/overview", async (req) => {
+    requireAdmin(req);
+    const base = dbFile.replace(/[\\/][^\\/]+$/, "");
+    const sizeOf = (p: string) => {
+      try {
+        return statSync(p).size;
+      } catch {
+        return 0;
+      }
+    };
+    const backupDir = `${base}/backup`;
+    let backupBytes = 0;
+    let backups = 0;
+    try {
+      for (const f of readdirSync(backupDir)) {
+        const size = sizeOf(`${backupDir}/${f}`);
+        if (size > 0) {
+          backupBytes += size;
+          backups += 1;
+        }
+      }
+    } catch {
+      // 没有备份目录就算了
+    }
+    let diskFreeBytes = 0;
+    let diskTotalBytes = 0;
+    try {
+      const s = statfsSync(base);
+      diskFreeBytes = Number(s.bavail) * Number(s.bsize);
+      diskTotalBytes = Number(s.blocks) * Number(s.bsize);
+    } catch {
+      // 拿不到磁盘信息就返回 0
+    }
+
+    return {
+      dbBytes: sizeOf(dbFile),
+      backupBytes,
+      backups,
+      diskFreeBytes,
+      diskTotalBytes,
+      users: (db.prepare("SELECT COUNT(*) AS n FROM user").get() as { n: number }).n,
+      maxUsers: maxUsers(),
+      activeUsers: (db.prepare("SELECT COUNT(*) AS n FROM user WHERE status = 'active'").get() as { n: number }).n,
+      tasks: (db.prepare("SELECT COUNT(*) AS n FROM task WHERE status <> 'archived'").get() as { n: number }).n,
+      instances: (db.prepare("SELECT COUNT(*) AS n FROM task_instance").get() as { n: number }).n,
+      logins: (db.prepare("SELECT COUNT(*) AS n FROM session WHERE revoked_at IS NULL AND expires_at > ?").get(nowIso()) as { n: number }).n,
     };
   });
 }
