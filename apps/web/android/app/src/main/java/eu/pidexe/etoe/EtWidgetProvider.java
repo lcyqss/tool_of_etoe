@@ -58,6 +58,8 @@ public class EtWidgetProvider extends AppWidgetProvider {
         for (int id : manager.getAppWidgetIds(new ComponentName(c, EtWidgetProvider.class))) {
             manager.updateAppWidget(id, build(c, id));
         }
+        // 进度小部件和清单共用一份数据，一起刷
+        EtProgressWidgetProvider.refresh(c);
     }
 
     public static void updateOne(Context c, int widgetId) {

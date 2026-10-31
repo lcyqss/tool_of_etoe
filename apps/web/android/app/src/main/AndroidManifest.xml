@@ -60,7 +60,7 @@
             android:name=".EtPageReceiver"
             android:exported="false" />
 
-        <!-- 桌面小部件 -->
+        <!-- 桌面小部件：今日清单 -->
         <receiver
             android:name=".EtWidgetProvider"
             android:exported="false">
@@ -70,6 +70,18 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/etoe_widget_info" />
+        </receiver>
+
+        <!-- 桌面小部件：2×2 进度 -->
+        <receiver
+            android:name=".EtProgressWidgetProvider"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/etoe_progress_info" />
         </receiver>
     </application>
 
