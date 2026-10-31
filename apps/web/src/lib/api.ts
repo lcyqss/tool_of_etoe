@@ -265,6 +265,16 @@ export const api = {
   logout: () => request<{ ok: true }>("/auth/logout", { method: "POST", body: "{}" }),
   changePassword: (current: string, next: string) =>
     request<{ ok: true }>("/auth/password", { method: "POST", body: JSON.stringify({ current, next }) }),
+  changeUsername: (username: string, password: string) =>
+    request<{ ok: true; username: string }>("/auth/username", {
+      method: "POST",
+      body: JSON.stringify({ username, password }),
+    }),
+  clearData: (scope: "tasks" | "archived", confirm: string) =>
+    request<{ ok: true; removed: { tasks: number; instances: number; projects: number } }>("/me/clear", {
+      method: "POST",
+      body: JSON.stringify({ scope, confirm }),
+    }),
 
   adminUsers: () => request<{ items: ApiAdminUser[]; maxUsers: number }>("/admin/users"),
   adminCreateUser: (body: { username: string; password: string; role: "admin" | "member" }) =>

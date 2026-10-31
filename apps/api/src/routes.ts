@@ -936,6 +936,69 @@ export async function registerRoutes(app: FastifyInstance) {
     return { ok: true };
   });
 
+  // ---------- 自助：改用户名 ----------
+  app.post("/api/v1/auth/username", async (req) => {
+    const user = requireUser(req);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const password = typeof body.password === "string" ? body.password : "";
+    const username = str(body.username, "username", 3, 32);
+
+    if (!verifyPassword(password, user.password_hash)) {
+      throw new ApiError(400, "WRONG_PASSWORD", "当前密码不对", "password");
+    }
+    if (username.toLowerCase() === user.username.toLowerCase()) return { ok: true, username: user.username };
+
+    const taken = db.prepare("SELECT id FROM user WHERE username = ? AND id <> ?").get(username, user.id);
+    if (taken) throw new ApiError(409, "USERNAME_TAKEN", "这个用户名已经有人用了", "username");
+
+    db.prepare("UPDATE user SET username = ? WHERE id = ?").run(username, user.id);
+    return { ok: true, username };
+  });
+
+  // ---------- 自助：清空自己的数据 ----------
+  app.post("/api/v1/me/clear", async (req) => {
+    const user = requireUser(req);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const scope = body.scope === "archived" ? "archived" : "tasks";
+    const confirm = typeof body.confirm === "string" ? body.confirm : "";
+    // 危险操作：必须原样输入自己的用户名
+    if (confirm !== user.username) {
+      throw new ApiError(400, "CONFIRM_MISMATCH", "确认文字不匹配", "confirm");
+    }
+
+    const count = (sql: string) => (db.prepare(sql).get(user.id) as { n: number }).n;
+    const removed = { tasks: 0, instances: 0, projects: 0 };
+
+    db.exec("BEGIN");
+    try {
+      if (scope === "archived") {
+        removed.tasks = count("SELECT COUNT(*) AS n FROM task WHERE user_id = ? AND status = 'archived'");
+        removed.instances = count(
+          "SELECT COUNT(*) AS n FROM task_instance WHERE user_id = ? AND task_id IN (SELECT id FROM task WHERE user_id = ? AND status = 'archived')",
+        );
+        db.prepare(
+          "DELETE FROM task_instance WHERE task_id IN (SELECT id FROM task WHERE user_id = ? AND status = 'archived')",
+        ).run(user.id);
+        db.prepare("DELETE FROM task WHERE user_id = ? AND status = 'archived'").run(user.id);
+      } else {
+        removed.tasks = count("SELECT COUNT(*) AS n FROM task WHERE user_id = ?");
+        removed.instances = count("SELECT COUNT(*) AS n FROM task_instance WHERE user_id = ?");
+        removed.projects = count("SELECT COUNT(*) AS n FROM project WHERE user_id = ?");
+        db.prepare("DELETE FROM task_instance WHERE user_id = ?").run(user.id);
+        db.prepare("DELETE FROM task WHERE user_id = ?").run(user.id);
+        db.prepare("DELETE FROM project WHERE user_id = ?").run(user.id);
+        db.prepare("DELETE FROM notification_log WHERE user_id = ?").run(user.id);
+      }
+      db.exec("COMMIT");
+    } catch (err) {
+      db.exec("ROLLBACK");
+      throw err;
+    }
+
+    bumpPlan();
+    return { ok: true, removed };
+  });
+
   // ---------- 管理员：用户管理 ----------
   const maxUsers = () => Number(getState("max_users", "5"));
 

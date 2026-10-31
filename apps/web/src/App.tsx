@@ -132,6 +132,7 @@ function Shell() {
     if (demo === "new") setEditing(emptyTask());
     if (demo === "nav") setNavOpen(true);
     if (demo === "admin") setView({ kind: "admin" });
+    if (demo === "settings") setView({ kind: "settings" });
     if (demo === "archive") setView({ kind: "archive" });
     if (demo === "inbox") setView({ kind: "inbox" });
     if (demo === "project") setProjectDialog(state.projects[0] ?? "new");
@@ -765,6 +766,148 @@ function ArchiveView({ onOpen }: { onOpen: (t: Task) => void }) {
   );
 }
 
+function RenameUser() {
+  const { notify, me, reload } = useStore();
+  const [open, setOpen] = useState(false);
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  function start() {
+    setUsername(me?.username ?? "");
+    setPassword("");
+    setError("");
+    setOpen(true);
+  }
+
+  async function submit() {
+    setBusy(true);
+    setError("");
+    try {
+      const r = await api.changeUsername(username.trim(), password);
+      notify(`用户名已改为 ${r.username}`);
+      setOpen(false);
+      await reload();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "改名失败");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!open) {
+    return (
+      <button className="ghost sm" onClick={start}>
+        修改用户名
+      </button>
+    );
+  }
+
+  return (
+    <div className="pwd-inline">
+      <input
+        className="control"
+        autoFocus
+        value={username}
+        maxLength={32}
+        placeholder="新用户名（3–32 位）"
+        onChange={(e) => setUsername(e.target.value)}
+      />
+      <input
+        className="control"
+        type="password"
+        placeholder="当前密码"
+        value={password}
+        onChange={(e) => setPassword(e.target.value)}
+      />
+      <div className="inline">
+        <button className="ghost sm" onClick={() => setOpen(false)}>
+          取消
+        </button>
+        <button
+          className="primary sm"
+          disabled={busy || !password || username.trim().length < 3}
+          onClick={() => void submit()}
+        >
+          保存
+        </button>
+      </div>
+      {error && <div className="field-error">{error}</div>}
+    </div>
+  );
+}
+
+function ClearDialog({ scope, onClose }: { scope: "tasks" | "archived"; onClose: () => void }) {
+  const { notify, me, reload, state } = useStore();
+  const [typed, setTyped] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const word = me?.username ?? "";
+  const ok = typed.trim() === word;
+
+  const heavy = scope === "tasks";
+  const archived = state.tasks.filter((t) => t.status === "archived").length;
+
+  async function submit() {
+    setBusy(true);
+    setError("");
+    try {
+      const r = await api.clearData(scope, typed.trim());
+      const { tasks, instances } = r.removed;
+      notify(`已清空 ${tasks} 个任务、${instances} 条记录`);
+      await reload();
+      onClose();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "清空失败");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="modal-wrap" onMouseDown={onClose}>
+      <div className="proj-card" onMouseDown={(e) => e.stopPropagation()}>
+        <h3>{heavy ? "清空全部任务与项目？" : "清空已完成与归档？"}</h3>
+        <p className="hint">
+          {heavy ? (
+            <>
+              会删除你名下<strong>所有项目、任务和历史记录</strong>，账号、设置、登录设备保留。
+              <strong>不可恢复</strong>，只能从备份整库回滚。
+            </>
+          ) : (
+            <>
+              会删除归档里的 {archived} 个任务及其记录，项目和未归档任务不受影响。
+            </>
+          )}
+        </p>
+        <label className="auth-label">
+          输入用户名 <strong>{word}</strong> 确认
+        </label>
+        <input
+          className="control"
+          autoFocus
+          value={typed}
+          placeholder={word}
+          onChange={(e) => setTyped(e.target.value)}
+        />
+        {error && <div className="field-error">{error}</div>}
+        <div className="proj-foot">
+          <span />
+          <div className="inline">
+            <button className="ghost sm" onClick={onClose}>
+              取消
+            </button>
+            <button className="ghost sm danger" disabled={!ok || busy} onClick={() => void submit()}>
+              确认清空
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function ChangePassword() {
   const { notify } = useStore();
   const [open, setOpen] = useState(false);
@@ -828,6 +971,7 @@ function ChangePassword() {
 
 function SettingsView() {
   const { state, updateSettings, reload, logout, me } = useStore();
+  const [clearScope, setClearScope] = useState<"tasks" | "archived" | null>(null);
 
   function exportJson() {
     const blob = new Blob([JSON.stringify(state, null, 2)], { type: "application/json" });
@@ -952,9 +1096,38 @@ function SettingsView() {
                 {me?.role === "admin" ? "管理员" : "成员"}
               </em>
             </div>
-            <div className="hint">修改密码后，除当前设备外的其他登录会失效</div>
+            <div className="hint">用户名就是登录名，改名后下次用新名字登录</div>
+          </div>
+          <RenameUser />
+        </div>
+        <div className="setting-row">
+          <div>
+            <div className="setting-title">密码</div>
+            <div className="hint">修改后除当前设备外的其他登录会失效</div>
           </div>
           <ChangePassword />
+        </div>
+      </section>
+
+      <section>
+        <h3>危险操作</h3>
+        <div className="setting-row">
+          <div>
+            <div className="setting-title">清空已完成与归档</div>
+            <div className="hint">删掉归档里的任务和记录，项目和未归档任务不受影响</div>
+          </div>
+          <button className="ghost sm danger" onClick={() => setClearScope("archived")}>
+            清空
+          </button>
+        </div>
+        <div className="setting-row">
+          <div>
+            <div className="setting-title">清空全部任务与项目</div>
+            <div className="hint">账号、设置、设备保留，其他全部删除，不可恢复</div>
+          </div>
+          <button className="ghost sm danger" onClick={() => setClearScope("tasks")}>
+            清空
+          </button>
         </div>
       </section>
 
@@ -992,6 +1165,8 @@ function SettingsView() {
       <p className="foot-note">
         已连接 <code>/api/v1</code>，数据存在服务器的 SQLite 里。计划版本 {state.planVersion}。
       </p>
+
+      {clearScope && <ClearDialog scope={clearScope} onClose={() => setClearScope(null)} />}
     </div>
   );
 }
