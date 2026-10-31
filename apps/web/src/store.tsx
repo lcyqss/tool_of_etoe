@@ -94,19 +94,26 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const loadAll = useCallback(async () => {
-    const [projects, active, archived, instances, me] = await Promise.all([
+    const [projects, active, archived, instances, me, devices] = await Promise.all([
       api.projects(),
       api.tasks("active"),
       api.tasks("archived"),
       api.instances(),
       api.me(),
+      api.devices().catch(() => []),
     ]);
     setState({
       projects: projects.map((p) => ({ id: p.id, name: p.name, color: p.color, icon: p.icon ?? undefined })),
       tasks: [...active, ...archived].map(taskFromApi),
       instances: instances.items.map(instanceFromApi),
       settings: me.settings,
-      devices: [],
+      devices: (devices ?? []).map((d) => ({
+        id: String(d.id),
+        name: d.name,
+        platform: d.platform,
+        lastSeenAt: d.lastSeenAt ?? "",
+        planVersion: instances.planVersion,
+      })),
       planVersion: instances.planVersion,
       lastSyncedAt: new Date().toISOString(),
     });

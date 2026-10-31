@@ -74,6 +74,16 @@ export interface ApiStats {
   archived: number;
 }
 
+export interface ApiDevice {
+  id: number;
+  name: string;
+  platform: "android" | "windows";
+  appVersion: string | null;
+  lastSeenAt: string | null;
+  createdAt: string;
+  expiresAt: string;
+}
+
 export interface ApiAdminUser {
   id: number;
   username: string;
@@ -293,6 +303,8 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ username, password }),
     }),
+  devices: () => request<ApiDevice[]>("/devices"),
+  removeDevice: (id: number) => request<{ ok: true }>(`/devices/${id}`, { method: "DELETE" }),
   clearData: (scope: "tasks" | "archived", confirm: string) =>
     request<{ ok: true; removed: { tasks: number; instances: number; projects: number } }>("/me/clear", {
       method: "POST",

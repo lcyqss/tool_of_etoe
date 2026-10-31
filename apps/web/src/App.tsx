@@ -15,7 +15,7 @@ import { StatsView } from "./components/StatsView";
 import { ProjectDialog } from "./components/ProjectDialog";
 import { isNative } from "./native";
 import { bucketToday, nextOccurrence, remindLabel, repeatLabel } from "./lib/recurrence";
-import { api } from "./lib/api";
+import { api, getBase } from "./lib/api";
 import { atTime, dateLabel, diffDays, minutesLabel, relativeDay, todayKey } from "./lib/date";
 
 type View =
@@ -988,6 +988,22 @@ function SettingsView() {
   const { state, updateSettings, reload, logout, me, notify } = useStore();
   const [clearScope, setClearScope] = useState<"tasks" | "archived" | null>(null);
 
+  /** 下载地址跟随当前服务器：浏览器用同源，App 里用登录时填的服务器 */
+  function downloadUrl(file: string): string {
+    const base = getBase() || window.location.origin;
+    return `${base.replace(/\/+$/, "")}/download/${file}`;
+  }
+
+  async function removeDevice(id: string): Promise<void> {
+    try {
+      await api.removeDevice(Number(id));
+      notify("已移除该设备，它需要重新登录");
+      await reload();
+    } catch (e) {
+      notify(e instanceof Error ? e.message : "移除失败");
+    }
+  }
+
   function exportJson() {
     const blob = new Blob([JSON.stringify(state, null, 2)], { type: "application/json" });
     const a = document.createElement("a");
@@ -1109,13 +1125,52 @@ function SettingsView() {
       </section>
 
       <section>
-        <h3>设备</h3>
+        <h3>客户端</h3>
         <div className="setting-row">
           <div>
-            <div className="setting-title">还没有绑定客户端</div>
-            <div className="hint">Android / Windows 客户端接入后会出现在这里，可以单独静默或移除</div>
+            <div className="setting-title">Android</div>
+            <div className="hint">约 5 MB · 装好后用同一个账号登录，提醒走系统闹钟</div>
           </div>
+          <a className="btn-link" href={downloadUrl("etoe-release.apk")} download>
+            下载 APK
+          </a>
         </div>
+        <div className="setting-row">
+          <div>
+            <div className="setting-title">Windows</div>
+            <div className="hint">约 22 MB · 需要 .NET 8 桌面运行时，常驻托盘</div>
+          </div>
+          <a className="btn-link" href={downloadUrl("eToe.exe")}>
+            下载 exe
+          </a>
+        </div>
+      </section>
+
+      <section>
+        <h3>设备</h3>
+        {state.devices.length === 0 ? (
+          <div className="setting-row">
+            <div>
+              <div className="setting-title">还没有绑定客户端</div>
+              <div className="hint">在上面下载并登录后，设备会出现在这里，可以单独移除</div>
+            </div>
+          </div>
+        ) : (
+          state.devices.map((d) => (
+            <div className="setting-row" key={d.id}>
+              <div>
+                <div className="setting-title">
+                  {d.name}
+                  <em className="badge">{d.platform === "android" ? "手机" : "电脑"}</em>
+                </div>
+                <div className="hint">{d.lastSeenAt ? `最后活跃 ${new Date(d.lastSeenAt).toLocaleString("zh-CN")}` : "从未同步"}</div>
+              </div>
+              <button className="ghost sm danger" onClick={() => void removeDevice(d.id)}>
+                移除
+              </button>
+            </div>
+          ))
+        )}
       </section>
 
       <section>
