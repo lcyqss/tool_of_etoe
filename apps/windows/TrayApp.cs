@@ -57,7 +57,7 @@ public sealed class TrayApp : ApplicationContext
 
         _tray = new NotifyIcon
         {
-            Icon = SystemIcons.Application,
+            Icon = LoadTrayIcon(),
             Visible = true,
             Text = "eToe · 正在启动",
             ContextMenuStrip = menu,
@@ -114,6 +114,21 @@ public sealed class TrayApp : ApplicationContext
     }
 
     private bool _loggingIn;
+
+    /// <summary>托盘图标：从程序集里读内嵌的 app.ico，读不到就退回系统图标</summary>
+    private static Icon LoadTrayIcon()
+    {
+        try
+        {
+            using var stream = typeof(TrayApp).Assembly.GetManifestResourceStream("eToe.app.ico");
+            if (stream != null) return new Icon(stream, SystemInformation.SmallIconSize);
+        }
+        catch
+        {
+            // 忽略，用系统图标兜底
+        }
+        return SystemIcons.Application;
+    }
 
     private void BeginLogin()
     {

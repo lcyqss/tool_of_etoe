@@ -8,6 +8,7 @@ import { QuickAdd } from "./components/QuickAdd";
 import { NotifyPreview } from "./components/NotifyPreview";
 import { Toast } from "./components/Toast";
 import { Calendar, Chart, Chevron, Gear, Inbox, Menu, Plus, Search, Users, X } from "./components/Icons";
+import { Logo } from "./components/Logo";
 import { AuthScreen, BootScreen, ErrorScreen } from "./components/Auth";
 import { NativePanel } from "./components/NativePanel";
 import { AdminView } from "./components/AdminView";
@@ -306,8 +307,8 @@ function Sidebar({
   return (
     <aside className="sidebar">
       <div className="brand">
-        <span className="brand-mark">e</span>
-        <span className="brand-name">Toe</span>
+        <Logo size={26} />
+        <span className="brand-name">eToe</span>
         <span className="brand-badge">原型</span>
       </div>
 
