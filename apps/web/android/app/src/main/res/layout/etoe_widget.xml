@@ -79,6 +79,12 @@
         <TextView android:id="@+id/widget_time8" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="6dp" android:textSize="11sp" android:textColor="#7A776F" />
     </LinearLayout>
 
+    <!-- 竖直弹簧：把分页栏顶到小部件最下方，位置固定好点 -->
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1" />
+
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -88,11 +94,11 @@
 
         <TextView
             android:id="@+id/widget_prev"
-            android:layout_width="24dp"
-            android:layout_height="24dp"
+            android:layout_width="30dp"
+            android:layout_height="30dp"
             android:gravity="center"
             android:text="‹"
-            android:textSize="15sp"
+            android:textSize="17sp"
             android:textColor="#7A776F" />
 
         <TextView
@@ -107,11 +113,11 @@
 
         <TextView
             android:id="@+id/widget_next"
-            android:layout_width="24dp"
-            android:layout_height="24dp"
+            android:layout_width="30dp"
+            android:layout_height="30dp"
             android:gravity="center"
             android:text="›"
-            android:textSize="15sp"
+            android:textSize="17sp"
             android:textColor="#7A776F" />
 
         <!-- 占位弹簧：RemoteViews 只支持白名单控件，不能用裸 View，所以用空 TextView -->
