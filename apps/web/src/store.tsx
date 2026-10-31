@@ -12,7 +12,7 @@ import type { AppState, Instance, Row, Settings, Task } from "./types";
 import { todayKey } from "./lib/date";
 import { toRows } from "./lib/recurrence";
 import { ApiError, api, getToken, instanceFromApi, taskFromApi, toPayload } from "./lib/api";
-import { isNative, nativeLogout, pushToday, startNativeBridge } from "./native";
+import { isNative, nativeLogout, pushToday, startNativeBridge, syncPlan } from "./native";
 
 const EMPTY_STATE: AppState = {
   projects: [],
@@ -45,6 +45,8 @@ interface StoreValue {
   today: string;
   rows: Row[];
   me: { username: string; role: "admin" | "member" } | null;
+  /** 服务端建议的同步间隔（分钟） */
+  syncMinutes: number;
   toast: ToastState | null;
   notify: (msg: string, action?: ToastState["action"]) => void;
   dismiss: () => void;
@@ -76,6 +78,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [error, setError] = useState("");
   const [toast, setToast] = useState<ToastState | null>(null);
   const [me, setMe] = useState<{ username: string; role: "admin" | "member" } | null>(null);
+  const [syncMinutes, setSyncMinutes] = useState(15);
   const timer = useRef<number | undefined>(undefined);
   const today = todayKey();
 
@@ -109,8 +112,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     });
     setStatus("ready");
     setMe({ username: me.user.username, role: me.user.role === "admin" ? "admin" : "member" });
+    setSyncMinutes(me.client?.syncMinutes ?? 15);
     // 让桌面小部件立刻反映刚拉到的数据
     void pushToday(instances);
+    // 任何改动都可能影响闹钟：手机端顺手重排一次，别等下一个 15 分钟
+    if (isNative()) void syncPlan().catch(() => undefined);
   }, []);
 
   const boot = useCallback(async () => {
@@ -393,6 +399,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     today,
     rows,
     me,
+    syncMinutes,
     toast,
     notify,
     dismiss,

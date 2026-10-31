@@ -5,6 +5,7 @@ import { nextOccurrence } from "../lib/recurrence";
 import { WEEK_CN, addDays, nowTimeLabel, relativeDay, todayKey } from "../lib/date";
 import { Plus, Trash, X } from "./Icons";
 import { Inbox } from "./Icons";
+import { isNative } from "../native";
 type RepeatType = "once" | "daily" | "interval" | "weekly" | "monthly";
 
 const REMIND_OPTIONS = [
@@ -24,7 +25,7 @@ function initRepeat(r: Repeat): { type: RepeatType; interval: number; days: numb
 }
 
 export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void }) {
-  const { state, saveTask, archiveTask, today } = useStore();
+  const { state, saveTask, archiveTask, today, syncMinutes } = useStore();
   const isEdit = state.tasks.some((t) => t.id === task.id);
 
   const init = initRepeat(task.repeat);
@@ -60,6 +61,15 @@ export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void 
       .slice(0, 8)
       .map(([tag]) => tag);
   }, [state.tasks, tags]);
+
+  // 非手机端创建的"马上到期"任务，手机来不及同步过去，提前说清楚
+  const soonWarning = useMemo(() => {
+    if (isNative()) return "";
+    const due = new Date(`${date}T${time}:00`).getTime();
+    const leadMinutes = (due - Date.now()) / 60000;
+    if (leadMinutes <= 0 || leadMinutes > syncMinutes + 5) return "";
+    return `手机最多要等 ${syncMinutes} 分钟才能同步到。这条距离到期只剩 ${Math.max(1, Math.round(leadMinutes))} 分钟，提醒可能来不及。`;
+  }, [date, time, syncMinutes]);
 
   const repeat: Repeat = useMemo(() => {    switch (rType) {
       case "daily":
@@ -229,6 +239,7 @@ export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void 
               />
               <span className="hint">{allDay ? "全天任务在这个时刻提醒" : "到点提醒"}</span>
             </div>
+            {soonWarning && <div className="field-warn">{soonWarning}</div>}
           </div>
 
           <div className="field">

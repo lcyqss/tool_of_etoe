@@ -132,6 +132,11 @@ function Shell() {
     if (demo === "phone") setPhoneOpen(true);
     if (demo === "drawer") setEditing(state.tasks.find((t) => t.title.includes("单词")) ?? state.tasks[0] ?? emptyTask());
     if (demo === "new") setEditing(emptyTask());
+    if (demo === "soon") {
+      const d = new Date(Date.now() + 5 * 60000);
+      const hh = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+      setEditing({ ...emptyTask(), dueTime: hh, startDate: todayKey() });
+    }
     if (demo === "nav") setNavOpen(true);
     if (demo === "admin") setView({ kind: "admin" });
     if (demo === "stats") setView({ kind: "stats" });

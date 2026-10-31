@@ -2,6 +2,7 @@ package eu.pidexe.etoe;
 
 import android.content.Context;
 import androidx.annotation.NonNull;
+import androidx.work.BackoffPolicy;
 import androidx.work.Constraints;
 import androidx.work.ExistingPeriodicWorkPolicy;
 import androidx.work.NetworkType;
@@ -43,6 +44,8 @@ public class EtSyncWorker extends Worker {
             .build();
         PeriodicWorkRequest req = new PeriodicWorkRequest.Builder(EtSyncWorker.class, m, TimeUnit.MINUTES)
             .setConstraints(constraints)
+            // 失败后 30 秒起指数退避重试，别干等一个周期
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
             .build();
         WorkManager.getInstance(context)
             .enqueueUniquePeriodicWork(WORK_NAME, ExistingPeriodicWorkPolicy.UPDATE, req);

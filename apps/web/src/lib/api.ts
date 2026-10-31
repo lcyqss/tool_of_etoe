@@ -273,7 +273,14 @@ export function toPayload(task: Task): TaskPayload {
 export const api = {
   health: () => request<ApiHealth>("/health"),
 
-  me: () => request<{ user: ApiUser; settings: Settings; planVersion: number; serverTime: string }>("/auth/me"),
+  me: () =>
+    request<{
+      user: ApiUser;
+      client?: { syncMinutes: number };
+      settings: Settings;
+      planVersion: number;
+      serverTime: string;
+    }>("/auth/me"),
   login: (username: string, password: string) =>
     request<{ user: ApiUser }>("/auth/login", { method: "POST", body: JSON.stringify({ username, password }) }),
   setup: (username: string, password: string) =>

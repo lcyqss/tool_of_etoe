@@ -1055,8 +1055,18 @@ textarea.control {
   gap: 10px;
 }
 
-.pwd-inline {
-  display: flex;
+/* 非手机端创建"马上到期"任务时的提醒 */
+.field-warn {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--warn-weak);
+  color: var(--warn);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.pwd-inline {  display: flex;
   flex-direction: column;
   gap: 8px;
   min-width: 220px;

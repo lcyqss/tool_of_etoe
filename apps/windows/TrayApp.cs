@@ -14,6 +14,8 @@ public sealed class TrayApp : ApplicationContext
     private readonly NotifyIcon _tray;
     private readonly System.Windows.Forms.Timer _timer;
     private readonly System.Windows.Forms.Timer _hoverTimer;
+    private readonly System.Windows.Forms.Timer _retryTimer;
+    private int _retryCount;
     private readonly Api _api = new();
     private readonly AppState _state;
     private readonly TaskPanel _panel;
@@ -96,6 +98,14 @@ public sealed class TrayApp : ApplicationContext
         _timer.Tick += (_, _) => Tick();
         _timer.Start();
 
+        // 同步失败时 1 分钟后重试，最多 3 次，别让一次网络抖动白等一刻钟
+        _retryTimer = new System.Windows.Forms.Timer { Interval = 60_000 };
+        _retryTimer.Tick += async (_, _) =>
+        {
+            _retryTimer.Stop();
+            await SyncAsync();
+        };
+
         SystemEvents.PowerModeChanged += OnPowerModeChanged;
         ToastNotificationManagerCompat.OnActivated += OnToastActivated;
 
@@ -145,11 +155,18 @@ public sealed class TrayApp : ApplicationContext
             }
             _state.LastSync = DateTimeOffset.Now;
             _state.Save();
+            _retryCount = 0;
+            _retryTimer.Stop();
             _tray.Text = $"eToe · {PendingToday()} 件待办 · {_state.LastSync:HH:mm} 同步";
         }
         catch (Exception ex)
         {
-            _tray.Text = "eToe · 同步失败（双击看看）";
+            _tray.Text = "eToe · 同步失败（稍后重试）";
+            if (_retryCount < 3)
+            {
+                _retryCount += 1;
+                _retryTimer.Start();
+            }
             if (ex.Message.Contains("401"))
             {
                 _state.Token = null;
