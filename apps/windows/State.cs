@@ -52,6 +52,21 @@ public sealed class AppState
     /// <summary>鼠标悬停是否弹出面板（关掉后只能左键点开）</summary>
     public bool HoverPanel { get; set; } = true;
 
+    /// <summary>每几分钟拉一次 /plan</summary>
+    public int SyncMinutes { get; set; } = 15;
+
+    /// <summary>是否弹 Toast</summary>
+    public bool Notify { get; set; } = true;
+
+    /// <summary>免打扰：这段时间内不弹，过了再说</summary>
+    public bool QuietEnabled { get; set; } = true;
+    public string QuietFrom { get; set; } = "23:00";
+    public string QuietTo { get; set; } = "07:30";
+
+    /// <summary>登录用户名，仅用于设置页显示</summary>
+    public string? Username { get; set; }
+    public string? Role { get; set; }
+
     private static readonly string Dir = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "eToe");
     private static readonly string FilePath = Path.Combine(Dir, "state.json");

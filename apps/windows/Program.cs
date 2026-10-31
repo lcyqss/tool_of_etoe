@@ -20,6 +20,12 @@ internal static class Program
             return;
         }
 
+        if (args.Any(a => a == "--settings-preview"))
+        {
+            SettingsPreview.Save(args.Skip(1).FirstOrDefault() ?? "settings.png");
+            return;
+        }
+
         // Toast 被点击/按钮被点时，系统会以 -ToastActivated 启动一个新进程
         var activated = args.Any(a => a.Contains("-ToastActivated", StringComparison.OrdinalIgnoreCase));
         if (activated)

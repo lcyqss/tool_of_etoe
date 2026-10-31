@@ -41,6 +41,20 @@ public sealed class Api
         return JsonSerializer.Deserialize<PlanResponse>(text) ?? new PlanResponse();
     }
 
+    public async Task<(string username, string role)> MeAsync(string server, string token, CancellationToken ct = default)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Get, server.TrimEnd('/') + "/api/v1/auth/me");
+        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        var resp = await _http.SendAsync(req, ct);
+        var text = await resp.Content.ReadAsStringAsync(ct);
+        if (!resp.IsSuccessStatusCode) throw new Exception(ErrorMessage(text) ?? $"HTTP {(int)resp.StatusCode}");
+        using var doc = JsonDocument.Parse(text);
+        var user = doc.RootElement.GetProperty("user");
+        var name = user.GetProperty("username").GetString() ?? "";
+        var role = user.TryGetProperty("role", out var r) ? r.GetString() ?? "member" : "member";
+        return (name, role);
+    }
+
     public async Task PostAsync(string server, string token, string path, string json, CancellationToken ct = default)
     {
         using var req = new HttpRequestMessage(HttpMethod.Post, server.TrimEnd('/') + "/api/v1" + path);

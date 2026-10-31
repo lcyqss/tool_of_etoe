@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
@@ -34,6 +34,7 @@ public sealed class TrayApp : ApplicationContext
         var menu = new ContextMenuStrip();
         menu.Items.Add("打开今日", null, (_, _) => ToastHandler.OpenToday(_state.Server));
         menu.Items.Add("立即同步", null, async (_, _) => await SyncAsync());
+        menu.Items.Add("设置…", null, (_, _) => OpenSettings());
         menu.Items.Add(new ToolStripSeparator());
         var auto = new ToolStripMenuItem("开机自启") { CheckOnClick = true, Checked = Autostart.IsEnabled() };
         auto.CheckedChanged += (_, _) => Autostart.Set(auto.Checked);
@@ -157,8 +158,61 @@ public sealed class TrayApp : ApplicationContext
     private void Tick()
     {
         CheckDue();
-        // 30 秒一跳，30 跳 ≈ 15 分钟同步一次
-        if (++_ticks % 30 == 0) _ = SyncAsync();
+        // 30 秒一跳；间隔按设置换算成跳数
+        var every = Math.Max(1, _state.SyncMinutes * 2);
+        if (++_ticks % every == 0) _ = SyncAsync();
+    }
+
+    private void OpenSettings()
+    {
+        using var form = new SettingsForm(_state, _api, () => _ = SyncAsync());
+        var result = form.ShowDialog();
+        if (result == DialogResult.OK)
+        {
+            form.Apply();
+            _ticks = 0;
+        }
+        else if (result == DialogResult.Retry)
+        {
+            Logout();
+            return;
+        }
+        RefreshTrayText();
+    }
+
+    private void Logout()
+    {
+        _state.Token = null;
+        _state.Username = null;
+        _state.Role = null;
+        _state.Items.Clear();
+        _state.Save();
+        _panel.HidePanel();
+        _tray.Text = "eToe · 未登录";
+        BeginLogin();
+    }
+
+    private void RefreshTrayText()
+    {
+        if (string.IsNullOrEmpty(_state.Token))
+        {
+            _tray.Text = "eToe · 未登录";
+            return;
+        }
+        var sync = _state.LastSync == default ? "未同步" : $"{_state.LastSync.ToLocalTime():HH:mm} 同步";
+        var quiet = InQuiet(DateTimeOffset.Now) ? " · 免打扰" : "";
+        _tray.Text = $"eToe · {PendingToday()} 件待办 · {sync}{quiet}";
+    }
+
+    /// <summary>现在是否在免打扰时段内</summary>
+    private bool InQuiet(DateTimeOffset now)
+    {
+        if (!_state.QuietEnabled) return false;
+        if (!TimeSpan.TryParse(_state.QuietFrom, out var from)) return false;
+        if (!TimeSpan.TryParse(_state.QuietTo, out var to)) return false;
+        if (from == to) return false;
+        var t = now.ToLocalTime().TimeOfDay;
+        return from < to ? t >= from && t < to : t >= from || t < to;
     }
 
     /// <summary>光标是否还在托盘的条状区域里（只处理底部任务栏；其它布局放行）</summary>
@@ -214,6 +268,8 @@ public sealed class TrayApp : ApplicationContext
 
     private void CheckDue()    {
         if (string.IsNullOrEmpty(_state.Token)) return;
+        if (!_state.Notify) return;
+        if (InQuiet(DateTimeOffset.Now)) return;
 
         var now = DateTimeOffset.Now;
         var due = new List<(PlanItem item, int offset)>();

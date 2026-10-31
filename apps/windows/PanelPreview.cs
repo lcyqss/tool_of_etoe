@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
@@ -9,8 +9,7 @@ namespace EtEToe;
 
 /// <summary>把托盘面板离屏渲染成 PNG，用于检查布局（eToe.exe --panel-preview out.png）</summary>
 internal static class PanelPreview
-{
-    public static void Save(string path)
+{    public static void Save(string path)
     {
         try
         {
@@ -41,6 +40,43 @@ internal static class PanelPreview
 
             File.WriteAllText(path + ".txt", $"ok {panel.Width}x{panel.Height}");
             panel.Hide();
+        }
+        catch (Exception ex)
+        {
+            File.WriteAllText(path + ".err.txt", ex.ToString());
+        }
+    }
+}
+
+/// <summary>设置窗口离屏渲染（eToe.exe --settings-preview out.png）</summary>
+internal static class SettingsPreview
+{
+    public static void Save(string path)
+    {
+        try
+        {
+            var dir = Path.GetDirectoryName(Path.GetFullPath(path));
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+
+            var state = new AppState
+            {
+                Username = "etoe",
+                Role = "admin",
+                LastSync = DateTimeOffset.Now,
+            };
+
+            var form = new SettingsForm(state, new Api(), () => { });
+            form.StartPosition = FormStartPosition.Manual;
+            form.Location = new Point(-6000, -6000);
+            form.Show();
+            Application.DoEvents();
+
+            using var bmp = new Bitmap(form.Width, form.Height);
+            form.DrawToBitmap(bmp, new Rectangle(0, 0, form.Width, form.Height));
+            bmp.Save(path, System.Drawing.Imaging.ImageFormat.Png);
+
+            File.WriteAllText(path + ".txt", $"ok {form.Width}x{form.Height}");
+            form.Hide();
         }
         catch (Exception ex)
         {

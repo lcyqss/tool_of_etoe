@@ -1,0 +1,240 @@
+﻿using System;
+using System.Drawing;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using Microsoft.Win32;
+
+namespace EtEToe;
+
+/// <summary>托盘 → 设置。</summary>
+public sealed class SettingsForm : Form
+{
+    private readonly AppState _state;
+    private readonly Api _api;
+    private readonly Action _syncNow;
+
+    private readonly Label _userValue = new() { AutoSize = true, Font = new Font("Microsoft YaHei UI", 9F, FontStyle.Bold) };
+    private readonly Label _serverValue = new() { AutoSize = true, ForeColor = Color.FromArgb(0x6B, 0x68, 0x60) };
+    private readonly Label _lastSync = new() { AutoSize = true, ForeColor = Color.FromArgb(0x8B, 0x87, 0x7D) };
+
+    private readonly CheckBox _notify = new() { Text = "弹窗提醒", AutoSize = true, Checked = true };
+    private readonly CheckBox _quiet = new() { Text = "免打扰", AutoSize = true, Checked = true };
+    private readonly DateTimePicker _quietFrom = TimePicker();
+    private readonly DateTimePicker _quietTo = TimePicker();
+
+    private readonly ComboBox _syncEvery = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 110 };
+    private readonly CheckBox _autostart = new() { Text = "开机自启", AutoSize = true };
+
+    public SettingsForm(AppState state, Api api, Action syncNow)
+    {
+        _state = state;
+        _api = api;
+        _syncNow = syncNow;
+
+        Text = "eToe 设置";
+        FormBorderStyle = FormBorderStyle.FixedDialog;
+        StartPosition = FormStartPosition.CenterScreen;
+        MaximizeBox = false;
+        MinimizeBox = false;
+        ClientSize = new Size(460, 660);
+        Font = new Font("Microsoft YaHei UI", 9F);
+        BackColor = Color.FromArgb(0xFB, 0xFA, 0xF7);
+
+        _serverValue.Text = state.Server;
+        _userValue.Text = state.Username ?? "读取中…";
+        _lastSync.Text = state.LastSync == default ? "还没同步过" : $"上次同步 {state.LastSync.ToLocalTime():MM-dd HH:mm}";
+
+        _notify.Checked = state.Notify;
+        _quiet.Checked = state.QuietEnabled;
+        _quietFrom.Value = ParseTime(state.QuietFrom);
+        _quietTo.Value = ParseTime(state.QuietTo);
+        _quietFrom.Enabled = _quiet.Checked;
+        _quietTo.Enabled = _quiet.Checked;
+        _quiet.CheckedChanged += (_, _) =>
+        {
+            _quietFrom.Enabled = _quiet.Checked;
+            _quietTo.Enabled = _quiet.Checked;
+        };
+
+        _syncEvery.Items.AddRange(new object[] { "5 分钟", "10 分钟", "15 分钟", "30 分钟" });
+        _syncEvery.SelectedIndex = state.SyncMinutes switch { 5 => 0, 10 => 1, 30 => 3, _ => 2 };
+        _autostart.Checked = Autostart.IsEnabled();
+
+        var table = new TableLayoutPanel
+        {
+            Location = new Point(0, 0),
+            Size = new Size(ClientSize.Width, ClientSize.Height - 48),
+            Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom,
+            ColumnCount = 2,
+            AutoScroll = true,
+            Padding = new Padding(18, 10, 12, 0),
+        };
+        table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 76));
+        table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+
+        var buttons = new FlowLayoutPanel
+        {
+            Location = new Point(0, ClientSize.Height - 46),
+            Size = new Size(ClientSize.Width, 46),
+            Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom,
+            FlowDirection = FlowDirection.RightToLeft,
+            Padding = new Padding(0, 8, 18, 0),
+        };
+        var save = new Button { Text = "保存", DialogResult = DialogResult.OK, Width = 90, Height = 30 };
+        var cancel = new Button { Text = "取消", DialogResult = DialogResult.Cancel, Width = 90, Height = 30 };
+        buttons.Controls.Add(save);
+        buttons.Controls.Add(cancel);
+        Controls.Add(table);
+        Controls.Add(buttons);
+
+        AcceptButton = save;
+        CancelButton = cancel;
+
+        // ---------- 账号 ----------
+        Section(table, "账号");
+        Row(table, "用户名", _userValue);
+        Row(table, "服务器", _serverValue);
+        var logout = new Button { Text = "退出登录", AutoSize = true, Height = 28 };
+        logout.Click += (_, _) =>
+        {
+            if (MessageBox.Show(this, "退出后需要重新输入密码才能收提醒。", "退出登录", MessageBoxButtons.OKCancel, MessageBoxIcon.Question)
+                != DialogResult.OK) return;
+            DialogResult = DialogResult.Retry; // Retry 约定为"退出登录"
+            Close();
+        };
+        Row(table, "", logout);
+
+        // ---------- 提醒 ----------
+        Section(table, "提醒");
+        Row(table, "", _notify);
+
+        var quietRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 3, 0, 3) };
+        quietRow.Controls.Add(_quiet);
+        quietRow.Controls.Add(new Label { Text = "", Width = 6, AutoSize = false, Height = 20 });
+        quietRow.Controls.Add(_quietFrom);
+        quietRow.Controls.Add(new Label { Text = "至", AutoSize = true, Margin = new Padding(8, 6, 8, 0) });
+        quietRow.Controls.Add(_quietTo);
+        Row(table, "", quietRow);
+        Hint(table, "免打扰期间到点的提醒会压后，解除后合并成一条");
+
+        // ---------- 同步 ----------
+        Section(table, "同步");
+        var syncRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 3, 0, 3) };
+        syncRow.Controls.Add(new Label { Text = "每", AutoSize = true, Margin = new Padding(0, 6, 6, 0) });
+        syncRow.Controls.Add(_syncEvery);
+        syncRow.Controls.Add(new Label { Text = "拉一次计划", AutoSize = true, Margin = new Padding(6, 6, 0, 0) });
+        Row(table, "", syncRow);
+        Row(table, "", _lastSync);
+        var syncNowBtn = new Button { Text = "立即同步", AutoSize = true, Height = 28 };
+        syncNowBtn.Click += (_, _) =>
+        {
+            _syncNow();
+            _lastSync.Text = "同步中…";
+        };
+        Row(table, "", syncNowBtn);
+
+        // ---------- 启动 ----------
+        Section(table, "启动");
+        Row(table, "", _autostart);
+
+        // ---------- 关于 ----------
+        Section(table, "关于");
+        Hint(table, "eToe Windows 客户端 · 提醒在本地触发，断网也能响");
+        Row(table, "", new Label
+        {
+            Text = $"版本 {typeof(SettingsForm).Assembly.GetName().Version?.ToString(3) ?? "0.1.0"}",
+            AutoSize = true,
+            ForeColor = Color.FromArgb(0xA0, 0x9C, 0x92),
+        });
+
+        Load += async (_, _) => await LoadUserAsync();
+    }
+
+    private async Task LoadUserAsync()
+    {
+        if (string.IsNullOrEmpty(_state.Token)) return;
+        try
+        {
+            var (name, role) = await _api.MeAsync(_state.Server, _state.Token!);
+            _userValue.Text = role == "admin" ? $"{name}（管理员）" : name;
+            _state.Username = name;
+            _state.Role = role;
+            _state.Save();
+        }
+        catch
+        {
+            _userValue.Text = _state.Username ?? "（读取失败）";
+        }
+    }
+
+    /// <summary>把界面上的选择写回 state</summary>
+    public void Apply()
+    {
+        _state.Notify = _notify.Checked;
+        _state.QuietEnabled = _quiet.Checked;
+        _state.QuietFrom = _quietFrom.Value.ToString("HH:mm");
+        _state.QuietTo = _quietTo.Value.ToString("HH:mm");
+        _state.SyncMinutes = _syncEvery.SelectedIndex switch { 0 => 5, 1 => 10, 3 => 30, _ => 15 };
+        _state.Save();
+
+        Autostart.Set(_autostart.Checked);
+    }
+
+    private static void Section(TableLayoutPanel table, string text)
+    {
+        int r = table.RowCount++;
+        table.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        var label = new Label
+        {
+            Text = text,
+            AutoSize = true,
+            Font = new Font("Microsoft YaHei UI", 8.5F, FontStyle.Bold),
+            ForeColor = Color.FromArgb(0x8B, 0x87, 0x7D),
+            Margin = new Padding(0, 14, 0, 6),
+        };
+        table.Controls.Add(label, 0, r);
+        table.SetColumnSpan(label, 2);
+    }
+
+    private static void Row(TableLayoutPanel table, string label, Control control)
+    {
+        int r = table.RowCount++;
+        table.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        table.Controls.Add(new Label
+        {
+            Text = label,
+            AutoSize = true,
+            Margin = new Padding(0, 7, 8, 4),
+            ForeColor = Color.FromArgb(0x57, 0x54, 0x4C),
+        }, 0, r);
+        control.Margin = new Padding(0, 5, 0, 4);
+        table.Controls.Add(control, 1, r);
+    }
+
+    private static void Hint(TableLayoutPanel table, string text)
+    {
+        int r = table.RowCount++;
+        table.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        var label = new Label
+        {
+            Text = text,
+            AutoSize = true,
+            ForeColor = Color.FromArgb(0xA0, 0x9C, 0x92),
+            Margin = new Padding(0, 0, 0, 6),
+        };
+        table.Controls.Add(label, 0, r);
+        table.SetColumnSpan(label, 2);
+    }
+
+    private static DateTimePicker TimePicker() => new()
+    {
+        Format = DateTimePickerFormat.Custom,
+        CustomFormat = "HH:mm",
+        ShowUpDown = true,
+        Width = 78,
+        Value = DateTime.Today.AddHours(8),
+    };
+
+    private static DateTime ParseTime(string hhmm) =>
+        TimeSpan.TryParse(hhmm, out var t) ? DateTime.Today.Add(t) : DateTime.Today.AddHours(8);
+}
