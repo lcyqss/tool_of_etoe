@@ -22,3 +22,8 @@ apps/windows/obj/
 apps/windows/dist/
 .env
 .env.local
+
+# Android 签名材料（绝不入库）
+apps/web/android/keystore.properties
+*.jks
+*.keystore

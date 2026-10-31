@@ -1,4 +1,4 @@
-# eToe · 当前可用版本
+﻿# eToe · 当前可用版本
 
 界面 + 真后端已经接起来了：**React 管理端** ↔ **Fastify + SQLite API**。数据存在服务器上，不再是假数据。
 
@@ -84,7 +84,7 @@ docker compose exec -T api node --disable-warning=ExperimentalWarning src/backup
 
 构建方式（含两个坑）见 [deploy/README.md](deploy/README.md#构建-android-apk)。
 
-当前 debug 包：<https://etoe.pidexe.eu.org/download/etoe-debug.apk>
+当前正式包：<https://etoe.pidexe.eu.org/download/etoe-release.apk>
 
 ## Windows
 
