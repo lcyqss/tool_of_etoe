@@ -1,0 +1,98 @@
+package eu.pidexe.etoe;
+
+import android.Manifest;
+import android.app.AlarmManager;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.net.Uri;
+import android.os.Build;
+import android.provider.Settings;
+import androidx.core.app.ActivityCompat;
+import androidx.core.content.ContextCompat;
+import com.getcapacitor.JSObject;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.CapacitorPlugin;
+
+@CapacitorPlugin(name = "EtAlarm")
+public class EtAlarmPlugin extends Plugin {
+    private static final int REQ_NOTIFY = 9001;
+
+    @PluginMethod
+    public void saveCredentials(PluginCall call) {
+        EtStore.saveCredentials(getContext(), call.getString("server", ""), call.getString("token", ""));
+        EtNotify.ensureChannel(getContext());
+        JSObject ret = new JSObject();
+        ret.put("ok", true);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void syncNow(PluginCall call) {
+        try {
+            int n = EtScheduler.sync(getContext());
+            JSObject ret = new JSObject();
+            ret.put("count", n);
+            call.resolve(ret);
+        } catch (Exception e) {
+            String msg = e.getMessage() == null ? e.toString() : e.getMessage();
+            call.reject(msg);
+        }
+    }
+
+    @PluginMethod
+    public void status(PluginCall call) {
+        Context c = getContext();
+        JSObject ret = new JSObject();
+        ret.put("scheduled", EtStore.alarmIds(c).size());
+        ret.put("canExact", canExact(c));
+        ret.put("canNotify", canNotify(c));
+        ret.put("lastSync", EtStore.lastSync(c));
+        ret.put("lastError", EtStore.lastError(c));
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void requestNotifications(PluginCall call) {
+        if (Build.VERSION.SDK_INT >= 33 && !canNotify(getContext())) {
+            ActivityCompat.requestPermissions(
+                getActivity(), new String[] { Manifest.permission.POST_NOTIFICATIONS }, REQ_NOTIFY
+            );
+        }
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void openExactAlarmSettings(PluginCall call) {
+        if (Build.VERSION.SDK_INT >= 31) {
+            Intent i = new Intent(
+                Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                Uri.parse("package:" + getContext().getPackageName())
+            );
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(i);
+        }
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void test(PluginCall call) {
+        EtScheduler.scheduleTest(getContext(), 10);
+        JSObject ret = new JSObject();
+        ret.put("ok", true);
+        call.resolve(ret);
+    }
+
+    private boolean canNotify(Context c) {
+        if (Build.VERSION.SDK_INT < 33) return true;
+        return ContextCompat.checkSelfPermission(c, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private boolean canExact(Context c) {
+        if (Build.VERSION.SDK_INT < 31) return true;
+        AlarmManager am = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
+        return am != null && am.canScheduleExactAlarms();
+    }
+}

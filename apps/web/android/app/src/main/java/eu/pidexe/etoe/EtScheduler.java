@@ -1,0 +1,172 @@
+package eu.pidexe.etoe;
+
+import android.app.AlarmManager;
+import android.app.PendingIntent;
+import android.content.Context;
+import android.content.Intent;
+import android.os.Build;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.HashSet;
+import java.util.Locale;
+import java.util.Set;
+import java.util.TimeZone;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+/**
+ * 把 /plan 变成系统闹钟。
+ * 用 setAlarmClock：Doze 下也准点，锁屏会亮屏（普通 setExact 会被压低优先级）。
+ */
+public final class EtScheduler {
+    public static final String ACTION_FIRE = "eu.pidexe.etoe.action.FIRE";
+    private static final long HORIZON_MS = 3L * 24 * 3600 * 1000;
+
+    private EtScheduler() {}
+
+    /** 拉一次 /plan 并重排；失败抛出，由调用方决定怎么提示 */
+    public static int sync(Context c) throws Exception {
+        String json = EtApi.get(c, "/plan");
+        EtStore.savePlan(c, json);
+        int n = scheduleFromJson(c, json);
+        EtStore.markSync(c, true, null);
+        return n;
+    }
+
+    /** 断网/重启后用缓存的计划重排 */
+    public static int rescheduleFromCache(Context c) {
+        String json = EtStore.plan(c);
+        if (json == null || json.isEmpty()) return 0;
+        try {
+            return scheduleFromJson(c, json);
+        } catch (Exception e) {
+            EtStore.markSync(c, false, e.getMessage());
+            return 0;
+        }
+    }
+
+    private static int scheduleFromJson(Context c, String json) throws Exception {
+        AlarmManager am = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
+        if (am == null) return 0;
+
+        for (String s : EtStore.alarmIds(c)) {
+            try {
+                am.cancel(fireIntent(c, Integer.parseInt(s), 0, "", ""));
+            } catch (Exception ignored) {}
+        }
+
+        long now = System.currentTimeMillis();
+        long horizon = now + HORIZON_MS;
+        Set<String> ids = new HashSet<>();
+        int count = 0;
+
+        JSONArray items = new JSONObject(json).optJSONArray("items");
+        if (items == null) items = new JSONArray();
+
+        for (int i = 0; i < items.length(); i++) {
+            JSONObject item = items.getJSONObject(i);
+            if (!item.isNull("snoozeUntil")) continue;
+            long due = parseIso(item.optString("dueAt", ""));
+            if (due <= 0) continue;
+            long instanceId = item.optLong("instanceId", 0);
+            String title = item.optString("title", "提醒");
+            String project = item.optString("projectName", "");
+            String repeat = item.optString("repeatLabel", "");
+            String body = project.isEmpty() ? repeat : (repeat.isEmpty() ? project : project + " · " + repeat);
+
+            JSONArray offsets = item.optJSONArray("remindOffsets");
+            if (offsets == null) continue;
+
+            for (int j = 0; j < offsets.length(); j++) {
+                int offset = offsets.optInt(j, 0);
+                long at = due + offset * 60_000L;
+                if (at <= now + 5_000 || at > horizon) continue;
+
+                int id = notificationId(instanceId, offset);
+                String text = offset == 0 ? title : (-offset) + " 分钟后：" + title;
+                ids.add(String.valueOf(id));
+                scheduleOne(am, c, id, at, instanceId, text, body);
+                count++;
+            }
+        }
+
+        EtStore.saveAlarmIds(c, ids);
+        return count;
+    }
+
+    private static void scheduleOne(
+        AlarmManager am, Context c, int id, long at, long instanceId, String title, String body
+    ) {
+        PendingIntent pi = fireIntent(c, id, instanceId, title, body);
+        Intent showIntent = new Intent(c, MainActivity.class);
+        PendingIntent showPi = PendingIntent.getActivity(
+            c, id, showIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        );
+
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                am.setAlarmClock(new AlarmManager.AlarmClockInfo(at, showPi), pi);
+                return;
+            }
+        } catch (SecurityException e) {
+            EtStore.markSync(c, false, "没有「闹钟和提醒」权限，已退回不精确闹钟");
+        }
+
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi);
+            } else {
+                am.setExact(AlarmManager.RTC_WAKEUP, at, pi);
+            }
+        } catch (SecurityException e) {
+            am.set(AlarmManager.RTC_WAKEUP, at, pi);
+        }
+    }
+
+    /** 10 秒后弹一条，用来验证「闹钟 + 通知」整条链路 */
+    public static void scheduleTest(Context c, int seconds) {
+        AlarmManager am = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
+        if (am == null) return;
+        long at = System.currentTimeMillis() + seconds * 1000L;
+        PendingIntent pi = fireIntent(c, 990001, 0, "提醒测试成功", "这条能弹，说明闹钟和通知都通");
+        try {
+            am.setAlarmClock(new AlarmManager.AlarmClockInfo(at, null), pi);
+        } catch (SecurityException e) {
+            am.set(AlarmManager.RTC_WAKEUP, at, pi);
+        }
+    }
+
+    private static PendingIntent fireIntent(Context c, int id, long instanceId, String title, String body) {
+        Intent i = new Intent(c, EtFireReceiver.class).setAction(ACTION_FIRE);
+        i.putExtra("instanceId", instanceId);
+        i.putExtra("title", title);
+        i.putExtra("body", body);
+        return PendingIntent.getBroadcast(
+            c, id, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        );
+    }
+
+    private static int notificationId(long instanceId, int offset) {
+        long mixed = (instanceId * 131 + offset + 1440) % 2_000_000_000L;
+        return (int) (mixed + 1);
+    }
+
+    private static long parseIso(String s) {
+        if (s == null || s.isEmpty()) return 0;
+        try {
+            SimpleDateFormat f = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
+            f.setTimeZone(TimeZone.getTimeZone("UTC"));
+            Date d = f.parse(s);
+            return d == null ? 0 : d.getTime();
+        } catch (Exception e) {
+            try {
+                SimpleDateFormat f = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US);
+                f.setTimeZone(TimeZone.getTimeZone("UTC"));
+                Date d = f.parse(s);
+                return d == null ? 0 : d.getTime();
+            } catch (Exception e2) {
+                return 0;
+            }
+        }
+    }
+}

@@ -1,0 +1,85 @@
+package eu.pidexe.etoe;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.content.Context;
+import android.content.Intent;
+import android.media.AudioAttributes;
+import android.media.RingtoneManager;
+import android.os.Build;
+import androidx.core.app.NotificationCompat;
+
+/** 通知渠道 + 通知构建。渠道必须是 HIGH，否则锁屏不亮、没声音。 */
+public final class EtNotify {
+    public static final String CHANNEL = "etoe_due";
+
+    private EtNotify() {}
+
+    public static void ensureChannel(Context c) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
+        NotificationManager nm = c.getSystemService(NotificationManager.class);
+        if (nm == null) return;
+        NotificationChannel ch = nm.getNotificationChannel(CHANNEL);
+        if (ch == null) {
+            ch = new NotificationChannel(CHANNEL, "任务提醒", NotificationManager.IMPORTANCE_HIGH);
+            ch.setDescription("到点提醒、逾期催办");
+            ch.enableVibration(true);
+            ch.setVibrationPattern(new long[] { 0, 250, 150, 250 });
+            ch.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+            ch.setSound(
+                RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM),
+                new AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ALARM)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+            );
+            ch.setBypassDnd(false);
+            ch.setShowBadge(true);
+            nm.createNotificationChannel(ch);
+        }
+    }
+
+    public static void show(Context c, int id, long instanceId, String title, String body) {
+        ensureChannel(c);
+
+        Intent open = new Intent(c, MainActivity.class);
+        open.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        PendingIntent openPi = PendingIntent.getActivity(
+            c, id, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        );
+
+        Intent done = new Intent(c, EtActionReceiver.class)
+            .setAction(EtActionReceiver.ACTION_DONE)
+            .putExtra("instanceId", instanceId);
+        PendingIntent donePi = PendingIntent.getBroadcast(
+            c, id * 10 + 1, done, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        );
+
+        Intent snooze = new Intent(c, EtActionReceiver.class)
+            .setAction(EtActionReceiver.ACTION_SNOOZE)
+            .putExtra("instanceId", instanceId);
+        PendingIntent snoozePi = PendingIntent.getBroadcast(
+            c, id * 10 + 2, snooze, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        );
+
+        Notification n = new NotificationCompat.Builder(c, CHANNEL)
+            .setSmallIcon(R.drawable.ic_stat_etoe)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(new NotificationCompat.BigTextStyle().bigText(body))
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
+            .setAutoCancel(true)
+            .setContentIntent(openPi)
+            .addAction(0, "完成", donePi)
+            .addAction(0, "10 分钟后", snoozePi)
+            .build();
+
+        NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm != null) nm.notify(id, n);
+    }
+}

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useStore } from "../store";
 import { getBase } from "../lib/api";
-import { ensurePermissions, isNative, nativeLogin } from "../native";
+import { isNative, nativeLogin } from "../native";
 
 export function AuthScreen() {
   const { initialized, login, setup, reload } = useStore();
@@ -39,7 +39,6 @@ export function AuthScreen() {
       if (native) {
         if (!/^https?:\/\//.test(server)) throw new Error("服务器地址要以 http(s):// 开头");
         await nativeLogin(server.trim(), username.trim(), password);
-        await ensurePermissions();
         await reload();
       } else if (isSetup) {
         await setup(username.trim(), password);

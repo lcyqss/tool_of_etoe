@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   getNativeStatus,
-  refreshPermissions,
+  refreshStatus,
   requestExactPermission,
   syncPlan,
   testNotification,
@@ -15,15 +15,15 @@ export function NativePanel() {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    void refreshPermissions().then(setSt);
+    void refreshStatus().then(setSt);
   }, []);
 
   async function doSync() {
     setBusy(true);
     const n = await syncPlan();
-    const next = getNativeStatus();
+    const next = await refreshStatus();
     setSt(next);
-    setMsg(n >= 0 ? `已排 ${n} 条提醒` : `同步失败：${next.lastError ?? "未知错误"}`);
+    setMsg(n >= 0 ? `已排 ${n} 条提醒` : `同步失败：${next.lastError || "未知错误"}`);
     setBusy(false);
   }
 
@@ -35,11 +35,14 @@ export function NativePanel() {
 
   async function askExact() {
     await requestExactPermission();
-    setSt(getNativeStatus());
-    setMsg("回到 App 后点「立即同步」重排一次");
+    setMsg("去系统里允许「闹钟和提醒」，回来点「重新检查」");
   }
 
   const dot = (ok: boolean) => <i className={`dot-stat ${ok ? "ok" : "bad"}`} />;
+
+  const syncText = st.lastSync
+    ? new Date(st.lastSync).toLocaleTimeString("zh-CN", { hour12: false })
+    : "还没成功同步过";
 
   return (
     <section>
@@ -47,17 +50,14 @@ export function NativePanel() {
 
       <div className="setting-row">
         <div>
-          <div className="setting-title">{dot(st.notification === "granted")}通知权限</div>
-          <div className="hint">
-            {st.notification === "granted" ? "已允许" : "被拒绝：系统通知栏不会出现任何东西"}
-          </div>
+          <div className="setting-title">{dot(st.canNotify)}通知权限</div>
+          <div className="hint">{st.canNotify ? "已允许" : "被拒绝了，系统通知栏不会出现任何东西"}</div>
         </div>
-        {st.notification !== "granted" && (
+        {!st.canNotify && (
           <button
             className="ghost sm"
             onClick={async () => {
-              await refreshPermissions();
-              setSt(getNativeStatus());
+              setSt(await refreshStatus());
             }}
           >
             重新检查
@@ -67,14 +67,14 @@ export function NativePanel() {
 
       <div className="setting-row">
         <div>
-          <div className="setting-title">{dot(st.exactAlarm === "granted")}精确闹钟</div>
+          <div className="setting-title">{dot(st.canExact)}精确闹钟</div>
           <div className="hint">
-            {st.exactAlarm === "granted"
-              ? "已允许，到点能准"
-              : "未允许：系统会把提醒推迟到十几分钟后，或者干脆不排"}
+            {st.canExact
+              ? "已允许，到点会准"
+              : "未允许：闹钟会被系统推迟到十几分钟后，锁屏也可能不亮"}
           </div>
         </div>
-        {st.exactAlarm !== "granted" && (
+        {!st.canExact && (
           <button className="ghost sm" onClick={askExact}>
             去开启
           </button>
@@ -85,10 +85,7 @@ export function NativePanel() {
         <div>
           <div className="setting-title">已排提醒</div>
           <div className="hint">
-            {st.scheduled} 条
-            {st.lastSyncAt
-              ? ` · 最后同步 ${new Date(st.lastSyncAt).toLocaleTimeString("zh-CN", { hour12: false })}`
-              : " · 还没成功同步过"}
+            {st.scheduled} 条 · 最后同步 {syncText}
           </div>
         </div>
         <div className="inline">
@@ -105,8 +102,8 @@ export function NativePanel() {
       {msg && <div className="hint mt8">{msg}</div>}
 
       <p className="hint mt8" style={{ lineHeight: 1.8 }}>
-        测试提醒会在 10 秒后弹一条。如果这条能弹、但任务到点不弹，问题就在「排程」那一侧；
-        如果这条也不弹，说明通知权限被系统或省电策略拦了。
+        测试提醒走的是和真实任务完全一样的路径（系统闹钟 → 通知）。这条能亮屏响铃、任务不响，
+        问题就在排程数据；这条也不响，就是权限或省电策略。
       </p>
     </section>
   );

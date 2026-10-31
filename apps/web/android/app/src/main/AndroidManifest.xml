@@ -34,9 +34,19 @@
                 android:resource="@xml/file_paths"></meta-data>
         </provider>
 
-        <!-- 本地通知的定时器（LocalNotifications 插件用） -->
+        <!-- 闹钟到点 -->
         <receiver
-            android:name="com.capacitorjs.plugins.localnotifications.LocalNotificationRestoreReceiver"
+            android:name=".EtFireReceiver"
+            android:exported="false" />
+
+        <!-- 通知上的「完成 / 10 分钟后」 -->
+        <receiver
+            android:name=".EtActionReceiver"
+            android:exported="false" />
+
+        <!-- 重启 / 升级后重排 -->
+        <receiver
+            android:name=".EtBootReceiver"
             android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
