@@ -110,14 +110,12 @@ public class EtWidgetProvider extends AppWidgetProvider {
             }
         } catch (Exception ignored) {}
 
+        // 只按时间排，不要因为"刚完成"就沉到末尾——分页后沉下去等于消失
         Collections.sort(
             rows,
             new Comparator<JSONObject>() {
                 @Override
                 public int compare(JSONObject a, JSONObject b) {
-                    boolean da = "donelocal".equals(a.optString("status"));
-                    boolean db = "donelocal".equals(b.optString("status"));
-                    if (da != db) return da ? 1 : -1;
                     return a.optString("dueAt", "").compareTo(b.optString("dueAt", ""));
                 }
             }
@@ -175,6 +173,8 @@ public class EtWidgetProvider extends AppWidgetProvider {
                     rv.setTextViewText(CHECK_IDS[i], "✓");
                     rv.setInt(TITLE_IDS[i], "setPaintFlags", android.graphics.Paint.STRIKE_THRU_TEXT_FLAG);
                     rv.setTextColor(TITLE_IDS[i], android.graphics.Color.parseColor("#9A978E"));
+                    // 刚点完的行在原地亮一下，别让它跑到别的页去
+                    rv.setInt(ROW_IDS[i], "setBackgroundResource", R.drawable.widget_row_done_bg);
                     rv.setOnClickPendingIntent(ROW_IDS[i], openPi);
                     rv.setOnClickPendingIntent(CHECK_IDS[i], openPi);
                 } else {
@@ -183,6 +183,7 @@ public class EtWidgetProvider extends AppWidgetProvider {
                     rv.setTextViewText(CHECK_IDS[i], "");
                     rv.setInt(TITLE_IDS[i], "setPaintFlags", 0);
                     rv.setTextColor(TITLE_IDS[i], android.graphics.Color.parseColor("#1C1B18"));
+                    rv.setInt(ROW_IDS[i], "setBackgroundResource", R.drawable.widget_row_bg);
                     rv.setOnClickPendingIntent(ROW_IDS[i], openPi);
 
                     Intent doneIntent = new Intent(c, EtActionReceiver.class)
