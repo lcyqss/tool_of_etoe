@@ -637,7 +637,19 @@ export async function registerRoutes(app: FastifyInstance) {
 
     if (body.title !== undefined) set("title", str(body.title, "title", 1, 80));
     if (body.notes !== undefined) set("notes", body.notes === null ? null : String(body.notes).slice(0, 2000));
-    if (body.projectId !== undefined) set("project_id", body.projectId === null ? null : Number(body.projectId));
+    if (body.projectId !== undefined) {
+      if (body.projectId === null) {
+        set("project_id", null);
+      } else {
+        // 必须是自己名下的项目，否则会把别人的项目名/颜色串到自己列表里
+        const pid = Number(body.projectId);
+        const owned = db
+          .prepare("SELECT id FROM project WHERE id = ? AND user_id = ? AND deleted_at IS NULL")
+          .get(pid, user.id);
+        if (!owned) throw bad("项目不存在", "projectId");
+        set("project_id", pid);
+      }
+    }
     if (body.priority !== undefined) set("priority", intIn(body.priority, "priority", 0, 2, 1));
     if (body.tags !== undefined)
       set("tags", JSON.stringify(Array.isArray(body.tags) ? body.tags.slice(0, 5).map(String) : []));
@@ -752,6 +764,9 @@ export async function registerRoutes(app: FastifyInstance) {
     const from = q.from ?? addDays(today, -10);
     const to = q.to ?? addDays(today, 14);
     materialize(user);
+    // 窗口外的「未完成」也要带回来：一次性任务逾期超过 from 之后
+    // 会从这里消失，但它在界面上属于"逾期"，不能凭空没了
+    const staleFloor = addDays(today, -365);
     const rows = db
       .prepare(
         `SELECT i.*, t.title AS task_title, t.kind AS kind, t.rrule AS rrule,
@@ -759,10 +774,12 @@ export async function registerRoutes(app: FastifyInstance) {
            FROM task_instance i
            JOIN task t ON t.id = i.task_id
            LEFT JOIN project p ON p.id = t.project_id
-          WHERE i.user_id = ? AND i.due_date BETWEEN ? AND ?
+          WHERE i.user_id = ?
+            AND (i.due_date BETWEEN ? AND ?
+                 OR (i.status = 'pending' AND i.due_date < ? AND i.due_date >= ?))
           ORDER BY i.due_date, i.due_at`,
       )
-      .all(user.id, from, to) as unknown as JoinedInstance[];
+      .all(user.id, from, to, from, staleFloor) as unknown as JoinedInstance[];
     return { today, planVersion: planVersion(), items: rows.map(instanceOut) };
   });
 

@@ -17,8 +17,9 @@ app.addContentTypeParser("application/json", { parseAs: "string" }, (_req, body,
   if (!text) return done(null, {});
   try {
     done(null, JSON.parse(text));
-  } catch (err) {
-    done(err as Error, undefined);
+  } catch {
+    // 带上 statusCode，否则错误处理器会当成 500
+    done(Object.assign(new Error("请求体不是合法 JSON"), { statusCode: 400, code: "INVALID_JSON" }), undefined);
   }
 });
 // Capacitor WebView 的页面来源是 https://localhost / capacitor://localhost，

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
@@ -35,6 +35,7 @@ public sealed class TrayApp : ApplicationContext
         menu.Items.Add("打开今日", null, (_, _) => ToastHandler.OpenToday(_state.Server));
         menu.Items.Add("立即同步", null, async (_, _) => await SyncAsync());
         menu.Items.Add("设置…", null, (_, _) => OpenSettings());
+        menu.Items.Add("重新登录", null, (_, _) => BeginLogin());
         menu.Items.Add(new ToolStripSeparator());
         var auto = new ToolStripMenuItem("开机自启") { CheckOnClick = true, Checked = Autostart.IsEnabled() };
         auto.CheckedChanged += (_, _) => Autostart.Set(auto.Checked);
@@ -102,19 +103,30 @@ public sealed class TrayApp : ApplicationContext
         else _ = SyncAsync();
     }
 
+    private bool _loggingIn;
+
     private void BeginLogin()
     {
-        using var form = new LoginForm(_state.Server);
-        if (form.ShowDialog() == DialogResult.OK && form.Token != null)
+        if (_loggingIn) return;
+        _loggingIn = true;
+        try
         {
-            _state.Server = form.Server;
-            _state.Token = form.Token;
-            _state.Save();
-            _ = SyncAsync();
+            using var form = new LoginForm(_state.Server);
+            if (form.ShowDialog() == DialogResult.OK && form.Token != null)
+            {
+                _state.Server = form.Server;
+                _state.Token = form.Token;
+                _state.Save();
+                _ = SyncAsync();
+            }
+            else
+            {
+                Quit();
+            }
         }
-        else
+        finally
         {
-            Quit();
+            _loggingIn = false;
         }
     }
 
@@ -138,9 +150,12 @@ public sealed class TrayApp : ApplicationContext
             {
                 _state.Token = null;
                 _state.Save();
+                _tray.Text = "eToe · 登录已过期";
                 _tray.BalloonTipTitle = "需要重新登录";
-                _tray.BalloonTipText = "登录已过期，右键托盘 → 重新登录";
+                _tray.BalloonTipText = "登录已过期，正在打开登录框";
                 _tray.ShowBalloonTip(3000);
+                // 直接弹登录框，别让人自己去找入口
+                if (!_loggingIn) BeginLogin();
             }
         }
         finally
@@ -276,7 +291,18 @@ public sealed class TrayApp : ApplicationContext
 
         foreach (var item in _state.Items)
         {
-            if (item.SnoozeUntil != null) continue;
+            // 被推迟过的：到点提醒一次。以前这里是直接 continue，
+            // 结果点了「10 分钟后」就再也不会响
+            if (item.SnoozeUntil is DateTimeOffset until)
+            {
+                if (until > now) continue;
+                if (until < now.AddHours(-6)) continue;
+                var snoozeKey = $"snooze:{item.InstanceId}:{until:yyyyMMddHHmm}";
+                if (_state.Fired.Contains(snoozeKey)) continue;
+                _state.Fired.Add(snoozeKey);
+                due.Add((item, 0));
+                continue;
+            }
             foreach (var offset in item.RemindOffsets)
             {
                 var at = item.DueAt.AddMinutes(offset);

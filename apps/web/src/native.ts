@@ -69,6 +69,12 @@ export async function nativeLogin(server: string, username: string, password: st
 }
 
 export async function nativeLogout(): Promise<void> {
+  // 先把原生侧清干净：撤闹钟、清缓存，否则退出后还会继续弹提醒
+  try {
+    await EtAlarm.saveCredentials({ server: "", token: "" });
+  } catch {
+    /* 浏览器里没有插件 */
+  }
   setSession("", null);
 }
 

@@ -22,8 +22,22 @@ public class EtAlarmPlugin extends Plugin {
 
     @PluginMethod
     public void saveCredentials(PluginCall call) {
-        EtStore.saveCredentials(getContext(), call.getString("server", ""), call.getString("token", ""));
-        EtNotify.ensureChannel(getContext());
+        String server = call.getString("server", "");
+        String token = call.getString("token", "");
+        EtStore.saveCredentials(getContext(), server, token);
+
+        if (token == null || token.isEmpty()) {
+            // 退出登录：撤闹钟、清缓存，别在人已经退出后还弹提醒
+            try {
+                EtScheduler.cancelAll(getContext());
+                EtStore.savePlan(getContext(), "");
+                EtStore.saveToday(getContext(), "{}");
+                EtWidgetProvider.refresh(getContext());
+            } catch (Exception ignored) {}
+        } else {
+            EtNotify.ensureChannel(getContext());
+        }
+
         JSObject ret = new JSObject();
         ret.put("ok", true);
         call.resolve(ret);

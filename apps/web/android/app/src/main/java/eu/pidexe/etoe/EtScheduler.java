@@ -40,6 +40,18 @@ public final class EtScheduler {
         return n;
     }
 
+    /** 撤掉所有已排的闹钟（退出登录、清空数据时用） */
+    public static void cancelAll(Context c) {
+        AlarmManager am = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
+        if (am == null) return;
+        for (String s : EtStore.alarmIds(c)) {
+            try {
+                am.cancel(fireIntent(c, Integer.parseInt(s), 0, "", ""));
+            } catch (Exception ignored) {}
+        }
+        EtStore.saveAlarmIds(c, new HashSet<String>());
+    }
+
     /** 断网/重启后用缓存的计划重排 */
     public static int rescheduleFromCache(Context c) {
         String json = EtStore.plan(c);
@@ -56,11 +68,7 @@ public final class EtScheduler {
         AlarmManager am = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
         if (am == null) return 0;
 
-        for (String s : EtStore.alarmIds(c)) {
-            try {
-                am.cancel(fireIntent(c, Integer.parseInt(s), 0, "", ""));
-            } catch (Exception ignored) {}
-        }
+        cancelAll(c);
 
         long now = System.currentTimeMillis();
         long horizon = now + HORIZON_MS;
@@ -72,14 +80,25 @@ public final class EtScheduler {
 
         for (int i = 0; i < items.length(); i++) {
             JSONObject item = items.getJSONObject(i);
-            if (!item.isNull("snoozeUntil")) continue;
             long due = parseIso(item.optString("dueAt", ""));
-            if (due <= 0) continue;
             long instanceId = item.optLong("instanceId", 0);
             String title = item.optString("title", "提醒");
             String project = item.optString("projectName", "");
             String repeat = item.optString("repeatLabel", "");
             String body = project.isEmpty() ? repeat : (repeat.isEmpty() ? project : project + " · " + repeat);
+
+            // 被推迟过的条目：按 snoozeUntil 再响一次，否则"10 分钟后"就再也不会提醒
+            if (!item.isNull("snoozeUntil")) {
+                long until = parseIso(item.optString("snoozeUntil", ""));
+                if (until > now + 5_000 && until <= horizon) {
+                    int id = notificationId(instanceId, 0);
+                    ids.add(String.valueOf(id));
+                    scheduleOne(am, c, id, until, instanceId, title, body.isEmpty() ? "推迟后的提醒" : body);
+                    count++;
+                }
+                continue;
+            }
+            if (due <= 0) continue;
 
             JSONArray offsets = item.optJSONArray("remindOffsets");
             if (offsets == null) continue;
