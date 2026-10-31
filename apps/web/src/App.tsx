@@ -8,6 +8,8 @@ import { NotifyPreview } from "./components/NotifyPreview";
 import { Toast } from "./components/Toast";
 import { Bell, Calendar, Chevron, Gear, Inbox, Phone, Plus, Search, X } from "./components/Icons";
 import { AuthScreen, BootScreen, ErrorScreen } from "./components/Auth";
+import { NativePanel } from "./components/NativePanel";
+import { isNative } from "./native";
 import { bucketToday, nextOccurrence, repeatLabel } from "./lib/recurrence";
 import { dateLabel, diffDays, minutesLabel, relativeDay, todayKey } from "./lib/date";
 
@@ -557,6 +559,7 @@ function SettingsView() {
 
   return (
     <div className="settings">
+      {isNative() && <NativePanel />}
       <section>
         <h3>提醒</h3>
         <div className="setting-row">

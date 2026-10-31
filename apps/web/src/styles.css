@@ -1214,6 +1214,21 @@ textarea.control {
   color: #b0aca2;
 }
 
+.dot-stat {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-right: 7px;
+  vertical-align: 1px;
+}
+.dot-stat.ok {
+  background: #3fa276;
+}
+.dot-stat.bad {
+  background: #d97706;
+}
+
 /* ---------- Toast ---------- */
 .toast {
   position: fixed;

@@ -69,19 +69,70 @@ export async function nativeLogout(): Promise<void> {
   setSession("", null);
 }
 
-export async function ensurePermissions(): Promise<{ notifications: boolean; exact: boolean }> {
-  const perm = await LocalNotifications.checkPermissions();
-  let notifications = perm.display === "granted";
-  if (!notifications) {
-    const asked = await LocalNotifications.requestPermissions();
-    notifications = asked.display === "granted";
+export interface NativeStatus {
+  notification: "granted" | "denied" | "unknown";
+  exactAlarm: "granted" | "denied" | "unknown";
+  scheduled: number;
+  lastSyncAt: string | null;
+  lastError: string | null;
+}
+
+const status: NativeStatus = {
+  notification: "unknown",
+  exactAlarm: "unknown",
+  scheduled: 0,
+  lastSyncAt: null,
+  lastError: null,
+};
+
+export function getNativeStatus(): NativeStatus {
+  return { ...status };
+}
+
+export async function refreshPermissions(): Promise<NativeStatus> {
+  try {
+    const perm = await LocalNotifications.checkPermissions();
+    status.notification = perm.display === "granted" ? "granted" : "denied";
+  } catch {
+    status.notification = "unknown";
   }
-  const exact = await LocalNotifications.checkExactNotificationSetting();
-  return { notifications, exact: exact.exact_alarm === "granted" };
+  try {
+    const exact = await LocalNotifications.checkExactNotificationSetting();
+    status.exactAlarm = exact.exact_alarm === "granted" ? "granted" : "denied";
+  } catch {
+    status.exactAlarm = "unknown";
+  }
+  return getNativeStatus();
+}
+
+export async function ensurePermissions(): Promise<NativeStatus> {
+  const perm = await LocalNotifications.checkPermissions();
+  if (perm.display !== "granted") await LocalNotifications.requestPermissions();
+  return refreshPermissions();
 }
 
 export async function requestExactPermission(): Promise<void> {
   await LocalNotifications.changeExactNotificationSetting();
+  await refreshPermissions();
+}
+
+/** 10 秒后弹一条，用来验证通知链路本身通不通 */
+export async function testNotification(): Promise<string> {
+  try {
+    await LocalNotifications.schedule({
+      notifications: [
+        {
+          id: 990001,
+          title: "提醒测试成功",
+          body: "看到这条说明通知本身没问题，问题在排程",
+          schedule: { at: new Date(Date.now() + 10_000), allowWhileIdle: true },
+        },
+      ],
+    });
+    return "已排：10 秒后应该弹出一条测试通知";
+  } catch (err) {
+    return `失败：${err instanceof Error ? err.message : String(err)}`;
+  }
 }
 
 /** 注册通知上的按钮：完成 / 10 分钟后 */
@@ -101,45 +152,53 @@ export async function registerActions(): Promise<void> {
 
 /** 把服务端的提醒计划排成本地闹钟，只排未来 3 天 */
 export async function syncPlan(): Promise<number> {
-  const plan = await apiJson<{ items: PlanItem[] }>("/plan");
-  const pending = await LocalNotifications.getPending();
-  if (pending.notifications.length) {
-    await LocalNotifications.cancel({ notifications: pending.notifications });
-  }
-
-  const now = Date.now();
-  const horizon = now + 3 * 24 * 3600_000;
-  const out: {
-    id: number;
-    title: string;
-    body: string;
-    schedule: { at: Date; allowWhileIdle: boolean };
-    actionTypeId: string;
-    extra: Record<string, unknown>;
-    smallIcon?: string;
-  }[] = [];
-
-  for (const item of plan.items) {
-    if (item.snoozeUntil) continue;
-    const due = new Date(item.dueAt).getTime();
-    for (const offset of item.remindOffsets) {
-      const at = due + offset * 60_000;
-      if (at <= now + 5_000 || at > horizon) continue;
-      out.push({
-        id: notificationId(item.instanceId, offset),
-        title: offset === 0 ? item.title : `${-offset} 分钟后：${item.title}`,
-        body: [item.projectName, item.repeatLabel].filter(Boolean).join(" · "),
-        schedule: { at: new Date(at), allowWhileIdle: true },
-        actionTypeId: "ETOE_TASK",
-        extra: { instanceId: item.instanceId, offset },
-      });
+  try {
+    const plan = await apiJson<{ items: PlanItem[] }>("/plan");
+    const pending = await LocalNotifications.getPending();
+    if (pending.notifications.length) {
+      await LocalNotifications.cancel({ notifications: pending.notifications });
     }
-  }
 
-  if (out.length) {
-    await LocalNotifications.schedule({ notifications: out });
+    const now = Date.now();
+    const horizon = now + 3 * 24 * 3600_000;
+    const out: {
+      id: number;
+      title: string;
+      body: string;
+      schedule: { at: Date; allowWhileIdle: boolean };
+      actionTypeId: string;
+      extra: Record<string, unknown>;
+    }[] = [];
+
+    for (const item of plan.items) {
+      if (item.snoozeUntil) continue;
+      const due = new Date(item.dueAt).getTime();
+      for (const offset of item.remindOffsets) {
+        const at = due + offset * 60_000;
+        if (at <= now + 5_000 || at > horizon) continue;
+        out.push({
+          id: notificationId(item.instanceId, offset),
+          title: offset === 0 ? item.title : `${-offset} 分钟后：${item.title}`,
+          body: [item.projectName, item.repeatLabel].filter(Boolean).join(" · "),
+          schedule: { at: new Date(at), allowWhileIdle: true },
+          actionTypeId: "ETOE_TASK",
+          extra: { instanceId: item.instanceId, offset },
+        });
+      }
+    }
+
+    if (out.length) {
+      await LocalNotifications.schedule({ notifications: out });
+    }
+    status.scheduled = out.length;
+    status.lastSyncAt = new Date().toISOString();
+    status.lastError = null;
+    await refreshPermissions();
+    return out.length;
+  } catch (err) {
+    status.lastError = err instanceof Error ? err.message : String(err);
+    return -1;
   }
-  return out.length;
 }
 
 /** Android 通知 id 必须是 32 位正整数 */
