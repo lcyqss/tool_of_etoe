@@ -878,6 +878,19 @@ textarea.control {
   opacity: 0.4;
   cursor: default;
 }
+.tag-suggest {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin-top: 9px;
+}
+.chip.sm {
+  height: 26px;
+  padding: 0 9px;
+  font-size: 12px;
+  border-radius: 14px;
+}
 .seg {
   display: inline-flex;
   background: #f1efe9;
@@ -1408,37 +1421,49 @@ textarea.control {
 }
 
 /* ---------- 响应式 ---------- */
+.nav-toggle {
+  display: none;
+}
+.nav-backdrop {
+  display: none;
+}
+
 @media (max-width: 880px) {
+  /* 窄屏：侧栏变成覆盖式抽屉，由顶部的汉堡按钮打开 */
   .sidebar {
-    width: 58px;
-    flex: 0 0 58px;
-    padding: 10px 6px;
+    position: fixed;
+    z-index: 70;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 244px;
+    flex: 0 0 244px;
+    padding: 14px 10px 10px;
+    transform: translateX(-102%);
+    transition: transform 0.18s ease;
+    box-shadow: 10px 0 30px rgba(0, 0, 0, 0.12);
   }
-  .brand {
-    justify-content: center;
-    padding: 4px 0 14px;
+  .app.nav-open .sidebar {
+    transform: none;
   }
-  .brand-name,
-  .brand-badge,
-  .nav .count,
-  .nav-group,
-  .new-project,
-  .sidebar-foot {
-    display: none;
+  .nav-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 65;
+    background: rgba(24, 23, 20, 0.28);
   }
-  .nav {
-    justify-content: center;
+  .nav-toggle {
+    display: inline-flex;
+    width: 34px;
     padding: 0;
-    font-size: 0;
-  }
-  .nav.sub {
-    padding-left: 0;
-  }
-  .nav.sub:has(.hash) {
-    display: none;
+    justify-content: center;
   }
   .topbar {
-    padding: 0 14px;
+    padding: 0 12px;
+    gap: 8px;
+  }
+  .topbar-left {
     gap: 8px;
   }
   .search {

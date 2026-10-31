@@ -7,7 +7,7 @@ import { TaskDrawer } from "./components/TaskDrawer";
 import { QuickAdd } from "./components/QuickAdd";
 import { NotifyPreview } from "./components/NotifyPreview";
 import { Toast } from "./components/Toast";
-import { Bell, Calendar, Chevron, Gear, Inbox, Phone, Plus, Search, X } from "./components/Icons";
+import { Bell, Calendar, Chevron, Gear, Inbox, Menu, Phone, Plus, Search, X } from "./components/Icons";
 import { AuthScreen, BootScreen, ErrorScreen } from "./components/Auth";
 import { NativePanel } from "./components/NativePanel";
 import { isNative } from "./native";
@@ -47,10 +47,20 @@ function Shell() {
   const [phoneOpen, setPhoneOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [quickSeed, setQuickSeed] = useState("");
+  const [navOpen, setNavOpen] = useState(false);
+
+  // 窄屏抽屉：切换视图后自动收起
+  useEffect(() => {
+    setNavOpen(false);
+  }, [view]);
 
   // 安卓返回键：先关弹层，再回今日，最后才退出
   const backRef = useRef<() => boolean>(() => false);
   backRef.current = () => {
+    if (navOpen) {
+      setNavOpen(false);
+      return true;
+    }
     if (quick) {
       setQuick(false);
       return true;
@@ -115,6 +125,7 @@ function Shell() {
     if (demo === "phone") setPhoneOpen(true);
     if (demo === "drawer") setEditing(state.tasks.find((t) => t.title.includes("单词")) ?? state.tasks[0] ?? emptyTask());
     if (demo === "new") setEditing(emptyTask());
+    if (demo === "nav") setNavOpen(true);
     // 只在首次挂载时读一次
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -133,12 +144,16 @@ function Shell() {
               : "设置";
 
   return (
-    <div className="app">
+    <div className={`app${navOpen ? " nav-open" : ""}`}>
       <Sidebar view={view} setView={setView} rows={rows} onNew={() => setEditing(emptyTask())} />
+      {navOpen && <div className="nav-backdrop" onClick={() => setNavOpen(false)} />}
 
       <main className="main">
         <header className="topbar">
           <div className="topbar-left">
+            <button className="ghost nav-toggle" onClick={() => setNavOpen(true)} aria-label="打开菜单">
+              <Menu size={18} />
+            </button>
             <h1>{title}</h1>
           </div>
           <div className="topbar-right">

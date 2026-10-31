@@ -46,8 +46,21 @@ export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void 
   const [error, setError] = useState("");
   const [confirmDel, setConfirmDel] = useState(false);
 
-  const repeat: Repeat = useMemo(() => {
-    switch (rType) {
+  // 常用标签：从所有任务里统计出现次数，排除已经选上的
+  const frequentTags = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const t of state.tasks) {
+      if (t.status !== "active") continue;
+      for (const tag of t.tags) counts.set(tag, (counts.get(tag) ?? 0) + 1);
+    }
+    return [...counts.entries()]
+      .filter(([tag]) => !tags.includes(tag))
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .slice(0, 8)
+      .map(([tag]) => tag);
+  }, [state.tasks, tags]);
+
+  const repeat: Repeat = useMemo(() => {    switch (rType) {
       case "daily":
         return { kind: "daily", interval: 1 };
       case "interval":
@@ -77,10 +90,15 @@ export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void 
     return `${relativeDay(next, today)} ${clock}${passed ? "（已过）" : ""}`;
   }, [task, repeat, date, allDay, time, fromToday, today]);
 
+  function addTagValue(v: string) {
+    const tag = v.trim().replace(/^#/, "");
+    if (!tag || tags.includes(tag) || tags.length >= 5) return;
+    setTags([...tags, tag]);
+  }
+
   function addTag() {
-    const v = tagText.trim().replace(/^#/, "");
-    if (!v || tags.includes(v) || tags.length >= 5) return;
-    setTags([...tags, v]);
+    if (!tagText.trim()) return;
+    addTagValue(tagText);
     setTagText("");
   }
 
@@ -356,6 +374,16 @@ export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void 
                 </span>
               )}
             </div>
+            {frequentTags.length > 0 && tags.length < 5 && (
+              <div className="tag-suggest">
+                <span className="hint">常用</span>
+                {frequentTags.map((t) => (
+                  <button key={t} type="button" className="chip sm" onClick={() => addTagValue(t)}>
+                    #{t}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="field">

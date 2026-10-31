@@ -113,3 +113,9 @@ export const Calendar = ({ size, className }: P) => (
     <path d="M8 3v4M16 3v4M3 11h18" />
   </svg>
 );
+
+export const Menu = ({ size, className }: P) => (
+  <svg {...base(size)} className={className}>
+    <path d="M4 7h16M4 12h16M4 17h16" />
+  </svg>
+);
