@@ -1,0 +1,50 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.IO;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+
+namespace EtEToe;
+
+/// <summary>把托盘面板离屏渲染成 PNG，用于检查布局（eToe.exe --panel-preview out.png）</summary>
+internal static class PanelPreview
+{
+    public static void Save(string path)
+    {
+        try
+        {
+            var dir = Path.GetDirectoryName(Path.GetFullPath(path));
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+
+            var now = DateTimeOffset.Now;
+            var items = new List<PlanItem>
+            {
+                new() { InstanceId = 1, Title = "交周报", DueAt = now.AddHours(-2), RepeatLabel = "不循环", ProjectName = "工作" },
+                new() { InstanceId = 2, Title = "体检预约（CT 报告）", DueAt = now.AddMinutes(-30), RepeatLabel = "不循环", ProjectName = "健康" },
+                new() { InstanceId = 3, Title = "吃维生素 B", DueAt = now.Date.AddHours(8), RepeatLabel = "每天", ProjectName = "健康" },
+                new() { InstanceId = 4, Title = "背 20 个单词", DueAt = now.Date.AddHours(20).AddMinutes(30), RepeatLabel = "每天", ProjectName = "学习" },
+                new() { InstanceId = 5, Title = "给妈妈打电话", DueAt = now.Date.AddHours(21), RepeatLabel = "每周日", ProjectName = "家里" },
+            };
+
+            var panel = new TaskPanel(() => items, _ => Task.CompletedTask, () => { });
+            panel.StartPosition = FormStartPosition.Manual;
+            panel.Location = new Point(-6000, -6000); // 屏幕外，不打扰用户
+            panel.Show();
+            Application.DoEvents();
+            panel.RefreshContent();
+            Application.DoEvents();
+
+            using var bmp = new Bitmap(panel.Width, panel.Height);
+            panel.DrawToBitmap(bmp, new Rectangle(0, 0, panel.Width, panel.Height));
+            bmp.Save(path, System.Drawing.Imaging.ImageFormat.Png);
+
+            File.WriteAllText(path + ".txt", $"ok {panel.Width}x{panel.Height}");
+            panel.Hide();
+        }
+        catch (Exception ex)
+        {
+            File.WriteAllText(path + ".err.txt", ex.ToString());
+        }
+    }
+}

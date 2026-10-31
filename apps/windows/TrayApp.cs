@@ -13,8 +13,10 @@ public sealed class TrayApp : ApplicationContext
 {
     private readonly NotifyIcon _tray;
     private readonly System.Windows.Forms.Timer _timer;
+    private readonly System.Windows.Forms.Timer _hoverTimer;
     private readonly Api _api = new();
     private readonly AppState _state;
+    private readonly TaskPanel _panel;
     private bool _syncing;
     private int _ticks;
 
@@ -40,6 +42,29 @@ public sealed class TrayApp : ApplicationContext
             ContextMenuStrip = menu,
         };
         _tray.DoubleClick += (_, _) => ToastHandler.OpenToday(_state.Server);
+
+        // 悬浮小面板：鼠标停在图标上 260ms 弹出，左键点击立刻弹出
+        _panel = new TaskPanel(GetPanelItems, CompleteFromPanel, () => ToastHandler.OpenToday(_state.Server));
+        _hoverTimer = new System.Windows.Forms.Timer { Interval = 260 };
+        _hoverTimer.Tick += (_, _) =>
+        {
+            _hoverTimer.Stop();
+            ShowPanel();
+        };
+        _tray.MouseMove += (_, _) =>
+        {
+            if (!_panel.Visible && !_hoverTimer.Enabled) _hoverTimer.Start();
+        };
+        _tray.MouseClick += (_, e) =>
+        {
+            if (e.Button != MouseButtons.Left)
+            {
+                _panel.HidePanel();
+                return;
+            }
+            if (_panel.Visible) _panel.HidePanel();
+            else ShowPanel();
+        };
 
         _timer = new System.Windows.Forms.Timer { Interval = 30_000 };
         _timer.Tick += (_, _) => Tick();
@@ -112,8 +137,48 @@ public sealed class TrayApp : ApplicationContext
         if (++_ticks % 30 == 0) _ = SyncAsync();
     }
 
-    private void CheckDue()
+    // ---------- 悬浮面板 ----------
+
+    private void ShowPanel()
     {
+        if (string.IsNullOrEmpty(_state.Token)) return;
+        _panel.ShowNearTray();
+        // 打开时才同步，避免长时间挂着面板看到旧数据
+        if (DateTimeOffset.Now - _state.LastSync > TimeSpan.FromSeconds(60))
+        {
+            _ = SyncThenRefreshPanelAsync();
+        }
+    }
+
+    private async Task SyncThenRefreshPanelAsync()
+    {
+        await SyncAsync();
+        if (_panel.Visible) _panel.RefreshContent();
+    }
+
+    private IReadOnlyList<PlanItem> GetPanelItems()
+    {
+        var today = DateTimeOffset.Now.Date;
+        return _state.Items
+            .Where(i => i.SnoozeUntil == null && i.DueAt.ToLocalTime().Date <= today)
+            .OrderBy(i => i.DueAt)
+            .ToList();
+    }
+
+    private async Task CompleteFromPanel(long instanceId)
+    {
+        if (string.IsNullOrEmpty(_state.Token)) return;
+        await _api.PostAsync(_state.Server, _state.Token, $"/instances/{instanceId}/done", "{\"by\":\"windows\"}");
+        var item = _state.Items.FirstOrDefault(i => i.InstanceId == instanceId);
+        if (item != null)
+        {
+            _state.Items.Remove(item);
+            _state.Save();
+        }
+        _tray.Text = $"eToe · {PendingToday()} 件待办";
+    }
+
+    private void CheckDue()    {
         if (string.IsNullOrEmpty(_state.Token)) return;
 
         var now = DateTimeOffset.Now;
@@ -204,7 +269,10 @@ public sealed class TrayApp : ApplicationContext
     private void Quit()
     {
         _timer.Stop();
+        _hoverTimer.Stop();
         SystemEvents.PowerModeChanged -= OnPowerModeChanged;
+        _panel.HidePanel();
+        _panel.Dispose();
         _tray.Visible = false;
         _tray.Dispose();
         ExitThread();

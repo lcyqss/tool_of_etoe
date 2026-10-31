@@ -13,6 +13,13 @@ internal static class Program
     {
         ApplicationConfiguration.Initialize();
 
+        // 开发用：把弹面板离屏渲染成 PNG，便于不弹窗地检查布局
+        if (args.Any(a => a == "--panel-preview"))
+        {
+            PanelPreview.Save(args.Skip(1).FirstOrDefault() ?? "panel.png");
+            return;
+        }
+
         // Toast 被点击/按钮被点时，系统会以 -ToastActivated 启动一个新进程
         var activated = args.Any(a => a.Contains("-ToastActivated", StringComparison.OrdinalIgnoreCase));
         if (activated)
