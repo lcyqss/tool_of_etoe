@@ -235,30 +235,39 @@ public sealed class TaskPanel : Form
             BackColor = Color.Transparent,
         };
 
+        var overdue = item.DueAt < DateTimeOffset.Now;
+        var timeText = overdue
+            ? $"{item.DueAt.ToLocalTime():HH:mm} 逾期"
+            : $"{item.DueAt.ToLocalTime():HH:mm}";
+        var timeFont = new Font("Microsoft YaHei UI", 8.5F);
+
+        // 固定宽度 + 右对齐，右边缘贴在 PanelWidth - Pad，避免测量误差把字裁掉
+        const int timeW = 96;
+        var timeX = PanelWidth - Pad - timeW;
+        var time = new Label
+        {
+            Text = timeText,
+            Font = timeFont,
+            ForeColor = overdue ? Color.FromArgb(0xB4, 0x53, 0x09) : Color.FromArgb(0x7A, 0x77, 0x6F),
+            Location = new Point(timeX, 9),
+            Width = timeW,
+            Height = 17,
+            AutoSize = false,
+            TextAlign = ContentAlignment.MiddleRight,
+            BackColor = Color.Transparent,
+        };
+
         var title = new Label
         {
             Text = item.Title,
             Font = new Font("Microsoft YaHei UI", 9F),
             ForeColor = Color.FromArgb(0x1C, 0x1B, 0x18),
             Location = new Point(Pad + 22, 9),
-            Width = 190,
+            Width = Math.Max(60, timeX - (Pad + 22) - 8),
             Height = 18,
             AutoEllipsis = true,
             BackColor = Color.Transparent,
         };
-
-        var overdue = item.DueAt < DateTimeOffset.Now;
-        var time = new Label
-        {
-            Text = overdue ? $"{item.DueAt.ToLocalTime():HH:mm} 逾期" : $"{item.DueAt.ToLocalTime():HH:mm}",
-            Font = new Font("Microsoft YaHei UI", 8.5F),
-            ForeColor = overdue ? Color.FromArgb(0xB4, 0x53, 0x09) : Color.FromArgb(0x7A, 0x77, 0x6F),
-            Width = 80,
-            Height = 16,
-            TextAlign = ContentAlignment.MiddleRight,
-            BackColor = Color.Transparent,
-        };
-        time.Location = new Point(PanelWidth - Pad - time.Width, 10);
 
         row.Controls.Add(circle);
         row.Controls.Add(title);
