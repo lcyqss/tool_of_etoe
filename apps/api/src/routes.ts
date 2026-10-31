@@ -30,6 +30,15 @@ class ApiError extends Error {
 
 const bad = (message: string, field?: string) => new ApiError(400, "VALIDATION_FAILED", message, field);
 
+/** iCal 文本转义：反斜杠、分号、逗号、换行 */
+function icsEscape(s: string): string {
+  return s
+    .replace(/\\/g, "\\\\")
+    .replace(/;/g, "\\;")
+    .replace(/,/g, "\\,")
+    .replace(/\r?\n/g, "\\n");
+}
+
 function str(v: unknown, field: string, min: number, max: number): string {
   if (typeof v !== "string") throw bad("不能为空", field);
   const s = v.trim();
@@ -887,6 +896,166 @@ export async function registerRoutes(app: FastifyInstance) {
     const patch = (req.body ?? {}) as Record<string, unknown>;
     putSettings(user.id, patch);
     return getSettings(user.id);
+  });
+
+  // ---------- 统计 ----------
+  app.get("/api/v1/stats", async (req) => {
+    const user = requireUser(req);
+    const q = (req.query ?? {}) as Record<string, string | undefined>;
+    const days = Math.min(365, Math.max(7, Number(q.days ?? 30) || 30));
+    const today = localDate(user.timezone);
+    const from = addDays(today, -(days - 1));
+
+    const series = db
+      .prepare(
+        `SELECT due_date AS date,
+                COUNT(*) AS total,
+                SUM(CASE WHEN status = 'done' THEN 1 ELSE 0 END) AS done,
+                SUM(CASE WHEN status = 'skipped' THEN 1 ELSE 0 END) AS skipped
+           FROM task_instance
+          WHERE user_id = ? AND due_date BETWEEN ? AND ?
+          GROUP BY due_date
+          ORDER BY due_date`,
+      )
+      .all(user.id, from, today) as unknown as { date: string; total: number; done: number; skipped: number }[];
+
+    const byDate = new Map(series.map((r) => [r.date, r]));
+    const daily: { date: string; total: number; done: number; skipped: number }[] = [];
+    for (let i = 0; i < days; i++) {
+      const d = addDays(from, i);
+      daily.push(byDate.get(d) ?? { date: d, total: 0, done: 0, skipped: 0 });
+    }
+
+    // 连续天数：从今天往回数，出现"没有完成记录"的一天就停
+    const doneDays = new Set(daily.filter((d) => d.done > 0).map((d) => d.date));
+    let streak = 0;
+    for (let i = 0; i < days; i++) {
+      const d = addDays(today, -i);
+      if (doneDays.has(d)) streak++;
+      else if (i === 0) continue; // 今天还没做不算断
+      else break;
+    }
+
+    const onTime = (
+      db
+        .prepare(
+          `SELECT COUNT(*) AS n FROM task_instance
+            WHERE user_id = ? AND status = 'done' AND done_at IS NOT NULL
+              AND due_date BETWEEN ? AND ? AND done_at <= due_at`,
+        )
+        .get(user.id, from, today) as { n: number }
+    ).n;
+    const doneTotal = daily.reduce((s, d) => s + d.done, 0);
+
+    const byProject = db
+      .prepare(
+        `SELECT COALESCE(p.name, '收件箱') AS name, COALESCE(p.color, '#94a3b8') AS color, COUNT(*) AS done
+           FROM task_instance i
+           JOIN task t ON t.id = i.task_id
+           LEFT JOIN project p ON p.id = t.project_id
+          WHERE i.user_id = ? AND i.status = 'done' AND i.due_date BETWEEN ? AND ?
+          GROUP BY p.id
+          ORDER BY done DESC
+          LIMIT 8`,
+      )
+      .all(user.id, from, today) as unknown as { name: string; color: string; done: number }[];
+
+    // 按小时分布要换算成本地时间，SQL 里做不了时区
+    const doneRows = db
+      .prepare(
+        `SELECT done_at FROM task_instance
+          WHERE user_id = ? AND status = 'done' AND done_at IS NOT NULL AND due_date BETWEEN ? AND ?`,
+      )
+      .all(user.id, from, today) as unknown as { done_at: string }[];
+    const hourMap = new Map<string, number>();
+    for (const row of doneRows) {
+      const hour = localTime(user.timezone, new Date(row.done_at)).slice(0, 2);
+      hourMap.set(hour, (hourMap.get(hour) ?? 0) + 1);
+    }
+    const byHour = [...hourMap.entries()]
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([hour, n]) => ({ hour, n }));
+
+    return {
+      days,
+      from,
+      to: today,
+      daily,
+      streak,
+      doneTotal,
+      onTime,
+      onTimeRate: doneTotal > 0 ? Math.round((onTime / doneTotal) * 100) : 0,
+      byProject,
+      byHour,
+      activeTasks: (
+        db.prepare("SELECT COUNT(*) AS n FROM task WHERE user_id = ? AND status = 'active'").get(user.id) as { n: number }
+      ).n,
+      archived: (
+        db.prepare("SELECT COUNT(*) AS n FROM task WHERE user_id = ? AND status = 'archived'").get(user.id) as { n: number }
+      ).n,
+    };
+  });
+
+  // ---------- 导出 iCalendar ----------
+  app.get("/api/v1/export.ics", async (req, reply) => {
+    const user = requireUser(req);
+    const tasks = db
+      .prepare("SELECT * FROM task WHERE user_id = ? AND status = 'active' AND deleted_at IS NULL ORDER BY id")
+      .all(user.id) as unknown as TaskRow[];
+
+    const stamp = nowIso().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
+    const lines: string[] = [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "PRODID:-//eToe//Task Reminder//CN",
+      "CALSCALE:GREGORIAN",
+      "X-WR-CALNAME:eToe",
+      "X-WR-TIMEZONE:" + user.timezone,
+    ];
+
+    for (const t of tasks) {
+      const rrule = t.rrule ? (JSON.parse(t.rrule) as Rrule) : null;
+      lines.push("BEGIN:VEVENT");
+      lines.push(`UID:etoe-${t.id}@etoe`);
+      lines.push(`DTSTAMP:${stamp}`);
+
+      if (t.due_time) {
+        const utc = zonedToUtc(t.start_date, t.due_time, user.timezone);
+        lines.push(`DTSTART:${utc.replace(/[-:]/g, "").replace(/\.\d{3}/, "")}`);
+        lines.push("DURATION:PT15M");
+      } else {
+        // 全天任务用 DATE，结束日期是第二天（iCal 的约定）
+        lines.push(`DTSTART;VALUE=DATE:${t.start_date.replace(/-/g, "")}`);
+        lines.push(`DTEND;VALUE=DATE:${addDays(t.start_date, 1).replace(/-/g, "")}`);
+      }
+
+      if (rrule) {
+        const parts = [`FREQ=${rrule.type.toUpperCase()}`];
+        if (rrule.interval && rrule.interval > 1) parts.push(`INTERVAL=${rrule.interval}`);
+        if (rrule.type === "weekly" && rrule.days?.length) {
+          const map = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
+          parts.push(`BYDAY=${rrule.days.map((d) => map[d % 7]).join(",")}`);
+        }
+        if (rrule.type === "monthly" && rrule.day) parts.push(`BYMONTHDAY=${rrule.day}`);
+        if (rrule.until) parts.push(`UNTIL=${rrule.until.replace(/-/g, "")}T235959Z`);
+        lines.push(`RRULE:${parts.join(";")}`);
+      }
+
+      lines.push(`SUMMARY:${icsEscape(t.title)}`);
+      const desc = [t.notes?.trim(), ...(JSON.parse(t.tags) as string[]).map((x) => `#${x}`)]
+        .filter(Boolean)
+        .join(" ");
+      if (desc) lines.push(`DESCRIPTION:${icsEscape(desc)}`);
+      lines.push(`TRANSP:TRANSPARENT`);
+      lines.push("END:VEVENT");
+    }
+
+    lines.push("END:VCALENDAR");
+    // iCal 要求 CRLF
+    const body = lines.join("\r\n") + "\r\n";
+    reply.header("Content-Type", "text/calendar; charset=utf-8");
+    reply.header("Content-Disposition", 'attachment; filename="etoe.ics"');
+    return body;
   });
 
   // ---------- 导出 ----------

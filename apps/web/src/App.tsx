@@ -7,10 +7,11 @@ import { TaskDrawer } from "./components/TaskDrawer";
 import { QuickAdd } from "./components/QuickAdd";
 import { NotifyPreview } from "./components/NotifyPreview";
 import { Toast } from "./components/Toast";
-import { Calendar, Chevron, Gear, Inbox, Menu, Plus, Search, Users, X } from "./components/Icons";
+import { Calendar, Chart, Chevron, Gear, Inbox, Menu, Plus, Search, Users, X } from "./components/Icons";
 import { AuthScreen, BootScreen, ErrorScreen } from "./components/Auth";
 import { NativePanel } from "./components/NativePanel";
 import { AdminView } from "./components/AdminView";
+import { StatsView } from "./components/StatsView";
 import { ProjectDialog } from "./components/ProjectDialog";
 import { isNative } from "./native";
 import { bucketToday, nextOccurrence, remindLabel, repeatLabel } from "./lib/recurrence";
@@ -23,6 +24,7 @@ type View =
   | { kind: "project"; id: number }
   | { kind: "tag"; name: string }
   | { kind: "archive" }
+  | { kind: "stats" }
   | { kind: "admin" }
   | { kind: "settings" };
 
@@ -132,6 +134,7 @@ function Shell() {
     if (demo === "new") setEditing(emptyTask());
     if (demo === "nav") setNavOpen(true);
     if (demo === "admin") setView({ kind: "admin" });
+    if (demo === "stats") setView({ kind: "stats" });
     if (demo === "settings") setView({ kind: "settings" });
     if (demo === "archive") setView({ kind: "archive" });
     if (demo === "inbox") setView({ kind: "inbox" });
@@ -151,9 +154,11 @@ function Shell() {
             ? `#${view.name}`
             : view.kind === "archive"
               ? "归档"
-              : view.kind === "admin"
-                ? "管理员"
-                : "设置";
+              : view.kind === "stats"
+                ? "统计"
+                : view.kind === "admin"
+                  ? "管理员"
+                  : "设置";
 
   return (
     <div className={`app${navOpen ? " nav-open" : ""}`}>
@@ -219,6 +224,7 @@ function Shell() {
             />
           )}
           {view.kind === "archive" && <ArchiveView onOpen={setEditing} />}
+          {view.kind === "stats" && <StatsView />}
           {view.kind === "admin" && <AdminView />}
           {view.kind === "settings" && <SettingsView />}
         </div>
@@ -366,13 +372,17 @@ function Sidebar({
           {archivedCount > 0 && <span className="count">{archivedCount}</span>}
         </button>
 
+        <button className={`nav${view.kind === "stats" ? " on" : ""}`} onClick={() => setView({ kind: "stats" })}>
+          <Chart size={16} />
+          统计
+        </button>
+
         {me?.role === "admin" && (
           <button className={`nav${view.kind === "admin" ? " on" : ""}`} onClick={() => setView({ kind: "admin" })}>
             <Users size={16} />
             管理员
           </button>
         )}
-
         <button className={`nav${view.kind === "settings" ? " on" : ""}`} onClick={() => setView({ kind: "settings" })}>
           <Gear size={16} />
           设置
@@ -970,7 +980,7 @@ function ChangePassword() {
 }
 
 function SettingsView() {
-  const { state, updateSettings, reload, logout, me } = useStore();
+  const { state, updateSettings, reload, logout, me, notify } = useStore();
   const [clearScope, setClearScope] = useState<"tasks" | "archived" | null>(null);
 
   function exportJson() {
@@ -980,6 +990,23 @@ function SettingsView() {
     a.download = "etoe-export.json";
     a.click();
     URL.revokeObjectURL(a.href);
+  }
+
+  async function exportIcs() {
+    // .ics 需要登录态，先取内容再存成文件（直接跳链接在 App 里拿不到 Cookie）
+    try {
+      const res = await fetch(api.icsUrl(), { credentials: api.icsUrl().startsWith("http") ? "omit" : "include", headers: {} });
+      const text = await res.text();
+      if (!res.ok) throw new Error("导出失败");
+      const blob = new Blob([text], { type: "text/calendar" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "etoe.ics";
+      a.click();
+      URL.revokeObjectURL(a.href);
+    } catch (e) {
+      notify(e instanceof Error ? e.message : "导出失败");
+    }
   }
 
   return (
@@ -1140,6 +1167,15 @@ function SettingsView() {
           </div>
           <button className="ghost sm" onClick={exportJson}>
             导出 JSON
+          </button>
+        </div>
+        <div className="setting-row">
+          <div>
+            <div className="setting-title">日历订阅</div>
+            <div className="hint">下载 .ics 导入日历，任务会变成带重复规则的日程</div>
+          </div>
+          <button className="ghost sm" onClick={() => void exportIcs()}>
+            导出 ICS
           </button>
         </div>
         <div className="setting-row">

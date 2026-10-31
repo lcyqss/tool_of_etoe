@@ -59,6 +59,21 @@ export interface ApiUser {
   role?: "admin" | "member";
 }
 
+export interface ApiStats {
+  days: number;
+  from: string;
+  to: string;
+  daily: { date: string; total: number; done: number; skipped: number }[];
+  streak: number;
+  doneTotal: number;
+  onTime: number;
+  onTimeRate: number;
+  byProject: { name: string; color: string; done: number }[];
+  byHour: { hour: string; n: number }[];
+  activeTasks: number;
+  archived: number;
+}
+
 export interface ApiAdminUser {
   id: number;
   username: string;
@@ -287,6 +302,8 @@ export const api = {
   adminSetMaxUsers: (maxUsers: number) =>
     request<{ maxUsers: number }>("/admin/settings", { method: "PATCH", body: JSON.stringify({ maxUsers }) }),
   adminOverview: () => request<ApiAdminOverview>("/admin/overview"),
+  stats: (days = 30) => request<ApiStats>(`/stats?days=${days}`),
+  icsUrl: () => `${getBase()}/api/v1/export.ics`,
 
   projects: () => request<ApiProject[]>("/projects"),
   createProject: (name: string, color: string) =>
