@@ -39,6 +39,26 @@ Web 通过 Vite 代理把 `/api` 转到 3000 端口，所以浏览器里是同�
 | 设置 | 免打扰、汇总时间、全部存进 `setting` 表 |
 | 导出 | `GET /export.json` |
 
+## 部署（VPS）
+
+```bash
+cp deploy/.env.example .env      # 把 ETOE_DOMAIN 改成你的域名
+docker compose up -d --build
+```
+
+Caddy 自动申请证书，`/api` 反代到后端，其余走静态文件。第一次打开会进「建账号」页。
+
+备份（建议加进 crontab）：
+
+```bash
+docker compose exec -T api node --disable-warning=ExperimentalWarning src/backup.ts
+# → data/backup/app-YYYY-MM-DD.db，默认留 14 份
+```
+
+完整步骤（DNS、防火墙、cron、恢复演练、排障）见 [deploy/README.md](deploy/README.md)。
+
+本地验证过：两个镜像能构建、容器起来 healthy、`https://localhost/api/v1/health` 通、登录 Cookie 往返正常、备份落在挂载卷里。
+
 ## 还没做
 
 - Android / Windows 客户端（本地闹钟、通知）

@@ -4,6 +4,8 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const file = process.env.ETOE_DB ?? resolve(process.cwd(), "data/app.db");
+/** 数据库文件的绝对路径，备份脚本按它推导备份目录 */
+export const dbFile = file;
 mkdirSync(dirname(file), { recursive: true });
 
 const schema = readFileSync(fileURLToPath(new URL("./schema.sql", import.meta.url)), "utf8");

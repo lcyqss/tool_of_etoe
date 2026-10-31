@@ -1,0 +1,27 @@
+# 生产环境用：Caddy 负责 TLS + 静态文件 + 反代 /api
+# 域名从环境变量 ETOE_DOMAIN 读（docker-compose 的 .env）
+
+{$ETOE_DOMAIN:localhost} {
+	encode zstd gzip
+
+	handle /api/* {
+		reverse_proxy api:3000
+	}
+
+	handle {
+		root * /srv
+		try_files {path} /index.html
+		file_server
+	}
+
+	header {
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy same-origin
+		-Server
+	}
+}
+
+# 本地不带域名测试用：
+#   ETOE_DOMAIN=localhost docker compose up
+#   然后访问 https://localhost（自签证书，浏览器会提示）

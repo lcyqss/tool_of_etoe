@@ -1,0 +1,12 @@
+node_modules
+**/node_modules
+.git
+.gitignore
+data
+**/data
+dist
+**/dist
+.shots
+docs
+*.log
+README.md

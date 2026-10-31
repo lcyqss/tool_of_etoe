@@ -1,0 +1,48 @@
+name: etoe
+
+services:
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Shanghai
+      ETOE_DB: /data/app.db
+      PORT: "3000"
+      HOST: 0.0.0.0
+    volumes:
+      - ./data:/data
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/v1/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    networks: [etoe]
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    restart: unless-stopped
+    environment:
+      ETOE_DOMAIN: ${ETOE_DOMAIN:?请在 .env 里设置 ETOE_DOMAIN}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      api:
+        condition: service_healthy
+    networks: [etoe]
+
+volumes:
+  caddy_data:
+  caddy_config:
+
+networks:
+  etoe:
