@@ -4,6 +4,7 @@ import { useStore } from "../store";
 import { nextOccurrence } from "../lib/recurrence";
 import { WEEK_CN, addDays, nowTimeLabel, relativeDay, todayKey } from "../lib/date";
 import { Plus, Trash, X } from "./Icons";
+import { Inbox } from "./Icons";
 type RepeatType = "once" | "daily" | "interval" | "weekly" | "monthly";
 
 const REMIND_OPTIONS = [
@@ -173,11 +174,14 @@ export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void 
             <label>项目</label>
             <div className="chips">
               <button
-                className={`chip${projectId === null ? " on" : ""}`}
+                className={`chip inbox-chip${projectId === null ? " on" : ""}`}
                 onClick={() => setProjectId(null)}
+                title="收件箱不是项目：没有归属的任务都放这里，不能删除"
               >
+                <Inbox size={13} />
                 收件箱
               </button>
+              <span className="chip-divider" />
               {state.projects.map((p) => (
                 <button
                   key={p.id}
@@ -189,6 +193,9 @@ export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void 
                 </button>
               ))}
             </div>
+            {projectId === null && (
+              <div className="hint mt6">收件箱是「没有项目」的任务，不是项目，不能删除。</div>
+            )}
           </div>
 
           <div className="field">

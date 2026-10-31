@@ -891,6 +891,84 @@ textarea.control {
   font-size: 12px;
   border-radius: 14px;
 }
+.inbox-chip {
+  border-style: dashed;
+}
+.chip-divider {
+  width: 1px;
+  height: 20px;
+  background: var(--line);
+  margin: 0 2px;
+}
+
+/* 项目行：名称可点，右侧 ⋯ 打开设置 */
+.nav-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.nav-row .nav {
+  flex: 1;
+  min-width: 0;
+}
+.nav-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.proj-more {
+  border: 0;
+  background: none;
+  color: #a8a49a;
+  cursor: pointer;
+  width: 22px;
+  height: 28px;
+  border-radius: 6px;
+  opacity: 0.55;
+  padding: 0;
+  line-height: 1;
+}
+.proj-more:hover {
+  opacity: 1;
+  background: #eeece5;
+}
+
+/* 项目设置弹窗 */
+.proj-card {
+  width: 380px;
+  max-width: 100%;
+  background: #fff;
+  border-radius: 14px;
+  padding: 20px;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.18);
+}
+.proj-card h3 {
+  margin: 0 0 8px;
+  font-size: 16px;
+}
+.palette {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.swatch {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  cursor: pointer;
+  padding: 0;
+}
+.swatch.on {
+  box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--accent);
+}
+.proj-foot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 20px;
+  gap: 10px;
+}
 .seg {
   display: inline-flex;
   background: #f1efe9;

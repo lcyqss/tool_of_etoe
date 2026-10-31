@@ -61,6 +61,8 @@ interface StoreValue {
   archiveTask: (id: number) => Promise<void>;
   restoreTask: (id: number) => Promise<void>;
   addProject: (name: string, color: string) => Promise<void>;
+  saveProject: (id: number, patch: { name?: string; color?: string }) => Promise<void>;
+  removeProject: (id: number) => Promise<void>;
   updateSettings: (patch: Partial<Settings>) => void;
 }
 
@@ -339,6 +341,34 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [loadAll, notify],
   );
 
+  const saveProject = useCallback(
+    async (id: number, patch: { name?: string; color?: string }) => {
+      try {
+        await api.updateProject(id, patch);
+        await loadAll();
+        notify("已保存");
+      } catch (err) {
+        notify(err instanceof Error ? err.message : "保存失败");
+        throw err;
+      }
+    },
+    [loadAll, notify],
+  );
+
+  const removeProject = useCallback(
+    async (id: number) => {
+      try {
+        await api.deleteProject(id);
+        await loadAll();
+        notify("项目已删除，里面的任务移到收件箱");
+      } catch (err) {
+        notify(err instanceof Error ? err.message : "删除失败");
+        throw err;
+      }
+    },
+    [loadAll, notify],
+  );
+
   const updateSettings = useCallback(
     (patch: Partial<Settings>) => {
       setState((s) => ({ ...s, settings: { ...s.settings, ...patch } }));
@@ -376,6 +406,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     archiveTask,
     restoreTask,
     addProject,
+    saveProject,
+    removeProject,
     updateSettings,
   };
 

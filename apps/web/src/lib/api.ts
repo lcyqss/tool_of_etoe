@@ -235,6 +235,8 @@ export const api = {
   projects: () => request<ApiProject[]>("/projects"),
   createProject: (name: string, color: string) =>
     request<ApiProject>("/projects", { method: "POST", body: JSON.stringify({ name, color }) }),
+  updateProject: (id: number, patch: { name?: string; color?: string }) =>
+    request<{ ok: true }>(`/projects/${id}`, { method: "PATCH", body: JSON.stringify(patch) }),
   deleteProject: (id: number) => request<{ ok: true }>(`/projects/${id}`, { method: "DELETE" }),
 
   tasks: (status = "active") => request<ApiTask[]>(`/tasks?status=${status}`),

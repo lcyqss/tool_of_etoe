@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { App as CapApp } from "@capacitor/app";
 import { StoreProvider, emptyTask, useStore } from "./store";
-import type { Row, Task } from "./types";
+import type { Project, Row, Task } from "./types";
 import { TaskRow } from "./components/TaskRow";
 import { TaskDrawer } from "./components/TaskDrawer";
 import { QuickAdd } from "./components/QuickAdd";
@@ -10,6 +10,7 @@ import { Toast } from "./components/Toast";
 import { Bell, Calendar, Chevron, Gear, Inbox, Menu, Phone, Plus, Search, X } from "./components/Icons";
 import { AuthScreen, BootScreen, ErrorScreen } from "./components/Auth";
 import { NativePanel } from "./components/NativePanel";
+import { ProjectDialog } from "./components/ProjectDialog";
 import { isNative } from "./native";
 import { bucketToday, nextOccurrence, repeatLabel } from "./lib/recurrence";
 import { dateLabel, diffDays, minutesLabel, relativeDay, todayKey } from "./lib/date";
@@ -48,6 +49,7 @@ function Shell() {
   const [query, setQuery] = useState("");
   const [quickSeed, setQuickSeed] = useState("");
   const [navOpen, setNavOpen] = useState(false);
+  const [projectDialog, setProjectDialog] = useState<Project | "new" | null>(null);
 
   // 窄屏抽屉：切换视图后自动收起
   useEffect(() => {
@@ -126,6 +128,8 @@ function Shell() {
     if (demo === "drawer") setEditing(state.tasks.find((t) => t.title.includes("单词")) ?? state.tasks[0] ?? emptyTask());
     if (demo === "new") setEditing(emptyTask());
     if (demo === "nav") setNavOpen(true);
+    if (demo === "archive") setView({ kind: "archive" });
+    if (demo === "project") setProjectDialog(state.projects[0] ?? "new");
     // 只在首次挂载时读一次
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -145,7 +149,14 @@ function Shell() {
 
   return (
     <div className={`app${navOpen ? " nav-open" : ""}`}>
-      <Sidebar view={view} setView={setView} rows={rows} onNew={() => setEditing(emptyTask())} />
+      <Sidebar
+        view={view}
+        setView={setView}
+        rows={rows}
+        onNew={() => setEditing(emptyTask())}
+        onNewProject={() => setProjectDialog("new")}
+        onEditProject={(p) => setProjectDialog(p)}
+      />
       {navOpen && <div className="nav-backdrop" onClick={() => setNavOpen(false)} />}
 
       <main className="main">
@@ -213,6 +224,12 @@ function Shell() {
       </main>
 
       {editing && <TaskDrawer task={editing} onClose={() => setEditing(null)} />}
+      {projectDialog && (
+        <ProjectDialog
+          project={projectDialog === "new" ? null : projectDialog}
+          onClose={() => setProjectDialog(null)}
+        />
+      )}
       {quick && <QuickAdd onClose={() => setQuick(false)} initial={quickSeed} />}
       {notifyOpen && <NotifyPreview onClose={() => setNotifyOpen(false)} />}
       {phoneOpen && (
@@ -237,20 +254,23 @@ function Sidebar({
   setView,
   rows,
   onNew,
+  onNewProject,
+  onEditProject,
 }: {
   view: View;
   setView: (v: View) => void;
   rows: Row[];
   onNew: () => void;
+  onNewProject: () => void;
+  onEditProject: (p: Project) => void;
 }) {
-  const { state, addProject } = useStore();
-  const [newProject, setNewProject] = useState(false);
-  const [name, setName] = useState("");
+  const { state } = useStore();
 
   const todayCount = rows.filter(
     (r) => r.inst.status === "pending" && r.inst.dueDate <= todayKey(),
   ).length;
   const inboxCount = state.tasks.filter((t) => t.status === "active" && t.projectId === null).length;
+  const archivedCount = state.tasks.filter((t) => t.status === "archived").length;
   const tags = useMemo(() => {
     const m = new Map<string, number>();
     for (const t of state.tasks) {
@@ -285,48 +305,33 @@ function Sidebar({
 
         <div className="nav-group">
           <span>项目</span>
-          <button className="icon-btn tiny" onClick={() => setNewProject((v) => !v)} aria-label="新建项目">
+          <button className="icon-btn tiny" onClick={onNewProject} aria-label="新建项目">
             <Plus size={14} />
           </button>
         </div>
 
-        {newProject && (
-          <form
-            className="new-project"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (!name.trim()) return;
-              const palette = ["#3b6fd4", "#7c5cd6", "#1f8a6d", "#d97706", "#c2410c", "#0e7490"];
-              const color = palette[state.projects.length % palette.length];
-              addProject(name.trim(), color);
-              setName("");
-              setNewProject(false);
-            }}
-          >
-            <input
-              autoFocus
-              value={name}
-              placeholder="项目名"
-              maxLength={20}
-              onChange={(e) => setName(e.target.value)}
-              onKeyDown={(e) => e.key === "Escape" && setNewProject(false)}
-            />
-          </form>
-        )}
-
         {state.projects.map((p) => {
           const n = state.tasks.filter((t) => t.status === "active" && t.projectId === p.id).length;
           return (
-            <button
-              key={p.id}
-              className={`nav sub${active("project", p.id) ? " on" : ""}`}
-              onClick={() => setView({ kind: "project", id: p.id })}
-              title={p.name}
-            >
-              <i className="dot" style={{ background: p.color }} />
-              {p.name}
-              <span className="count">{n}</span>
-            </button>
+            <div key={p.id} className="nav-row">
+              <button
+                className={`nav sub${active("project", p.id) ? " on" : ""}`}
+                onClick={() => setView({ kind: "project", id: p.id })}
+                title={p.name}
+              >
+                <i className="dot" style={{ background: p.color }} />
+                <span className="nav-text">{p.name}</span>
+                <span className="count">{n}</span>
+              </button>
+              <button
+                className="proj-more"
+                onClick={() => onEditProject(p)}
+                title="项目设置（改名 / 换色 / 删除）"
+                aria-label="项目设置"
+              >
+                ⋯
+              </button>
+            </div>
           );
         })}
 
@@ -349,6 +354,7 @@ function Sidebar({
         <button className={`nav${view.kind === "archive" ? " on" : ""}`} onClick={() => setView({ kind: "archive" })}>
           <X size={16} />
           归档
+          {archivedCount > 0 && <span className="count">{archivedCount}</span>}
         </button>
         <button className={`nav${view.kind === "settings" ? " on" : ""}`} onClick={() => setView({ kind: "settings" })}>
           <Gear size={16} />
