@@ -79,12 +79,23 @@ docker compose exec -T api node --disable-warning=ExperimentalWarning src/backup
 ## Android
 
 `apps/web/android` 是 Capacitor 壳。App 里没有 Cookie，登录走**设备令牌（Bearer）**，之后
-`GET /plan` 拿到未来 14 天的提醒计划，用 `@capacitor/local-notifications` 排成本地闹钟
-（`allowWhileIdle` + 精确闹钟权限），通知上带「完成 / 10 分钟后」两个动作。
+`GET /plan` 拿到未来 14 天的提醒计划，用原生 `AlarmManager`（`setAlarmClock`）排成本地闹钟，
+通知上带「完成 / 10 分钟后」两个动作；另有 WorkManager 每 15 分钟后台同步。
 
 构建方式（含两个坑）见 [deploy/README.md](deploy/README.md#构建-android-apk)。
 
 当前 debug 包：<https://etoe.pidexe.eu.org/download/etoe-debug.apk>
+
+## Windows
+
+`apps/windows` 是 .NET 8 托盘程序：常驻、每 15 分钟同步、到点弹 Toast（带「完成 / 10 分钟后」）。
+
+```powershell
+cd apps/windows
+dotnet publish -c Release -r win-x64 --self-contained false /p:PublishSingleFile=true -o dist
+```
+
+当前包：<https://etoe.pidexe.eu.org/download/eToe.exe>（需要 .NET 8 Desktop Runtime）
 
 规格都在 [`docs/spec/`](../../docs/spec/README.md)，按 `06-验收清单.md` 逐条验。
 

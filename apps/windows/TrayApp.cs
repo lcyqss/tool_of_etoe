@@ -1,0 +1,232 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Linq;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using Microsoft.Toolkit.Uwp.Notifications;
+using Microsoft.Win32;
+
+namespace EtEToe;
+
+public sealed class TrayApp : ApplicationContext
+{
+    private readonly NotifyIcon _tray;
+    private readonly System.Windows.Forms.Timer _timer;
+    private readonly Api _api = new();
+    private readonly AppState _state;
+    private bool _syncing;
+    private int _ticks;
+
+    public TrayApp()
+    {
+        _state = AppState.Load();
+
+        var menu = new ContextMenuStrip();
+        menu.Items.Add("打开今日", null, (_, _) => ToastHandler.OpenToday(_state.Server));
+        menu.Items.Add("立即同步", null, async (_, _) => await SyncAsync());
+        menu.Items.Add(new ToolStripSeparator());
+        var auto = new ToolStripMenuItem("开机自启") { CheckOnClick = true, Checked = Autostart.IsEnabled() };
+        auto.CheckedChanged += (_, _) => Autostart.Set(auto.Checked);
+        menu.Items.Add(auto);
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add("退出", null, (_, _) => Quit());
+
+        _tray = new NotifyIcon
+        {
+            Icon = SystemIcons.Application,
+            Visible = true,
+            Text = "eToe · 正在启动",
+            ContextMenuStrip = menu,
+        };
+        _tray.DoubleClick += (_, _) => ToastHandler.OpenToday(_state.Server);
+
+        _timer = new System.Windows.Forms.Timer { Interval = 30_000 };
+        _timer.Tick += (_, _) => Tick();
+        _timer.Start();
+
+        SystemEvents.PowerModeChanged += OnPowerModeChanged;
+        ToastNotificationManagerCompat.OnActivated += OnToastActivated;
+
+        if (string.IsNullOrEmpty(_state.Token)) BeginLogin();
+        else _ = SyncAsync();
+    }
+
+    private void BeginLogin()
+    {
+        using var form = new LoginForm(_state.Server);
+        if (form.ShowDialog() == DialogResult.OK && form.Token != null)
+        {
+            _state.Server = form.Server;
+            _state.Token = form.Token;
+            _state.Save();
+            _ = SyncAsync();
+        }
+        else
+        {
+            Quit();
+        }
+    }
+
+    private async Task SyncAsync()
+    {
+        if (_syncing || string.IsNullOrEmpty(_state.Token)) return;
+        _syncing = true;
+        try
+        {
+            var plan = await _api.GetPlanAsync(_state.Server, _state.Token!);
+            _state.Items = plan.Items;
+            _state.PlanVersion = plan.PlanVersion;
+            _state.LastSync = DateTimeOffset.Now;
+            _state.Save();
+            _tray.Text = $"eToe · {PendingToday()} 件待办 · {_state.LastSync:HH:mm} 同步";
+        }
+        catch (Exception ex)
+        {
+            _tray.Text = "eToe · 同步失败（双击看看）";
+            if (ex.Message.Contains("401"))
+            {
+                _state.Token = null;
+                _state.Save();
+                _tray.BalloonTipTitle = "需要重新登录";
+                _tray.BalloonTipText = "登录已过期，右键托盘 → 重新登录";
+                _tray.ShowBalloonTip(3000);
+            }
+        }
+        finally
+        {
+            _syncing = false;
+        }
+    }
+
+    private int PendingToday()
+    {
+        var today = DateTimeOffset.Now.Date;
+        return _state.Items.Count(i => i.DueAt.LocalDateTime.Date == today);
+    }
+
+    private void Tick()
+    {
+        CheckDue();
+        // 30 秒一跳，30 跳 ≈ 15 分钟同步一次
+        if (++_ticks % 30 == 0) _ = SyncAsync();
+    }
+
+    private void CheckDue()
+    {
+        if (string.IsNullOrEmpty(_state.Token)) return;
+
+        var now = DateTimeOffset.Now;
+        var due = new List<(PlanItem item, int offset)>();
+
+        foreach (var item in _state.Items)
+        {
+            if (item.SnoozeUntil != null) continue;
+            foreach (var offset in item.RemindOffsets)
+            {
+                var at = item.DueAt.AddMinutes(offset);
+                if (at > now) continue;
+                if (at < now.AddHours(-6)) continue; // 太旧的不补发
+                var key = $"{item.InstanceId}:{offset}:{at:yyyyMMddHHmm}";
+                if (_state.Fired.Contains(key)) continue;
+                _state.Fired.Add(key);
+                due.Add((item, offset));
+            }
+        }
+
+        if (due.Count == 0) return;
+        _state.Save();
+
+        if (due.Count == 1)
+        {
+            ShowToast(due[0].item, due[0].offset);
+        }
+        else
+        {
+            // 睡眠/离线期间错过一堆：合并成一条，别连弹
+            var first = due[0].item;
+            new ToastContentBuilder()
+                .AddArgument("action", "open")
+                .AddText($"错过了 {due.Count} 条提醒")
+                .AddText($"最近一条：{first.Title}")
+                .AddButton(new ToastButton().SetContent("打开今日").AddArgument("action", "open"))
+                .Show();
+        }
+    }
+
+    private void ShowToast(PlanItem item, int offset)
+    {
+        var title = offset == 0 ? item.Title : $"{Math.Abs(offset)} 分钟后：{item.Title}";
+        var body = string.Join(
+            " · ",
+            new[] { item.ProjectName, item.RepeatLabel }.Where(s => !string.IsNullOrWhiteSpace(s))
+        );
+
+        new ToastContentBuilder()
+            .AddArgument("action", "open")
+            .AddText(title)
+            .AddText(body)
+            .AddButton(
+                new ToastButton()
+                    .SetContent("完成")
+                    .AddArgument("action", "done")
+                    .AddArgument("id", item.InstanceId.ToString())
+            )
+            .AddButton(
+                new ToastButton()
+                    .SetContent("10 分钟后")
+                    .AddArgument("action", "snooze")
+                    .AddArgument("id", item.InstanceId.ToString())
+            )
+            .Show();
+    }
+
+    private void OnToastActivated(ToastNotificationActivatedEventArgsCompat e)
+    {
+        _ = Task.Run(async () =>
+        {
+            await ToastHandler.HandleAsync(e.Argument);
+            await SyncAsync();
+        });
+    }
+
+    private void OnPowerModeChanged(object sender, PowerModeChangedEventArgs e)
+    {
+        if (e.Mode != PowerModes.Resume) return;
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(3000); // 等网络恢复
+            await SyncAsync();
+            CheckDue();
+        });
+    }
+
+    private void Quit()
+    {
+        _timer.Stop();
+        SystemEvents.PowerModeChanged -= OnPowerModeChanged;
+        _tray.Visible = false;
+        _tray.Dispose();
+        ExitThread();
+    }
+}
+
+internal static class Autostart
+{
+    private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    private const string Name = "eToe";
+
+    public static bool IsEnabled()
+    {
+        using var key = Registry.CurrentUser.OpenSubKey(RunKey);
+        return key?.GetValue(Name) != null;
+    }
+
+    public static void Set(bool on)
+    {
+        using var key = Registry.CurrentUser.OpenSubKey(RunKey, true);
+        if (key == null) return;
+        if (on) key.SetValue(Name, $"\"{Application.ExecutablePath}\"");
+        else key.DeleteValue(Name, false);
+    }
+}

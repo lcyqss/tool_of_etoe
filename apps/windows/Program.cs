@@ -1,0 +1,61 @@
+using System;
+using System.Linq;
+using System.Threading;
+using System.Windows.Forms;
+using Microsoft.Toolkit.Uwp.Notifications;
+
+namespace EtEToe;
+
+internal static class Program
+{
+    [STAThread]
+    private static void Main(string[] args)
+    {
+        ApplicationConfiguration.Initialize();
+
+        // Toast 被点击/按钮被点时，系统会以 -ToastActivated 启动一个新进程
+        var activated = args.Any(a => a.Contains("-ToastActivated", StringComparison.OrdinalIgnoreCase));
+        if (activated)
+        {
+            ToastNotificationManagerCompat.OnActivated += e =>
+            {
+                _ = ToastHandler.HandleAsync(e.Argument);
+                Application.Exit();
+            };
+
+            var safety = new System.Windows.Forms.Timer { Interval = 5000 };
+            safety.Tick += (_, _) => Application.Exit();
+            safety.Start();
+            Application.Run(new HiddenForm());
+            return;
+        }
+
+        using var mutex = new Mutex(true, "eToe.SingleInstance", out var created);
+        if (!created)
+        {
+            // 已经有一个在托盘里跑了
+            ToastHandler.OpenToday(AppState.Load().Server);
+            return;
+        }
+
+        Application.Run(new TrayApp());
+    }
+}
+
+/// <summary>激活时用来挂消息循环的不可见窗体</summary>
+internal sealed class HiddenForm : Form
+{
+    public HiddenForm()
+    {
+        ShowInTaskbar = false;
+        FormBorderStyle = FormBorderStyle.None;
+        WindowState = FormWindowState.Minimized;
+        Opacity = 0;
+    }
+
+    protected override void SetVisibleCore(bool value)
+    {
+        // 永远不真正显示
+        base.SetVisibleCore(false);
+    }
+}

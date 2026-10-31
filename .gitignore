@@ -17,3 +17,6 @@ apps/web/android/app/src/main/assets/public/
 # 打包 / 传输用的临时文件
 *.tar.gz
 *.tgz
+apps/windows/bin/
+apps/windows/obj/
+apps/windows/dist/

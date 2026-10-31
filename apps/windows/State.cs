@@ -1,0 +1,102 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace EtEToe;
+
+public sealed class PlanItem
+{
+    [JsonPropertyName("instanceId")]
+    public long InstanceId { get; set; }
+
+    [JsonPropertyName("dueAt")]
+    public DateTimeOffset DueAt { get; set; }
+
+    [JsonPropertyName("title")]
+    public string Title { get; set; } = "";
+
+    [JsonPropertyName("projectName")]
+    public string? ProjectName { get; set; }
+
+    [JsonPropertyName("repeatLabel")]
+    public string? RepeatLabel { get; set; }
+
+    [JsonPropertyName("remindOffsets")]
+    public List<int> RemindOffsets { get; set; } = new();
+
+    [JsonPropertyName("snoozeUntil")]
+    public DateTimeOffset? SnoozeUntil { get; set; }
+}
+
+public sealed class PlanResponse
+{
+    [JsonPropertyName("planVersion")]
+    public long PlanVersion { get; set; }
+
+    [JsonPropertyName("items")]
+    public List<PlanItem> Items { get; set; } = new();
+}
+
+/// <summary>本地状态：登录信息 + 提醒计划 + 已经弹过的提醒</summary>
+public sealed class AppState
+{
+    public string Server { get; set; } = "https://etoe.pidexe.eu.org";
+    public string? Token { get; set; }
+    public long PlanVersion { get; set; }
+    public List<PlanItem> Items { get; set; } = new();
+    public HashSet<string> Fired { get; set; } = new();
+    public DateTimeOffset LastSync { get; set; }
+
+    private static readonly string Dir = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "eToe");
+    private static readonly string FilePath = Path.Combine(Dir, "state.json");
+
+    public static AppState Load()
+    {
+        try
+        {
+            if (File.Exists(FilePath))
+            {
+                var json = File.ReadAllText(FilePath);
+                var s = JsonSerializer.Deserialize<AppState>(json);
+                if (s != null) return s;
+            }
+        }
+        catch
+        {
+            // 坏了就当第一次运行
+        }
+        return new AppState();
+    }
+
+    public void Save()
+    {
+        try
+        {
+            Directory.CreateDirectory(Dir);
+            // 只留最近 7 天的已弹记录，避免无限增长
+            var cutoff = DateTimeOffset.Now.AddDays(-7);
+            var keep = new HashSet<string>();
+            foreach (var k in Fired)
+            {
+                var parts = k.Split(':');
+                if (parts.Length == 3 &&
+                    long.TryParse(parts[0], out var inst) &&
+                    int.TryParse(parts[1], out var off))
+                {
+                    var item = Items.Find(i => i.InstanceId == inst);
+                    if (item != default && item.DueAt > cutoff) keep.Add(k);
+                }
+                else keep.Add(k);
+            }
+            Fired = keep;
+            File.WriteAllText(FilePath, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
+        }
+        catch
+        {
+            // 写不进去也不影响提醒
+        }
+    }
+}
