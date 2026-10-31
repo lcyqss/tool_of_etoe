@@ -20,3 +20,5 @@ apps/web/android/app/src/main/assets/public/
 apps/windows/bin/
 apps/windows/obj/
 apps/windows/dist/
+.env
+.env.local
