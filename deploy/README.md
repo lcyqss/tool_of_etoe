@@ -133,8 +133,8 @@ systemctl reload caddy
 更新代码：
 
 ```bash
-scp etoe.tar.gz root@192.129.217.20:/opt/etoe/
-ssh root@192.129.217.20 'cd /opt/etoe && tar -xzf etoe.tar.gz && docker compose -f docker-compose.hostproxy.yml up -d --build'
+scp etoe.tar.gz root@<你的 VPS IP>:/opt/etoe/
+ssh root@<你的 VPS IP> 'cd /opt/etoe && tar -xzf etoe.tar.gz && docker compose -f docker-compose.hostproxy.yml up -d --build'
 ```
 
 ## 构建 Android APK
