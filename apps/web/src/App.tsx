@@ -13,7 +13,7 @@ import { NativePanel } from "./components/NativePanel";
 import { ProjectDialog } from "./components/ProjectDialog";
 import { isNative } from "./native";
 import { bucketToday, nextOccurrence, remindLabel, repeatLabel } from "./lib/recurrence";
-import { dateLabel, diffDays, minutesLabel, relativeDay, todayKey } from "./lib/date";
+import { atTime, dateLabel, diffDays, minutesLabel, relativeDay, todayKey } from "./lib/date";
 
 type View =
   | { kind: "today" }
@@ -669,24 +669,79 @@ function TaskList({
   );
 }
 
+/** 归档里的一行要能"看一眼就知道"：项目、原定时间、逾没逾期、删除时间 */
+function archiveStatus(task: Task, inst: Instance | undefined) {
+  const dueIso = atTime(task.startDate, task.dueTime ?? task.remindAt ?? "09:00");
+  const dueMs = new Date(dueIso).getTime();
+  const now = Date.now();
+
+  if (inst?.status === "done") {
+    const late = inst.doneAt ? new Date(inst.doneAt).getTime() > dueMs : false;
+    return late
+      ? { text: "逾期完成", tone: "warn" as const }
+      : { text: "按时完成", tone: "ok" as const };
+  }
+  if (inst?.status === "skipped") return { text: "已跳过", tone: "muted" as const };
+
+  // 没实例（删除时 pending 实例已被清掉）→ 用原定时间反推
+  if (task.repeat.kind === "once") {
+    if (dueMs < now) {
+      const days = Math.max(1, Math.ceil((now - dueMs) / 86400000));
+      return { text: `逾期 ${days} 天`, tone: "warn" as const };
+    }
+    return { text: "未到期", tone: "muted" as const };
+  }
+  return { text: repeatLabel(task.repeat), tone: "muted" as const };
+}
+
 function ArchiveView({ onOpen }: { onOpen: (t: Task) => void }) {
   const { state, restoreTask } = useStore();
-  const archived = state.tasks.filter((t) => t.status === "archived");
-  if (archived.length === 0)
+
+  const rows = useMemo(() => {
+    return state.tasks
+      .filter((t) => t.status === "archived")
+      .map((task) => ({
+        task,
+        project: state.projects.find((p) => p.id === task.projectId) ?? null,
+        inst: state.instances.find((i) => i.taskId === task.id),
+        status: archiveStatus(task, state.instances.find((i) => i.taskId === task.id)),
+      }))
+      .sort((a, b) => ((a.task.deletedAt ?? "") < (b.task.deletedAt ?? "") ? 1 : -1));
+  }, [state.tasks, state.projects, state.instances]);
+
+  if (rows.length === 0)
     return <div className="empty">归档是空的。删掉的任务会一直留在这儿，随时可以恢复。</div>;
+
   return (
     <div className="task-list">
-      {archived.map((t) => (
-        <div key={t.id} className="line as-div">
-          <span className="prio p1" />
-          <button className="line-main bare" onClick={() => onOpen(t)}>
-            <span className="line-title">{t.title}</span>
-            <span className="line-meta">
-              <span>{repeatLabel(t.repeat)}</span>
-              <span>删除于 {t.deletedAt?.slice(0, 10) ?? "—"}</span>
+      <div className="list-bar">
+        <span className="list-count">已归档 {rows.length}</span>
+        <span className="hint">按删除时间排序</span>
+      </div>
+
+      {rows.map(({ task, project, status }) => (
+        <div key={task.id} className="line as-div arch-row">
+          <span className={`prio p${task.priority}`} />
+          <button className="line-main bare" onClick={() => onOpen(task)}>
+            <span className="line-title">
+              {task.title}
+              <em className={`badge status-${status.tone}`}>{status.text}</em>
             </span>
+            <span className="line-meta">
+              {project ? <span>{project.name}</span> : <span>收件箱</span>}
+              <span>
+                原定 {dateLabel(task.startDate)}
+                {task.dueTime ? ` ${task.dueTime}` : ""}
+              </span>
+              {task.repeat.kind !== "once" && <span>{repeatLabel(task.repeat)}</span>}
+              {task.tags.slice(0, 3).map((t) => (
+                <span key={t}>#{t}</span>
+              ))}
+              <span className="muted">删除于 {task.deletedAt?.slice(5, 10) ?? "—"}</span>
+            </span>
+            {task.notes && <span className="line-notes">{task.notes}</span>}
           </button>
-          <button className="ghost sm" onClick={() => restoreTask(t.id)}>
+          <button className="ghost sm" onClick={() => void restoreTask(task.id)}>
             恢复
           </button>
         </div>

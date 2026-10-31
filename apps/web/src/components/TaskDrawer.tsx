@@ -123,7 +123,8 @@ export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void 
       remindOffsets: offsets,
       remindMax,
       version: task.version + 1,
-      status: "active",
+      // 归档的任务从抽屉里保存时不要偷偷复活
+      status: task.status,
     };
     try {
       await saveTask(next, { effectiveFrom: fromToday || !isEdit ? "today" : "tomorrow" });

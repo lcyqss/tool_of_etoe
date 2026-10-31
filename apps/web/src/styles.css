@@ -722,6 +722,24 @@ code {
   background: #fdecea;
   color: #b42318;
 }
+.badge.status-ok {
+  background: #e9f1ee;
+  color: #1f6f5c;
+}
+.badge.status-warn {
+  background: #fdf4e8;
+  color: #b45309;
+}
+.badge.status-muted {
+  background: #f0eee9;
+  color: #8b877d;
+}
+.arch-row {
+  align-items: flex-start;
+}
+.arch-row .line-side {
+  padding-top: 8px;
+}
 .bell-mark {
   font-size: 11.5px;
   color: #9a968c;
