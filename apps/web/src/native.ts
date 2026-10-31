@@ -18,6 +18,8 @@ interface EtAlarmPlugin {
   requestNotifications(): Promise<void>;
   openExactAlarmSettings(): Promise<void>;
   test(): Promise<{ ok: boolean }>;
+  refreshWidget(): Promise<void>;
+  saveToday(o: { json: string }): Promise<void>;
 }
 
 const EtAlarm = registerPlugin<EtAlarmPlugin>("EtAlarm");
@@ -83,8 +85,7 @@ export async function syncPlan(): Promise<number> {
   }
 }
 
-export async function refreshStatus(): Promise<NativeStatus> {
-  try {
+export async function refreshStatus(): Promise<NativeStatus> {  try {
     const s = await EtAlarm.status();
     last = {
       scheduled: s.scheduled,
@@ -117,6 +118,16 @@ export async function testNotification(): Promise<string> {
 }
 
 let started = false;
+
+/** 把 App 刚拉到的今日清单推给原生，小部件立刻更新，不用等下一次后台同步 */
+export async function pushToday(payload: unknown): Promise<void> {
+  if (!isNative()) return;
+  try {
+    await EtAlarm.saveToday({ json: JSON.stringify(payload) });
+  } catch {
+    /* 忽略 */
+  }
+}
 
 /** App 启动时调一次：回到前台就重新同步一遍 */
 export async function startNativeBridge(onChange?: () => void): Promise<void> {

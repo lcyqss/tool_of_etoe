@@ -16,6 +16,12 @@ public class EtActionReceiver extends BroadcastReceiver {
         final long instanceId = intent.getLongExtra("instanceId", 0);
         final Context app = context.getApplicationContext();
 
+        // 先本地改状态并重绘：点下去马上能看到「已完成」，不用等网络
+        if (ACTION_DONE.equals(action) && instanceId > 0) {
+            EtStore.markDoneLocal(app, instanceId);
+            EtWidgetProvider.refresh(app);
+        }
+
         new Thread(
             () -> {
                 try {

@@ -12,7 +12,7 @@ import type { AppState, Instance, Row, Settings, Task } from "./types";
 import { todayKey } from "./lib/date";
 import { toRows } from "./lib/recurrence";
 import { ApiError, api, getToken, instanceFromApi, taskFromApi, toPayload } from "./lib/api";
-import { isNative, nativeLogout, startNativeBridge } from "./native";
+import { isNative, nativeLogout, pushToday, startNativeBridge } from "./native";
 
 const EMPTY_STATE: AppState = {
   projects: [],
@@ -104,6 +104,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       lastSyncedAt: new Date().toISOString(),
     });
     setStatus("ready");
+    // 让桌面小部件立刻反映刚拉到的数据
+    void pushToday(instances);
   }, []);
 
   const boot = useCallback(async () => {

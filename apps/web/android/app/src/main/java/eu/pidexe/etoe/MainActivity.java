@@ -62,4 +62,11 @@ public class MainActivity extends BridgeActivity {
         WorkManager.getInstance(this)
             .enqueueUniquePeriodicWork("etoe-sync", ExistingPeriodicWorkPolicy.UPDATE, req);
     }
+
+    @Override
+    public void onStop() {
+        super.onStop();
+        // 退出到后台时刷一次小部件（用原生缓存，不发网络请求）
+        EtWidgetProvider.refresh(this);
+    }
 }

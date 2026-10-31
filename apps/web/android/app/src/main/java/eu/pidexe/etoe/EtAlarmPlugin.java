@@ -85,6 +85,32 @@ public class EtAlarmPlugin extends Plugin {
         call.resolve(ret);
     }
 
+    /** App 里改了数据（新建/删除/勾选）之后，让小部件立刻跟上 */
+    @PluginMethod
+    public void refreshWidget(PluginCall call) {
+        final Context ctx = getContext().getApplicationContext();
+        new Thread(
+            () -> {
+                try {
+                    EtStore.saveToday(ctx, EtApi.get(ctx, "/instances"));
+                } catch (Exception ignored) {}
+                EtWidgetProvider.refresh(ctx);
+                call.resolve();
+            }
+        ).start();
+    }
+
+    /** JS 已经把 /instances 的原始 JSON 拿到了，直接存，省一次请求 */
+    @PluginMethod
+    public void saveToday(PluginCall call) {
+        String json = call.getString("json", "");
+        if (json != null && !json.isEmpty()) {
+            EtStore.saveToday(getContext(), json);
+            EtWidgetProvider.refresh(getContext());
+        }
+        call.resolve();
+    }
+
     private boolean canNotify(Context c) {
         if (Build.VERSION.SDK_INT < 33) return true;
         return ContextCompat.checkSelfPermission(c, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED;

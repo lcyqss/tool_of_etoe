@@ -47,7 +47,7 @@ public class EtWidgetProvider extends AppWidgetProvider {
     private static RemoteViews build(Context c, int widgetId) {
         RemoteViews rv = new RemoteViews(c.getPackageName(), R.layout.etoe_widget);
 
-        List<JSONObject> pending = new ArrayList<>();
+        List<JSONObject> rows = new ArrayList<>();
         int doneCount = 0;
         String dateText = "";
         try {
@@ -65,62 +65,90 @@ public class EtWidgetProvider extends AppWidgetProvider {
                             doneCount++;
                             continue;
                         }
-                        pending.add(it);
+                        if ("donelocal".equals(st)) doneCount++;
+                        rows.add(it);
                     }
                 }
                 dateText = today;
             }
         } catch (Exception ignored) {}
 
+        // 刚点掉的排到最后，未完成的按时间升序
         Collections.sort(
-            pending,
+            rows,
             new Comparator<JSONObject>() {
                 @Override
                 public int compare(JSONObject a, JSONObject b) {
+                    boolean da = "donelocal".equals(a.optString("status"));
+                    boolean db = "donelocal".equals(b.optString("status"));
+                    if (da != db) return da ? 1 : -1;
                     return a.optString("dueAt", "").compareTo(b.optString("dueAt", ""));
                 }
             }
         );
+
+        int pendingCount = 0;
+        for (JSONObject it : rows) if (!"donelocal".equals(it.optString("status"))) pendingCount++;
 
         Intent open = new Intent(c, MainActivity.class);
         PendingIntent openPi = PendingIntent.getActivity(
             c, 7001, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
 
-        rv.setTextViewText(R.id.widget_title, "今天 · " + pending.size() + " 件");
+        rv.setTextViewText(R.id.widget_title, "今天 · " + pendingCount + " 件");
         rv.setTextViewText(R.id.widget_date, dateText.isEmpty() ? "" : dateText.substring(5).replace("-", "/"));
         rv.setTextViewText(R.id.widget_foot, doneCount > 0 ? "已完成 " + doneCount + " 件 · 打开" : "打开 eToe");
 
-        if (pending.isEmpty()) {
+        // 整个小部件（含空白处）点哪儿都能进 App；行/圆圈有自己的点击会优先
+        rv.setOnClickPendingIntent(R.id.widget_root, openPi);
+
+        if (rows.isEmpty()) {
             rv.setViewVisibility(ROW_IDS[0], View.VISIBLE);
             rv.setViewVisibility(CHECK_IDS[0], View.INVISIBLE);
             rv.setTextViewText(TITLE_IDS[0], "今天空着");
             rv.setTextViewText(TIME_IDS[0], "");
+            rv.setInt(TITLE_IDS[0], "setPaintFlags", 0);
+            rv.setTextColor(TITLE_IDS[0], android.graphics.Color.parseColor("#1C1B18"));
             rv.setOnClickPendingIntent(ROW_IDS[0], openPi);
             for (int i = 1; i < ROW_IDS.length; i++) rv.setViewVisibility(ROW_IDS[i], View.GONE);
         } else {
             for (int i = 0; i < ROW_IDS.length; i++) {
-                if (i >= pending.size()) {
+                if (i >= rows.size()) {
                     rv.setViewVisibility(ROW_IDS[i], View.GONE);
                     continue;
                 }
-                JSONObject it = pending.get(i);
+                JSONObject it = rows.get(i);
+                boolean done = "donelocal".equals(it.optString("status"));
+
                 rv.setViewVisibility(ROW_IDS[i], View.VISIBLE);
                 rv.setViewVisibility(CHECK_IDS[i], View.VISIBLE);
                 rv.setTextViewText(TITLE_IDS[i], it.optString("title", ""));
                 rv.setTextViewText(TIME_IDS[i], shortTime(it.optString("dueAt", "")));
 
-                // 整行 → 打开 App（不会误标完成）
-                rv.setOnClickPendingIntent(ROW_IDS[i], openPi);
+                if (done) {
+                    // 点下立刻变成「已完成」的样子，给点击反馈
+                    rv.setInt(CHECK_IDS[i], "setBackgroundResource", R.drawable.widget_check_bg_done);
+                    rv.setInt(TITLE_IDS[i], "setPaintFlags", android.graphics.Paint.STRIKE_THRU_TEXT_FLAG);
+                    rv.setTextColor(TITLE_IDS[i], android.graphics.Color.parseColor("#9A978E"));
+                    rv.setOnClickPendingIntent(ROW_IDS[i], openPi);
+                    rv.setOnClickPendingIntent(CHECK_IDS[i], openPi);
+                } else {
+                    rv.setInt(CHECK_IDS[i], "setBackgroundResource", R.drawable.widget_check_bg);
+                    rv.setInt(TITLE_IDS[i], "setPaintFlags", 0);
+                    rv.setTextColor(TITLE_IDS[i], android.graphics.Color.parseColor("#1C1B18"));
+                    rv.setOnClickPendingIntent(ROW_IDS[i], openPi);
 
-                // 只有这个圆圈 → 完成
-                Intent done = new Intent(c, EtActionReceiver.class)
-                    .setAction(EtActionReceiver.ACTION_DONE)
-                    .putExtra("instanceId", it.optLong("id", 0));
-                PendingIntent donePi = PendingIntent.getBroadcast(
-                    c, 7000 + i, done, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
-                );
-                rv.setOnClickPendingIntent(CHECK_IDS[i], donePi);
+                    Intent doneIntent = new Intent(c, EtActionReceiver.class)
+                        .setAction(EtActionReceiver.ACTION_DONE)
+                        .putExtra("instanceId", it.optLong("id", 0));
+                    PendingIntent donePi = PendingIntent.getBroadcast(
+                        c,
+                        7000 + i,
+                        doneIntent,
+                        PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+                    );
+                    rv.setOnClickPendingIntent(CHECK_IDS[i], donePi);
+                }
             }
         }
 

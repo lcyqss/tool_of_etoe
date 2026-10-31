@@ -47,6 +47,28 @@ public final class EtStore {
         prefs(c).edit().putString("today", json).apply();
     }
 
+    /**
+     * 本地先标成完成（status = donelocal），让小部件立刻有反馈，
+     * 真正的服务器状态等后台同步回来再覆盖。
+     */
+    public static void markDoneLocal(Context c, long instanceId) {
+        String raw = today(c);
+        if (raw == null || raw.isEmpty()) return;
+        try {
+            org.json.JSONObject root = new org.json.JSONObject(raw);
+            org.json.JSONArray items = root.optJSONArray("items");
+            if (items == null) return;
+            for (int i = 0; i < items.length(); i++) {
+                org.json.JSONObject it = items.getJSONObject(i);
+                if (it.optLong("id", 0) == instanceId) {
+                    it.put("status", "donelocal");
+                    break;
+                }
+            }
+            saveToday(c, root.toString());
+        } catch (Exception ignored) {}
+    }
+
     public static java.util.Set<String> alarmIds(Context c) {
         java.util.Set<String> def = new java.util.HashSet<>();
         return new java.util.HashSet<>(prefs(c).getStringSet(KEY_IDS, def));
