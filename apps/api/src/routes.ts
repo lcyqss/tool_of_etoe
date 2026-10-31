@@ -194,6 +194,23 @@ export async function registerRoutes(app: FastifyInstance) {
 
   // ---------- 会话 ----------
   function currentUser(req: FastifyRequest): UserRow | null {
+    // 客户端（Android/Windows）：Authorization: Bearer <设备令牌>
+    const auth = req.headers.authorization;
+    if (auth && auth.startsWith("Bearer ")) {
+      const token = auth.slice(7).trim();
+      if (!token) return null;
+      const row = db
+        .prepare(
+          `SELECT u.*, d.id AS device_id FROM device d JOIN user u ON u.id = d.user_id
+            WHERE d.token_hash = ? AND d.revoked_at IS NULL AND d.expires_at > ?`,
+        )
+        .get(hashToken(token), nowIso()) as unknown as (UserRow & { device_id: number }) | undefined;
+      if (!row) return null;
+      db.prepare("UPDATE device SET last_seen_at = ? WHERE id = ?").run(nowIso(), row.device_id);
+      return row;
+    }
+
+    // Web：Cookie
     const token = (req.cookies as Record<string, string | undefined> | undefined)?.sid;
     if (!token) return null;
     const row = db
@@ -269,8 +286,71 @@ export async function registerRoutes(app: FastifyInstance) {
     if (!user || !verifyPassword(password, user.password_hash)) {
       throw new ApiError(401, "UNAUTHENTICATED", "用户名或密码不对");
     }
+
+    // 客户端登录：带 device 字段就发设备令牌（90 天），不下发 Cookie
+    const device = body.device as { name?: string; platform?: string } | undefined;
+    if (device && (device.platform === "android" || device.platform === "windows")) {
+      const token = newToken();
+      const expires = new Date(Date.now() + 90 * 24 * 3600_000).toISOString();
+      const info = db
+        .prepare(
+          "INSERT INTO device(user_id, name, platform, token_hash, created_at, expires_at) VALUES(?,?,?,?,?,?)",
+        )
+        .run(user.id, String(device.name ?? "未命名设备").slice(0, 40), device.platform, hashToken(token), nowIso(), expires);
+      return {
+        user: { id: user.id, username: user.username, timezone: user.timezone },
+        device: {
+          id: Number(info.lastInsertRowid),
+          name: String(device.name ?? "未命名设备"),
+          platform: device.platform,
+          token,
+          expiresAt: expires,
+        },
+      };
+    }
+
     startSession(user.id, req, reply);
     return { user: { id: user.id, username: user.username, timezone: user.timezone } };
+  });
+
+  app.get("/api/v1/devices", async (req) => {
+    const user = requireUser(req);
+    const rows = db
+      .prepare(
+        "SELECT id, name, platform, app_version, last_seen_at, mute_until, created_at, expires_at, revoked_at FROM device WHERE user_id = ? AND revoked_at IS NULL ORDER BY id",
+      )
+      .all(user.id) as unknown as Record<string, unknown>[];
+    return rows.map((d) => ({
+      id: d.id,
+      name: d.name,
+      platform: d.platform,
+      appVersion: d.app_version,
+      lastSeenAt: d.last_seen_at,
+      muteUntil: d.mute_until,
+      createdAt: d.created_at,
+      expiresAt: d.expires_at,
+    }));
+  });
+
+  app.delete("/api/v1/devices/:id", async (req) => {
+    const user = requireUser(req);
+    const id = Number((req.params as { id: string }).id);
+    db.prepare("UPDATE device SET revoked_at = ? WHERE id = ? AND user_id = ?").run(nowIso(), id, user.id);
+    return { ok: true };
+  });
+
+  app.post("/api/v1/devices/heartbeat", async (req) => {
+    const user = requireUser(req);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const clientVersion = typeof body.planVersion === "number" ? body.planVersion : 0;
+    const version = planVersion();
+    return {
+      serverTime: nowIso(),
+      planVersion: version,
+      changed: clientVersion !== version,
+      today: localDate(user.timezone),
+      settings: getSettings(user.id),
+    };
   });
 
   app.post("/api/v1/auth/logout", async (req, reply) => {
@@ -696,16 +776,18 @@ export async function registerRoutes(app: FastifyInstance) {
   // ---------- 提醒计划 ----------
   app.get("/api/v1/plan", async (req, reply) => {
     const user = requireUser(req);
+    const q = req.query as Record<string, string | undefined>;
+    const today = localDate(user.timezone);
+    const from = q.from ?? today;
+    const to = q.to ?? addDays(today, 14);
+
+    // 先补齐实例，再读版本号，避免返回的版本比实际落后一代
+    materialize(user);
     const version = planVersion();
     const etag = `"plan-${version}"`;
     if (req.headers["if-none-match"] === etag) {
       return reply.status(304).header("ETag", etag).send();
     }
-    const q = req.query as Record<string, string | undefined>;
-    const today = localDate(user.timezone);
-    const from = q.from ?? today;
-    const to = q.to ?? addDays(today, 14);
-    materialize(user);
 
     const rows = db
       .prepare(

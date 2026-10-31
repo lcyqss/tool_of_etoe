@@ -11,10 +11,19 @@ export class ApiError extends Error {
 }
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const res = await fetch(`/api/v1${path}`, {
-    credentials: "include",
+  const base = getBase();
+  const token = getToken();
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    ...((init.headers as Record<string, string> | undefined) ?? {}),
+  };
+  if (token) headers.Authorization = `Bearer ${token}`;
+
+  const res = await fetch(`${base}/api/v1${path}`, {
     ...init,
-    headers: { "Content-Type": "application/json", ...(init.headers ?? {}) },
+    headers,
+    // 浏览器里靠同源 Cookie；App 里没有 Cookie，用 Bearer
+    credentials: base ? "omit" : "include",
   });
   const text = await res.text();
   const data = text ? JSON.parse(text) : null;
@@ -22,6 +31,22 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     throw new ApiError(res.status, data?.error?.code ?? "ERROR", data?.error?.message ?? "请求失败");
   }
   return data as T;
+}
+
+/** 原生 App：服务器地址 + 设备令牌都存在 localStorage，浏览器里两个都是空 */
+export function getBase(): string {
+  return localStorage.getItem("etoe.base") ?? "";
+}
+
+export function getToken(): string | null {
+  return localStorage.getItem("etoe.token");
+}
+
+export function setSession(base: string, token: string | null): void {
+  if (base) localStorage.setItem("etoe.base", base);
+  else localStorage.removeItem("etoe.base");
+  if (token) localStorage.setItem("etoe.token", token);
+  else localStorage.removeItem("etoe.token");
 }
 
 export interface ApiUser {

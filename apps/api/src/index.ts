@@ -1,5 +1,6 @@
 import Fastify from "fastify";
 import cookie from "@fastify/cookie";
+import cors from "@fastify/cors";
 import { db, setState, type UserRow } from "./db.ts";
 import { registerRoutes } from "./routes.ts";
 import { materialize } from "./materialize.ts";
@@ -8,6 +9,21 @@ import { nowIso } from "./time.ts";
 const app = Fastify({ logger: true, bodyLimit: 1_000_000 });
 
 await app.register(cookie);
+// Capacitor WebView 的页面来源是 https://localhost / capacitor://localhost，
+// 跨源调 API 必须放行（客户端用 Bearer，不依赖 Cookie）
+await app.register(cors, {
+  origin: [
+    "https://localhost",
+    "http://localhost",
+    "capacitor://localhost",
+    "https://etoe.pidexe.eu.org",
+    "http://127.0.0.1:5177",
+  ],
+  methods: ["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+  allowedHeaders: ["Content-Type", "Authorization", "If-Match", "Idempotency-Key", "If-None-Match"],
+  exposedHeaders: ["ETag"],
+  maxAge: 600,
+});
 await registerRoutes(app);
 
 /** 调度 tick：补齐实例 + 心跳时间（docs/spec/02 §2.1） */

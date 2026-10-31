@@ -11,7 +11,8 @@ import {
 import type { AppState, Instance, Row, Settings, Task } from "./types";
 import { todayKey } from "./lib/date";
 import { toRows } from "./lib/recurrence";
-import { ApiError, api, instanceFromApi, taskFromApi, toPayload } from "./lib/api";
+import { ApiError, api, getToken, instanceFromApi, taskFromApi, toPayload } from "./lib/api";
+import { isNative, nativeLogout, startNativeBridge } from "./native";
 
 const EMPTY_STATE: AppState = {
   projects: [],
@@ -109,6 +110,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setStatus("loading");
     setError("");
     try {
+      // App 里没有 Cookie：没令牌就直接进登录页
+      if (isNative() && !getToken()) {
+        setStatus("anon");
+        return;
+      }
       const health = await api.health();
       setInitialized(health.initialized);
       if (!health.initialized) {
@@ -129,6 +135,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     void boot();
   }, [boot]);
+
+  // 真机：进入应用后注册通知按钮、排闹钟，回到前台时重新同步
+  useEffect(() => {
+    if (status !== "ready" || !isNative()) return;
+    void startNativeBridge(() => {
+      void loadAll().catch(() => undefined);
+    });
+  }, [status, loadAll]);
 
   const retry = useCallback(() => {
     void boot();
@@ -161,7 +175,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const logout = useCallback(async () => {
     try {
-      await api.logout();
+      if (isNative()) await nativeLogout();
+      else await api.logout();
     } finally {
       setState(EMPTY_STATE);
       setStatus("anon");

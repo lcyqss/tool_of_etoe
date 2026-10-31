@@ -1,24 +1,29 @@
 import { useEffect, useState } from "react";
 import { useStore } from "../store";
+import { getBase } from "../lib/api";
+import { ensurePermissions, isNative, nativeLogin } from "../native";
 
 export function AuthScreen() {
-  const { initialized, login, setup } = useStore();
+  const { initialized, login, setup, reload } = useStore();
+  const native = isNative();
+
+  const [server, setServer] = useState(getBase() || "https://etoe.pidexe.eu.org");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
 
-  const isSetup = !initialized;
+  const isSetup = !initialized && !native;
 
   // 仅开发环境：?u=账号&p=密码 直接登录，方便截图和联调（生产构建里这段会被剔除）
   useEffect(() => {
-    if (!import.meta.env.DEV) return;
+    if (!import.meta.env.DEV || native) return;
     const params = new URLSearchParams(location.search);
     const u = params.get("u");
     const p = params.get("p");
     if (u && p) login(u, p).catch(() => setErr("自动登录失败"));
-  }, [login]);
+  }, [login, native]);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -31,8 +36,16 @@ export function AuthScreen() {
     }
     setBusy(true);
     try {
-      if (isSetup) await setup(username.trim(), password);
-      else await login(username.trim(), password);
+      if (native) {
+        if (!/^https?:\/\//.test(server)) throw new Error("服务器地址要以 http(s):// 开头");
+        await nativeLogin(server.trim(), username.trim(), password);
+        await ensurePermissions();
+        await reload();
+      } else if (isSetup) {
+        await setup(username.trim(), password);
+      } else {
+        await login(username.trim(), password);
+      }
     } catch (e) {
       setErr(e instanceof Error ? e.message : "登录失败");
     } finally {
@@ -49,13 +62,31 @@ export function AuthScreen() {
         </div>
         <h1>{isSetup ? "先建个账号" : "登录"}</h1>
         <p className="hint">
-          {isSetup ? "第一次使用，设置一个用户名和密码。数据只存在你自己的服务器上。" : "只有你自己的服务器上这一份数据。"}
+          {isSetup
+            ? "第一次使用，设置一个用户名和密码。数据只存在你自己的服务器上。"
+            : native
+              ? "手机端只是一个提醒器：任务在电脑上建，这里负责准时响。"
+              : "只有你自己的服务器上这一份数据。"}
         </p>
+
+        {native && (
+          <>
+            <label className="auth-label">服务器</label>
+            <input
+              className="control"
+              value={server}
+              onChange={(e) => setServer(e.target.value)}
+              placeholder="https://etoe.example.com"
+              autoCapitalize="none"
+              autoCorrect="off"
+            />
+          </>
+        )}
 
         <label className="auth-label">用户名</label>
         <input
           className="control"
-          autoFocus
+          autoFocus={!native}
           value={username}
           autoComplete="username"
           onChange={(e) => setUsername(e.target.value)}
@@ -91,7 +122,11 @@ export function AuthScreen() {
           {busy ? "请稍候…" : isSetup ? "创建并进入" : "登录"}
         </button>
 
-        <p className="auth-foot">没有注册入口，也没有「忘记密码」——忘密码就在服务器上跑一次重置脚本。</p>
+        <p className="auth-foot">
+          {native
+            ? "账号先在网页版创建。登录后会请求通知权限，请允许。"
+            : "没有注册入口，也没有「忘记密码」——忘密码就在服务器上跑一次重置脚本。"}
+        </p>
       </form>
     </div>
   );
