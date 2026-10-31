@@ -114,7 +114,8 @@
             android:textSize="15sp"
             android:textColor="#7A776F" />
 
-        <View
+        <!-- 占位弹簧：RemoteViews 只支持白名单控件，不能用裸 <View>，所以用空 TextView -->
+        <TextView
             android:layout_width="0dp"
             android:layout_height="1dp"
             android:layout_weight="1" />
