@@ -35,24 +35,31 @@ export function materialize(user: UserRow): number {
   }
 
   const pending = db
-    .prepare("SELECT id, task_id, due_date, is_overridden FROM task_instance WHERE user_id = ? AND status = 'pending'")
+    .prepare(
+      "SELECT id, task_id, due_date, due_at, is_overridden FROM task_instance WHERE user_id = ? AND status = 'pending'",
+    )
     .all(user.id) as unknown as {
     id: number;
     task_id: number;
     due_date: string;
+    due_at: string;
     is_overridden: number;
   }[];
 
-  const existing = new Set(pending.map((p) => `${p.task_id}@${p.due_date}`));
+  const pendingMap = new Map(pending.map((p) => [`${p.task_id}@${p.due_date}`, p]));
+  const effectiveFrom = new Map(tasks.map((t) => [t.id, t.effective_from]));
   let changed = 0;
 
   const del = db.prepare("DELETE FROM task_instance WHERE id = ?");
   for (const row of pending) {
     if (row.is_overridden) continue;
-    if (!desired.has(`${row.task_id}@${row.due_date}`)) {
-      del.run(row.id);
-      changed++;
-    }
+    const key = `${row.task_id}@${row.due_date}`;
+    if (desired.has(key)) continue;
+    // 改规则时选了「从明天生效」：今天的实例属于旧规则，保留
+    const eff = effectiveFrom.get(row.task_id);
+    if (eff && row.due_date < eff) continue;
+    del.run(row.id);
+    changed++;
   }
 
   const ins = db.prepare(
@@ -60,10 +67,20 @@ export function materialize(user: UserRow): number {
        (task_id, user_id, due_date, due_at, title_snapshot, created_at)
      VALUES (?, ?, ?, ?, ?, ?)`,
   );
+  const touch = db.prepare("UPDATE task_instance SET due_at = ? WHERE id = ?");
   for (const [key, { task, date }] of desired) {
-    if (existing.has(key)) continue;
     const clock = task.due_time ?? task.remind_at ?? user.all_day_remind_at;
-    ins.run(task.id, user.id, date, zonedToUtc(date, clock, user.timezone), task.title, nowIso());
+    const dueAt = zonedToUtc(date, clock, user.timezone);
+    const row = pendingMap.get(key);
+    if (row) {
+      // 时间被改了：把还没发生的实例挪到新时刻
+      if (!row.is_overridden && row.due_at !== dueAt) {
+        touch.run(dueAt, row.id);
+        changed++;
+      }
+      continue;
+    }
+    ins.run(task.id, user.id, date, dueAt, task.title, nowIso());
     changed++;
   }
 
