@@ -1,0 +1,89 @@
+export type Priority = 0 | 1 | 2;
+
+/** 循环规则：与 docs/spec/02 §1.1 一致，只做 4 类 */
+export type Repeat =
+  | { kind: "once" }
+  | { kind: "daily"; interval: number }
+  | { kind: "weekly"; days: number[] }
+  | { kind: "monthly"; day: number };
+
+export interface Project {
+  id: string;
+  name: string;
+  color: string;
+  icon?: string;
+  archived?: boolean;
+}
+
+export type TaskStatus = "active" | "paused" | "archived";
+
+export interface Task {
+  id: string;
+  title: string;
+  projectId: string | null; // null = 收件箱
+  notes?: string;
+  priority: Priority;
+  tags: string[];
+  checklist: { text: string; done: boolean }[];
+  repeat: Repeat;
+  startDate: string; // YYYY-MM-DD
+  dueTime: string | null; // HH:mm，null = 全天
+  remindAt: string; // 全天任务的提醒时刻
+  remindOffsets: number[];
+  remindMax: number;
+  status: TaskStatus;
+  version: number;
+  effectiveFrom: string;
+  createdAt: string;
+  deletedAt?: string | null;
+}
+
+export type InstanceStatus = "pending" | "done" | "skipped";
+
+export interface Instance {
+  id: string; // `${taskId}@${dueDate}`
+  taskId: string;
+  dueDate: string;
+  dueAt: string; // ISO
+  status: InstanceStatus;
+  doneAt?: string;
+  doneBy?: string;
+  skipReason?: string;
+  snoozeUntil?: string | null;
+  remindCount: number;
+  promptedAt?: string | null;
+  isOverridden?: boolean;
+}
+
+export interface Settings {
+  quietHours: { enabled: boolean; from: string; to: string };
+  digestMorning: { enabled: boolean; time: string };
+  digestEvening: { enabled: boolean; time: string };
+  allDayRemindAt: string;
+  muteUntil: string | null;
+}
+
+export interface Device {
+  id: string;
+  name: string;
+  platform: "android" | "windows";
+  lastSeenAt: string;
+  planVersion: number;
+}
+
+export interface AppState {
+  projects: Project[];
+  tasks: Task[];
+  instances: Instance[];
+  settings: Settings;
+  devices: Device[];
+  planVersion: number;
+  lastSyncedAt: string;
+}
+
+/** 界面上的一行：实例 + 它对应的任务和项目 */
+export interface Row {
+  inst: Instance;
+  task: Task;
+  project: Project | null;
+}

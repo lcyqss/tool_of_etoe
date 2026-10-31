@@ -1,0 +1,78 @@
+import type { Row } from "../types";
+import { useStore } from "../store";
+import { isOverdue, repeatLabel } from "../lib/recurrence";
+import { diffDays, minutesLabel, nowMinutes, relativeDay, toMinutes, todayKey } from "../lib/date";
+import { Bell, Check, Dots } from "./Icons";
+
+function overdueText(row: Row): string {
+  const today = todayKey();
+  if (row.inst.dueDate < today) {
+    return `逾期 ${diffDays(row.inst.dueDate, today)} 天`;
+  }
+  if (row.task.dueTime) {
+    return `逾期 ${minutesLabel(nowMinutes() - toMinutes(row.task.dueTime))}`;
+  }
+  return "逾期";
+}
+
+export function TaskRow({ row, onOpen, compact }: { row: Row; onOpen: () => void; compact?: boolean }) {
+  const { toggle, today } = useStore();
+  const { inst, task, project } = row;
+  const done = inst.status === "done";
+  const skipped = inst.status === "skipped";
+  const overdue = isOverdue(row);
+  const checklistDone = task.checklist.filter((c) => c.done).length;
+
+  return (
+    <div className={`row${done ? " is-done" : ""}${skipped ? " is-skipped" : ""}${overdue ? " is-overdue" : ""}`}>
+      <button
+        className={`circle${done ? " on" : ""}${skipped ? " skip" : ""}`}
+        onClick={(e) => {
+          e.stopPropagation();
+          toggle(inst.id);
+        }}
+        aria-label={done ? "撤销完成" : "标记完成"}
+        title={done ? "撤销完成" : "标记完成"}
+      >
+        {done && <Check size={13} />}
+        {skipped && <span className="dash" />}
+      </button>
+
+      <button className="row-body" onClick={onOpen}>
+        <div className="row-title">{task.title}</div>
+        <div className="row-meta">
+          {project && (
+            <span className="proj">
+              <i style={{ background: project.color }} />
+              {project.name}
+            </span>
+          )}
+          {inst.dueDate !== today && !done && (
+            <span className={overdue ? "warn" : ""}>{relativeDay(inst.dueDate, today)}</span>
+          )}
+          {task.dueTime && <span className={overdue ? "warn" : "num"}>{task.dueTime}</span>}
+          {task.repeat.kind !== "once" && <span>{repeatLabel(task.repeat)}</span>}
+          {task.tags.slice(0, 2).map((t) => (
+            <span key={t} className="tag">
+              #{t}
+            </span>
+          ))}
+          {task.checklist.length > 0 && (
+            <span className="num">
+              清单 {checklistDone}/{task.checklist.length}
+            </span>
+          )}
+          {skipped && <span>已跳过</span>}
+        </div>
+      </button>
+
+      <div className="row-side">
+        {overdue && !compact && <span className="overdue-pill">{overdueText(row)}</span>}
+        {task.remindOffsets.length > 0 && <Bell size={14} className="bell" />}
+        <button className="icon-btn" onClick={onOpen} aria-label="更多">
+          <Dots size={16} />
+        </button>
+      </div>
+    </div>
+  );
+}

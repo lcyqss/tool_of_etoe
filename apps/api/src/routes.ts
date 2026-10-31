@@ -1,0 +1,777 @@
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import {
+  db,
+  bumpPlan,
+  getState,
+  planVersion,
+  type InstanceRow,
+  type TaskRow,
+  type UserRow,
+} from "./db.ts";
+import { hashPassword, hashToken, newToken, verifyPassword } from "./auth.ts";
+import { materialize } from "./materialize.ts";
+import { validateRrule, type Rrule } from "./recurrence.ts";
+import { addDays, localDate, localTime, nowIso, zonedToUtc } from "./time.ts";
+
+class ApiError extends Error {
+  status: number;
+  code: string;
+  field?: string;
+  constructor(status: number, code: string, message: string, field?: string) {
+    super(message);
+    this.status = status;
+    this.code = code;
+    this.field = field;
+  }
+}
+
+const bad = (message: string, field?: string) => new ApiError(400, "VALIDATION_FAILED", message, field);
+
+function str(v: unknown, field: string, min: number, max: number): string {
+  if (typeof v !== "string") throw bad("不能为空", field);
+  const s = v.trim();
+  if (s.length < min) throw bad(min > 1 ? `至少 ${min} 个字` : "不能为空", field);
+  if (s.length > max) throw bad(`最多 ${max} 个字`, field);
+  return s;
+}
+
+function intIn(v: unknown, field: string, min: number, max: number, fallback: number): number {
+  if (v === undefined || v === null) return fallback;
+  if (typeof v !== "number" || !Number.isInteger(v) || v < min || v > max) {
+    throw bad(`取值要在 ${min}–${max}`, field);
+  }
+  return v;
+}
+
+function dateStr(v: unknown, field: string): string {
+  if (typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(v)) throw bad("日期格式要是 YYYY-MM-DD", field);
+  return v;
+}
+
+function timeStr(v: unknown, field: string): string {
+  if (typeof v !== "string" || !/^([01]\d|2[0-3]):[0-5]\d$/.test(v)) throw bad("时间格式要是 HH:mm", field);
+  return v;
+}
+
+const DEFAULT_SETTINGS = {
+  quietHours: { enabled: true, from: "23:00", to: "07:30" },
+  digestMorning: { enabled: true, time: "07:30" },
+  digestEvening: { enabled: true, time: "21:30" },
+  allDayRemindAt: "09:00",
+  muteUntil: null as string | null,
+  snoozeOptions: [10, 30, 60],
+  overduePromptDays: 7,
+};
+
+type Settings = typeof DEFAULT_SETTINGS;
+
+function getSettings(userId: number): Settings {
+  const rows = db.prepare("SELECT key, value FROM setting WHERE user_id = ?").all(userId) as unknown as {
+    key: string;
+    value: string;
+  }[];
+  const out: Settings = { ...DEFAULT_SETTINGS };
+  for (const r of rows) {
+    try {
+      (out as Record<string, unknown>)[r.key] = JSON.parse(r.value);
+    } catch {
+      /* 坏值忽略 */
+    }
+  }
+  return out;
+}
+
+function putSettings(userId: number, patch: Record<string, unknown>) {
+  const stmt = db.prepare(
+    "INSERT INTO setting(user_id, key, value) VALUES(?, ?, ?) ON CONFLICT(user_id, key) DO UPDATE SET value = excluded.value",
+  );
+  for (const [k, v] of Object.entries(patch)) stmt.run(userId, k, JSON.stringify(v));
+}
+
+function repeatLabel(kind: string, rrule: string | null): string {
+  if (kind === "once") return "不循环";
+  let r: Rrule | null = null;
+  try {
+    r = rrule ? (JSON.parse(rrule) as Rrule) : null;
+  } catch {
+    return "";
+  }
+  if (!r) return "";
+  if (r.type === "daily") return (r.interval ?? 1) === 1 ? "每天" : `每 ${r.interval} 天`;
+  if (r.type === "weekly") {
+    const days = [...(r.days ?? [])].sort((a, b) => a - b);
+    if (days.length === 7) return "每天";
+    if (days.length === 5 && days.every((d) => d <= 5)) return "工作日";
+    return `每周${days.map((d) => "日一二三四五六"[d % 7]).join("、")}`;
+  }
+  return `每月 ${r.day} 号`;
+}
+
+function taskOut(t: TaskRow) {
+  return {
+    id: t.id,
+    projectId: t.project_id,
+    title: t.title,
+    notes: t.notes ?? "",
+    priority: t.priority,
+    tags: JSON.parse(t.tags) as string[],
+    checklist: JSON.parse(t.checklist) as { text: string; done: boolean }[],
+    kind: t.kind,
+    startDate: t.start_date,
+    dueTime: t.due_time,
+    remindAt: t.remind_at,
+    rrule: t.rrule ? (JSON.parse(t.rrule) as Rrule) : null,
+    remindOffsets: JSON.parse(t.remind_offsets) as number[],
+    remindMax: t.remind_max,
+    status: t.status,
+    version: t.version,
+    effectiveFrom: t.effective_from,
+    createdAt: t.created_at,
+    updatedAt: t.updated_at,
+  };
+}
+
+type JoinedInstance = InstanceRow & {
+  task_title: string;
+  kind: string;
+  rrule: string | null;
+  project_id: number | null;
+  project_name: string | null;
+  project_color: string | null;
+};
+
+function instanceOut(i: JoinedInstance) {
+  return {
+    id: i.id,
+    taskId: i.task_id,
+    dueDate: i.due_date,
+    dueAt: i.due_at,
+    status: i.status,
+    doneAt: i.done_at,
+    doneBy: i.done_by,
+    skipReason: i.skip_reason,
+    snoozeUntil: i.snooze_until,
+    snoozeCount: i.snooze_count,
+    remindCount: i.remind_count,
+    promptedAt: i.prompted_at,
+    isOverridden: i.is_overridden === 1,
+    title: i.title_snapshot || i.task_title,
+    projectId: i.project_id,
+    projectName: i.project_name,
+    projectColor: i.project_color,
+    repeatLabel: repeatLabel(i.kind, i.rrule),
+  };
+}
+
+function instanceById(id: number, userId: number): JoinedInstance | undefined {
+  return db
+    .prepare(
+      `SELECT i.*, t.title AS task_title, t.kind AS kind, t.rrule AS rrule,
+              p.id AS project_id, p.name AS project_name, p.color AS project_color
+         FROM task_instance i
+         JOIN task t ON t.id = i.task_id
+         LEFT JOIN project p ON p.id = t.project_id
+        WHERE i.id = ? AND i.user_id = ?`,
+    )
+    .get(id, userId) as unknown as JoinedInstance | undefined;
+}
+
+export async function registerRoutes(app: FastifyInstance) {
+  app.setErrorHandler((err, req, reply) => {
+    if (err instanceof ApiError) {
+      return reply.status(err.status).send({ error: { code: err.code, message: err.message, field: err.field } });
+    }
+    const status = (err as { statusCode?: number }).statusCode ?? 500;
+    if (status >= 400 && status < 500) {
+      return reply.status(status).send({
+        error: { code: (err as { code?: string }).code ?? "BAD_REQUEST", message: err.message },
+      });
+    }
+    req.log.error({ err }, "unhandled");
+    return reply.status(500).send({ error: { code: "INTERNAL", message: "服务器出错了" } });
+  });
+
+  // ---------- 会话 ----------
+  function currentUser(req: FastifyRequest): UserRow | null {
+    const token = (req.cookies as Record<string, string | undefined> | undefined)?.sid;
+    if (!token) return null;
+    const row = db
+      .prepare(
+        `SELECT u.* FROM session s JOIN user u ON u.id = s.user_id
+          WHERE s.token_hash = ? AND s.revoked_at IS NULL AND s.expires_at > ?`,
+      )
+      .get(hashToken(token), nowIso()) as unknown as UserRow | undefined;
+    if (!row) return null;
+    db.prepare("UPDATE session SET last_used_at = ? WHERE token_hash = ?").run(nowIso(), hashToken(token));
+    return row;
+  }
+
+  function requireUser(req: FastifyRequest): UserRow {
+    const user = currentUser(req);
+    if (!user) throw new ApiError(401, "UNAUTHENTICATED", "请先登录");
+    return user;
+  }
+
+  function startSession(userId: number, req: FastifyRequest, reply: FastifyReply): void {
+    const token = newToken();
+    const expires = new Date(Date.now() + 7 * 24 * 3600_000).toISOString();
+    db.prepare(
+      "INSERT INTO session(user_id, token_hash, ua, ip, created_at, last_used_at, expires_at) VALUES(?,?,?,?,?,?,?)",
+    ).run(userId, hashToken(token), req.headers["user-agent"] ?? null, req.ip, nowIso(), nowIso(), expires);
+    reply.setCookie("sid", token, {
+      httpOnly: true,
+      sameSite: "lax",
+      path: "/",
+      maxAge: 7 * 24 * 3600,
+      secure: req.protocol === "https",
+    });
+  }
+
+  app.get("/api/v1/health", async () => {
+    const initialized = (db.prepare("SELECT COUNT(*) AS n FROM user").get() as { n: number }).n > 0;
+    return {
+      ok: true,
+      version: "0.1.0",
+      db: "ok",
+      initialized,
+      planVersion: planVersion(),
+      lastTickAt: getState("last_tick_at", ""),
+    };
+  });
+
+  app.post("/api/v1/auth/setup", async (req, reply) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const count = (db.prepare("SELECT COUNT(*) AS n FROM user").get() as { n: number }).n;
+    if (count > 0) throw new ApiError(409, "SETUP_DONE", "已经初始化过了，请直接登录");
+
+    const username = str(body.username, "username", 3, 32);
+    const password = str(body.password, "password", 8, 128);
+    const timezone = typeof body.timezone === "string" && body.timezone ? body.timezone : "Asia/Shanghai";
+    const createdAt = nowIso();
+
+    const info = db
+      .prepare(
+        "INSERT INTO user(username, password_hash, timezone, all_day_remind_at, created_at) VALUES(?,?,?,?,?)",
+      )
+      .run(username, hashPassword(password), timezone, "09:00", createdAt);
+
+    const user = db.prepare("SELECT * FROM user WHERE id = ?").get(Number(info.lastInsertRowid)) as unknown as UserRow;
+    startSession(user.id, req, reply);
+    return reply.status(201).send({ user: { id: user.id, username: user.username, timezone: user.timezone } });
+  });
+
+  app.post("/api/v1/auth/login", async (req, reply) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const username = str(body.username, "username", 1, 64);
+    const password = typeof body.password === "string" ? body.password : "";
+    const user = db.prepare("SELECT * FROM user WHERE username = ?").get(username) as unknown as UserRow | undefined;
+    if (!user || !verifyPassword(password, user.password_hash)) {
+      throw new ApiError(401, "UNAUTHENTICATED", "用户名或密码不对");
+    }
+    startSession(user.id, req, reply);
+    return { user: { id: user.id, username: user.username, timezone: user.timezone } };
+  });
+
+  app.post("/api/v1/auth/logout", async (req, reply) => {
+    const token = (req.cookies as Record<string, string | undefined> | undefined)?.sid;
+    if (token) db.prepare("UPDATE session SET revoked_at = ? WHERE token_hash = ?").run(nowIso(), hashToken(token));
+    reply.clearCookie("sid", { path: "/" });
+    return { ok: true };
+  });
+
+  app.get("/api/v1/auth/me", async (req) => {
+    const user = requireUser(req);
+    return {
+      user: { id: user.id, username: user.username, timezone: user.timezone },
+      settings: getSettings(user.id),
+      planVersion: planVersion(),
+      serverTime: nowIso(),
+    };
+  });
+
+  // ---------- 项目 ----------
+  app.get("/api/v1/projects", async (req) => {
+    const user = requireUser(req);
+    const rows = db
+      .prepare(
+        `SELECT p.*,
+                (SELECT COUNT(*) FROM task t WHERE t.project_id = p.id AND t.status = 'active' AND t.deleted_at IS NULL) AS task_count
+           FROM project p
+          WHERE p.user_id = ? AND p.deleted_at IS NULL
+          ORDER BY p.sort, p.id`,
+      )
+      .all(user.id) as unknown as (Record<string, unknown> & { task_count: number })[];
+    return rows.map((p) => ({
+      id: p.id as number,
+      name: p.name as string,
+      color: p.color as string,
+      icon: (p.icon as string) ?? null,
+      sort: p.sort as number,
+      taskCount: p.task_count,
+    }));
+  });
+
+  app.post("/api/v1/projects", async (req, reply) => {
+    const user = requireUser(req);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const name = str(body.name, "name", 1, 20);
+    const color = typeof body.color === "string" ? body.color : "#64748b";
+    const icon = typeof body.icon === "string" ? body.icon : null;
+    const dup = db
+      .prepare("SELECT id FROM project WHERE user_id = ? AND name = ? AND deleted_at IS NULL")
+      .get(user.id, name);
+    if (dup) throw new ApiError(400, "VALIDATION_FAILED", "已有同名项目", "name");
+    const ts = nowIso();
+    const info = db
+      .prepare("INSERT INTO project(user_id, name, color, icon, sort, created_at, updated_at) VALUES(?,?,?,?,?,?,?)")
+      .run(user.id, name, color, icon, 0, ts, ts);
+    bumpPlan();
+    return reply.status(201).send({ id: Number(info.lastInsertRowid), name, color, icon, sort: 0, taskCount: 0 });
+  });
+
+  app.patch("/api/v1/projects/:id", async (req) => {
+    const user = requireUser(req);
+    const id = Number((req.params as { id: string }).id);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const row = db.prepare("SELECT * FROM project WHERE id = ? AND user_id = ?").get(id, user.id) as
+      | { id: number }
+      | undefined;
+    if (!row) throw new ApiError(404, "NOT_FOUND", "项目不存在");
+    const sets: string[] = [];
+    const vals: unknown[] = [];
+    if (body.name !== undefined) {
+      sets.push("name = ?");
+      vals.push(str(body.name, "name", 1, 20));
+    }
+    if (body.color !== undefined) {
+      sets.push("color = ?");
+      vals.push(String(body.color));
+    }
+    if (body.icon !== undefined) {
+      sets.push("icon = ?");
+      vals.push(body.icon === null ? null : String(body.icon));
+    }
+    if (body.sort !== undefined) {
+      sets.push("sort = ?");
+      vals.push(intIn(body.sort, "sort", 0, 9999, 0));
+    }
+    if (!sets.length) return { ok: true };
+    sets.push("updated_at = ?");
+    vals.push(nowIso(), id, user.id);
+    db.prepare(`UPDATE project SET ${sets.join(", ")} WHERE id = ? AND user_id = ?`).run(...(vals as never[]));
+    bumpPlan();
+    return { ok: true };
+  });
+
+  app.delete("/api/v1/projects/:id", async (req) => {
+    const user = requireUser(req);
+    const id = Number((req.params as { id: string }).id);
+    db.prepare("UPDATE task SET project_id = NULL, updated_at = ? WHERE project_id = ? AND user_id = ?").run(
+      nowIso(),
+      id,
+      user.id,
+    );
+    db.prepare("UPDATE project SET deleted_at = ?, updated_at = ? WHERE id = ? AND user_id = ?").run(
+      nowIso(),
+      nowIso(),
+      id,
+      user.id,
+    );
+    bumpPlan();
+    return { ok: true };
+  });
+
+  // ---------- 任务 ----------
+  app.get("/api/v1/tasks", async (req) => {
+    const user = requireUser(req);
+    const q = req.query as Record<string, string | undefined>;
+    const status = q.status ?? "active";
+    let sql = "SELECT * FROM task WHERE user_id = ? AND status = ?";
+    const args: unknown[] = [user.id, status];
+    if (q.projectId === "null") {
+      sql += " AND project_id IS NULL";
+    } else if (q.projectId) {
+      sql += " AND project_id = ?";
+      args.push(Number(q.projectId));
+    }
+    sql += " ORDER BY sort, id";
+    const rows = db.prepare(sql).all(...(args as never[])) as unknown as TaskRow[];
+    const needle = q.q?.toLowerCase();
+    return rows
+      .map(taskOut)
+      .filter(
+        (t) =>
+          !needle ||
+          t.title.toLowerCase().includes(needle) ||
+          t.tags.some((tag) => tag.toLowerCase().includes(needle)),
+      )
+      .filter((t) => !q.tag || t.tags.includes(q.tag));
+  });
+
+  app.get("/api/v1/tasks/:id", async (req) => {
+    const user = requireUser(req);
+    const row = db
+      .prepare("SELECT * FROM task WHERE id = ? AND user_id = ?")
+      .get(Number((req.params as { id: string }).id), user.id) as unknown as TaskRow | undefined;
+    if (!row) throw new ApiError(404, "NOT_FOUND", "任务不存在");
+    return taskOut(row);
+  });
+
+  app.post("/api/v1/tasks", async (req, reply) => {
+    const user = requireUser(req);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const title = str(body.title, "title", 1, 80);
+    const kind = body.kind === "recurring" ? "recurring" : "once";
+    const startDate = body.startDate ? dateStr(body.startDate, "startDate") : localDate(user.timezone);
+    const dueTime = body.dueTime === null || body.dueTime === undefined ? null : timeStr(body.dueTime, "dueTime");
+    const remindAt = body.remindAt ? timeStr(body.remindAt, "remindAt") : null;
+    const rrule = body.rrule ?? null;
+    if (kind === "recurring") {
+      const err = validateRrule(rrule);
+      if (err) throw bad(err, "rrule");
+    }
+    const offsets = Array.isArray(body.remindOffsets) ? (body.remindOffsets as number[]) : [0];
+    if (offsets.some((o) => typeof o !== "number" || o < -1440 || o > 1440)) throw bad("提醒偏移不合法", "remindOffsets");
+    const projectId = body.projectId === null || body.projectId === undefined ? null : Number(body.projectId);
+    if (projectId !== null) {
+      const p = db.prepare("SELECT id FROM project WHERE id = ? AND user_id = ? AND deleted_at IS NULL").get(projectId, user.id);
+      if (!p) throw bad("项目不存在", "projectId");
+    }
+    const ts = nowIso();
+    const info = db
+      .prepare(
+        `INSERT INTO task(user_id, project_id, title, notes, priority, tags, checklist, kind, start_date,
+                          due_time, remind_at, rrule, remind_offsets, remind_max, status, version,
+                          effective_from, sort, created_at, updated_at)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'active', 1, ?, 0, ?, ?)`,
+      )
+      .run(
+        user.id,
+        projectId,
+        title,
+        typeof body.notes === "string" ? body.notes.slice(0, 2000) : null,
+        intIn(body.priority, "priority", 0, 2, 1),
+        JSON.stringify(Array.isArray(body.tags) ? body.tags.slice(0, 5).map(String) : []),
+        JSON.stringify(Array.isArray(body.checklist) ? body.checklist : []),
+        kind,
+        startDate,
+        dueTime,
+        remindAt,
+        kind === "recurring" ? JSON.stringify(rrule) : null,
+        JSON.stringify(offsets),
+        intIn(body.remindMax, "remindMax", 1, 5, 3),
+        startDate,
+        ts,
+        ts,
+      );
+    const created = db.prepare("SELECT * FROM task WHERE id = ?").get(Number(info.lastInsertRowid)) as unknown as TaskRow;
+    const generated = materialize(user);
+    return reply.status(201).send({ ...taskOut(created), generated });
+  });
+
+  app.patch("/api/v1/tasks/:id", async (req) => {
+    const user = requireUser(req);
+    const id = Number((req.params as { id: string }).id);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const row = db.prepare("SELECT * FROM task WHERE id = ? AND user_id = ?").get(id, user.id) as unknown as
+      | TaskRow
+      | undefined;
+    if (!row) throw new ApiError(404, "NOT_FOUND", "任务不存在");
+
+    const ifMatch = (req.headers["if-match"] as string | undefined)?.replace(/"/g, "");
+    if (ifMatch && Number(ifMatch) !== row.version) {
+      throw new ApiError(409, "CONFLICT", "这条任务在别处改过了");
+    }
+
+    const effectiveFrom = body.effectiveFrom === "tomorrow" ? addDays(localDate(user.timezone), 1) : null;
+
+    const sets: string[] = [];
+    const vals: unknown[] = [];
+    const set = (col: string, value: unknown) => {
+      sets.push(`${col} = ?`);
+      vals.push(value);
+    };
+
+    if (body.title !== undefined) set("title", str(body.title, "title", 1, 80));
+    if (body.notes !== undefined) set("notes", body.notes === null ? null : String(body.notes).slice(0, 2000));
+    if (body.projectId !== undefined) set("project_id", body.projectId === null ? null : Number(body.projectId));
+    if (body.priority !== undefined) set("priority", intIn(body.priority, "priority", 0, 2, 1));
+    if (body.tags !== undefined)
+      set("tags", JSON.stringify(Array.isArray(body.tags) ? body.tags.slice(0, 5).map(String) : []));
+    if (body.checklist !== undefined)
+      set("checklist", JSON.stringify(Array.isArray(body.checklist) ? body.checklist : []));
+    if (body.remindOffsets !== undefined)
+      set("remind_offsets", JSON.stringify(Array.isArray(body.remindOffsets) ? body.remindOffsets : [0]));
+    if (body.remindMax !== undefined) set("remind_max", intIn(body.remindMax, "remindMax", 1, 5, 3));
+    if (body.dueTime !== undefined) set("due_time", body.dueTime === null ? null : timeStr(body.dueTime, "dueTime"));
+    if (body.remindAt !== undefined) set("remind_at", body.remindAt === null ? null : timeStr(body.remindAt, "remindAt"));
+    if (body.startDate !== undefined) set("start_date", dateStr(body.startDate, "startDate"));
+
+    if (body.rrule !== undefined) {
+      const kind = body.kind ?? row.kind;
+      if (kind === "recurring") {
+        const err = validateRrule(body.rrule);
+        if (err) throw bad(err, "rrule");
+        set("rrule", JSON.stringify(body.rrule));
+        set("kind", "recurring");
+      } else {
+        set("rrule", null);
+        set("kind", "once");
+      }
+    } else if (body.kind !== undefined) {
+      set("kind", body.kind === "recurring" ? "recurring" : "once");
+    }
+
+    if (!sets.length) return taskOut(row);
+
+    if (effectiveFrom) set("effective_from", effectiveFrom);
+    set("version", row.version + 1);
+    set("updated_at", nowIso());
+    vals.push(id, user.id);
+    db.prepare(`UPDATE task SET ${sets.join(", ")} WHERE id = ? AND user_id = ?`).run(...(vals as never[]));
+
+    const updated = db.prepare("SELECT * FROM task WHERE id = ?").get(id) as unknown as TaskRow;
+
+    // 元数据（标题）立即反映到未完成的实例上
+    if (body.title !== undefined) {
+      db.prepare("UPDATE task_instance SET title_snapshot = ? WHERE task_id = ? AND status = 'pending'").run(
+        updated.title,
+        id,
+      );
+    }
+
+    materialize(user);
+    return taskOut(updated);
+  });
+
+  app.delete("/api/v1/tasks/:id", async (req) => {
+    const user = requireUser(req);
+    const id = Number((req.params as { id: string }).id);
+    const ts = nowIso();
+    db.prepare("UPDATE task SET status = 'archived', deleted_at = ?, updated_at = ? WHERE id = ? AND user_id = ?").run(
+      ts,
+      ts,
+      id,
+      user.id,
+    );
+    db.prepare("DELETE FROM task_instance WHERE task_id = ? AND status = 'pending'").run(id);
+    bumpPlan();
+    return { ok: true };
+  });
+
+  for (const action of ["pause", "resume"] as const) {
+    app.post(`/api/v1/tasks/:id/${action}`, async (req) => {
+      const user = requireUser(req);
+      const id = Number((req.params as { id: string }).id);
+      const ts = nowIso();
+      if (action === "pause") {
+        db.prepare("UPDATE task SET status = 'paused', updated_at = ? WHERE id = ? AND user_id = ?").run(ts, id, user.id);
+        db.prepare("DELETE FROM task_instance WHERE task_id = ? AND status = 'pending'").run(id);
+      } else {
+        db.prepare(
+          "UPDATE task SET status = 'active', effective_from = ?, updated_at = ? WHERE id = ? AND user_id = ?",
+        ).run(localDate(user.timezone), ts, id, user.id);
+      }
+      materialize(user);
+      bumpPlan();
+      return { ok: true };
+    });
+  }
+
+  app.post("/api/v1/tasks/:id/restore", async (req) => {
+    const user = requireUser(req);
+    const id = Number((req.params as { id: string }).id);
+    db.prepare(
+      "UPDATE task SET status = 'active', deleted_at = NULL, effective_from = ?, updated_at = ? WHERE id = ? AND user_id = ?",
+    ).run(localDate(user.timezone), nowIso(), id, user.id);
+    materialize(user);
+    bumpPlan();
+    return { ok: true };
+  });
+
+  app.get("/api/v1/tags", async (req) => {
+    const user = requireUser(req);
+    const rows = db
+      .prepare("SELECT tags FROM task WHERE user_id = ? AND status = 'active' AND deleted_at IS NULL")
+      .all(user.id) as unknown as { tags: string }[];
+    const counts = new Map<string, number>();
+    for (const r of rows) {
+      for (const tag of JSON.parse(r.tags) as string[]) counts.set(tag, (counts.get(tag) ?? 0) + 1);
+    }
+    return [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([name, count]) => ({ name, count }));
+  });
+
+  // ---------- 实例 ----------
+  app.get("/api/v1/instances", async (req) => {
+    const user = requireUser(req);
+    const q = req.query as Record<string, string | undefined>;
+    const today = localDate(user.timezone);
+    const from = q.from ?? addDays(today, -10);
+    const to = q.to ?? addDays(today, 14);
+    materialize(user);
+    const rows = db
+      .prepare(
+        `SELECT i.*, t.title AS task_title, t.kind AS kind, t.rrule AS rrule,
+                p.id AS project_id, p.name AS project_name, p.color AS project_color
+           FROM task_instance i
+           JOIN task t ON t.id = i.task_id
+           LEFT JOIN project p ON p.id = t.project_id
+          WHERE i.user_id = ? AND i.due_date BETWEEN ? AND ?
+          ORDER BY i.due_date, i.due_at`,
+      )
+      .all(user.id, from, to) as unknown as JoinedInstance[];
+    return { today, planVersion: planVersion(), items: rows.map(instanceOut) };
+  });
+
+  app.post("/api/v1/instances/:id/:action", async (req) => {
+    const user = requireUser(req);
+    const id = Number((req.params as { id: string }).id);
+    const action = (req.params as { action: string }).action;
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const inst = instanceById(id, user.id);
+    if (!inst) throw new ApiError(404, "NOT_FOUND", "这条待办不存在");
+    const ts = nowIso();
+
+    switch (action) {
+      case "done":
+        db.prepare(
+          "UPDATE task_instance SET status = 'done', done_at = ?, done_by = ? WHERE id = ? AND status <> 'done'",
+        ).run(ts, typeof body.by === "string" ? body.by : "web", id);
+        break;
+      case "undone":
+        db.prepare("UPDATE task_instance SET status = 'pending', done_at = NULL, done_by = NULL WHERE id = ?").run(id);
+        break;
+      case "skip":
+        db.prepare(
+          "UPDATE task_instance SET status = 'skipped', skip_reason = ? WHERE id = ?",
+        ).run(typeof body.reason === "string" ? body.reason : "user", id);
+        break;
+      case "snooze": {
+        const minutes = intIn(body.minutes, "minutes", 1, 1440, 10);
+        if (inst.snooze_count >= 3) throw new ApiError(409, "SNOOZE_LIMIT", "已经推迟 3 次了，要不要改到明天？");
+        const until = new Date(Date.now() + minutes * 60_000).toISOString();
+        db.prepare("UPDATE task_instance SET snooze_until = ?, snooze_count = snooze_count + 1 WHERE id = ?").run(
+          until,
+          id,
+        );
+        break;
+      }
+      default:
+        throw new ApiError(404, "NOT_FOUND", "没有这个操作");
+    }
+
+    bumpPlan();
+    const updated = instanceById(id, user.id)!;
+    return instanceOut(updated);
+  });
+
+  app.patch("/api/v1/instances/:id", async (req) => {
+    const user = requireUser(req);
+    const id = Number((req.params as { id: string }).id);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const inst = instanceById(id, user.id);
+    if (!inst) throw new ApiError(404, "NOT_FOUND", "这条待办不存在");
+
+    const task = db.prepare("SELECT * FROM task WHERE id = ?").get(inst.task_id) as unknown as TaskRow;
+    const dueDate = body.dueDate ? dateStr(body.dueDate, "dueDate") : inst.due_date;
+    if (dueDate !== inst.due_date) {
+      const clash = db
+        .prepare("SELECT id FROM task_instance WHERE task_id = ? AND due_date = ?")
+        .get(inst.task_id, dueDate);
+      if (clash) throw new ApiError(409, "INSTANCE_EXISTS", "这一天已经有这条任务了");
+    }
+    const clock = task.due_time ?? task.remind_at ?? user.all_day_remind_at;
+    const dueAt = body.dueAt
+      ? new Date(String(body.dueAt)).toISOString()
+      : zonedToUtc(dueDate, clock, user.timezone);
+
+    db.prepare(
+      "UPDATE task_instance SET due_date = ?, due_at = ?, is_overridden = 1, prompted_at = ? WHERE id = ?",
+    ).run(dueDate, dueAt, nowIso(), id);
+    bumpPlan();
+    return instanceOut(instanceById(id, user.id)!);
+  });
+
+  // ---------- 提醒计划 ----------
+  app.get("/api/v1/plan", async (req, reply) => {
+    const user = requireUser(req);
+    const version = planVersion();
+    const etag = `"plan-${version}"`;
+    if (req.headers["if-none-match"] === etag) {
+      return reply.status(304).header("ETag", etag).send();
+    }
+    const q = req.query as Record<string, string | undefined>;
+    const today = localDate(user.timezone);
+    const from = q.from ?? today;
+    const to = q.to ?? addDays(today, 14);
+    materialize(user);
+
+    const rows = db
+      .prepare(
+        `SELECT i.*, t.title AS task_title, t.kind AS kind, t.rrule AS rrule,
+                t.remind_offsets AS remind_offsets, t.remind_max AS remind_max,
+                p.id AS project_id, p.name AS project_name, p.color AS project_color
+           FROM task_instance i
+           JOIN task t ON t.id = i.task_id
+           LEFT JOIN project p ON p.id = t.project_id
+          WHERE i.user_id = ? AND i.status = 'pending' AND i.due_date BETWEEN ? AND ?
+          ORDER BY i.due_at`,
+      )
+      .all(user.id, from, to) as unknown as (JoinedInstance & { remind_offsets: string; remind_max: number })[];
+
+    return reply.header("ETag", etag).send({
+      planVersion: version,
+      serverTime: nowIso(),
+      generatedAt: nowIso(),
+      items: rows.map((i) => ({
+        instanceId: i.id,
+        taskId: i.task_id,
+        dueAt: i.due_at,
+        title: i.title_snapshot || i.task_title,
+        projectName: i.project_name,
+        projectColor: i.project_color,
+        repeatLabel: repeatLabel(i.kind, i.rrule),
+        remindOffsets: JSON.parse(i.remind_offsets) as number[],
+        remindMax: i.remind_max,
+        status: i.status,
+        snoozeUntil: i.snooze_until,
+        isOverridden: i.is_overridden === 1,
+      })),
+    });
+  });
+
+  // ---------- 设置 ----------
+  app.get("/api/v1/settings", async (req) => {
+    const user = requireUser(req);
+    return getSettings(user.id);
+  });
+
+  app.patch("/api/v1/settings", async (req) => {
+    const user = requireUser(req);
+    const patch = (req.body ?? {}) as Record<string, unknown>;
+    putSettings(user.id, patch);
+    return getSettings(user.id);
+  });
+
+  // ---------- 导出 ----------
+  app.get("/api/v1/export.json", async (req, reply) => {
+    const user = requireUser(req);
+    const tasks = db.prepare("SELECT * FROM task WHERE user_id = ?").all(user.id) as unknown as TaskRow[];
+    const instances = db
+      .prepare("SELECT * FROM task_instance WHERE user_id = ? ORDER BY due_date")
+      .all(user.id) as unknown as InstanceRow[];
+    const projects = db.prepare("SELECT * FROM project WHERE user_id = ?").all(user.id);
+    reply.header("Content-Disposition", 'attachment; filename="etoe-export.json"');
+    return {
+      exportedAt: nowIso(),
+      user: { username: user.username, timezone: user.timezone },
+      projects,
+      tasks: tasks.map(taskOut),
+      instances,
+      settings: getSettings(user.id),
+      serverTime: localTime(user.timezone),
+    };
+  });
+}
+
+export { ApiError };

@@ -1,0 +1,687 @@
+import { useEffect, useMemo, useState } from "react";
+import { StoreProvider, emptyTask, useStore } from "./store";
+import type { Row, Task } from "./types";
+import { TaskRow } from "./components/TaskRow";
+import { TaskDrawer } from "./components/TaskDrawer";
+import { QuickAdd } from "./components/QuickAdd";
+import { NotifyPreview } from "./components/NotifyPreview";
+import { Toast } from "./components/Toast";
+import { Bell, Calendar, Chevron, Gear, Inbox, Phone, Plus, Search, X } from "./components/Icons";
+import { bucketToday, nextOccurrence, repeatLabel } from "./lib/recurrence";
+import { dateLabel, diffDays, minutesLabel, relativeDay, todayKey } from "./lib/date";
+
+type View =
+  | { kind: "today" }
+  | { kind: "inbox" }
+  | { kind: "project"; id: string }
+  | { kind: "tag"; name: string }
+  | { kind: "archive" }
+  | { kind: "settings" };
+
+export default function App() {
+  return (
+    <StoreProvider>
+      <Shell />
+    </StoreProvider>
+  );
+}
+
+function Shell() {
+  const { state, rows } = useStore();
+  const [view, setView] = useState<View>({ kind: "today" });
+  const [editing, setEditing] = useState<Task | null>(null);
+  const [quick, setQuick] = useState(false);
+  const [notifyOpen, setNotifyOpen] = useState(false);
+  const [phoneOpen, setPhoneOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [quickSeed, setQuickSeed] = useState("");
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement;
+      const typing = el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable);
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setQuick(true);
+      } else if (!typing && (e.key === "n" || e.key === "N") && !e.metaKey && !e.ctrlKey) {
+        e.preventDefault();
+        setEditing(emptyTask());
+      } else if (e.key === "Escape") {
+        setQuick(false);
+        setNotifyOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    const demo = params.get("demo");
+    const q = params.get("q");
+    if (q) setQuickSeed(q);
+    if (!demo) return;
+    if (demo === "quick") setQuick(true);
+    if (demo === "notify") setNotifyOpen(true);
+    if (demo === "phone") setPhoneOpen(true);
+    if (demo === "drawer") setEditing(state.tasks.find((t) => t.id === "t-words") ?? state.tasks[0] ?? emptyTask());
+    if (demo === "new") setEditing(emptyTask());
+    // 只在首次挂载时读一次
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const title =
+    view.kind === "today"
+      ? "今日"
+      : view.kind === "inbox"
+        ? "收件箱"
+        : view.kind === "project"
+          ? state.projects.find((p) => p.id === view.id)?.name ?? "项目"
+          : view.kind === "tag"
+            ? `#${view.name}`
+            : view.kind === "archive"
+              ? "归档"
+              : "设置";
+
+  return (
+    <div className="app">
+      <Sidebar view={view} setView={setView} rows={rows} onNew={() => setEditing(emptyTask())} />
+
+      <main className="main">
+        <header className="topbar">
+          <div className="topbar-left">
+            <h1>{title}</h1>
+          </div>
+          <div className="topbar-right">
+            <div className="search">
+              <Search size={15} />
+              <input
+                value={query}
+                placeholder="搜索"
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => e.key === "Escape" && setQuery("")}
+              />
+            </div>
+            <button className="ghost" onClick={() => setPhoneOpen(true)} title="看手机端">
+              <Phone size={15} />
+              手机
+            </button>
+            <button className="ghost" onClick={() => setNotifyOpen(true)} title="通知预览">
+              <Bell size={15} />
+              通知
+            </button>
+            <button className="primary" onClick={() => setEditing(emptyTask())}>
+              <Plus size={15} />
+              新建
+            </button>
+          </div>
+        </header>
+
+        <div className="content">
+          {view.kind === "today" && <TodayView onOpen={setEditing} query={query} />}
+          {view.kind === "inbox" && (
+            <TaskList
+              tasks={state.tasks.filter((t) => t.status === "active" && t.projectId === null)}
+              onOpen={setEditing}
+              query={query}
+              empty="收件箱是空的。随手记的东西先放这儿，之后归到项目里。"
+            />
+          )}
+          {view.kind === "project" && (
+            <TaskList
+              tasks={state.tasks.filter((t) => t.status === "active" && t.projectId === view.id)}
+              onOpen={setEditing}
+              query={query}
+              empty="这个项目还没有任务。"
+            />
+          )}
+          {view.kind === "tag" && (
+            <TaskList
+              tasks={state.tasks.filter((t) => t.status === "active" && t.tags.includes(view.name))}
+              onOpen={setEditing}
+              query={query}
+              empty="没有带这个标签的任务。"
+            />
+          )}
+          {view.kind === "archive" && <ArchiveView onOpen={setEditing} />}
+          {view.kind === "settings" && <SettingsView />}
+        </div>
+      </main>
+
+      {editing && <TaskDrawer task={editing} onClose={() => setEditing(null)} />}
+      {quick && <QuickAdd onClose={() => setQuick(false)} initial={quickSeed} />}
+      {notifyOpen && <NotifyPreview onClose={() => setNotifyOpen(false)} />}
+      {phoneOpen && (
+        <div className="modal-wrap" onMouseDown={() => setPhoneOpen(false)}>
+          <div className="phone" onMouseDown={(e) => e.stopPropagation()}>
+            <div className="phone-screen">
+              <div className="phone-content">
+                <TodayView onOpen={setEditing} query="" compact />
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <Toast />
+    </div>
+  );
+}
+
+function Sidebar({
+  view,
+  setView,
+  rows,
+  onNew,
+}: {
+  view: View;
+  setView: (v: View) => void;
+  rows: Row[];
+  onNew: () => void;
+}) {
+  const { state, addProject } = useStore();
+  const [newProject, setNewProject] = useState(false);
+  const [name, setName] = useState("");
+
+  const todayCount = rows.filter(
+    (r) => r.inst.status === "pending" && r.inst.dueDate <= todayKey(),
+  ).length;
+  const inboxCount = state.tasks.filter((t) => t.status === "active" && t.projectId === null).length;
+  const tags = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const t of state.tasks) {
+      if (t.status !== "active") continue;
+      for (const tag of t.tags) m.set(tag, (m.get(tag) ?? 0) + 1);
+    }
+    return [...m.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6);
+  }, [state.tasks]);
+
+  const active = (k: string, id?: string) =>
+    view.kind === k && (id === undefined || (view as { id?: string }).id === id);
+
+  return (
+    <aside className="sidebar">
+      <div className="brand">
+        <span className="brand-mark">e</span>
+        <span className="brand-name">Toe</span>
+        <span className="brand-badge">原型</span>
+      </div>
+
+      <nav>
+        <button className={`nav${view.kind === "today" ? " on" : ""}`} onClick={() => setView({ kind: "today" })}>
+          <Calendar size={16} />
+          今日
+          {todayCount > 0 && <span className="count">{todayCount}</span>}
+        </button>
+        <button className={`nav${active("inbox") ? " on" : ""}`} onClick={() => setView({ kind: "inbox" })}>
+          <Inbox size={16} />
+          收件箱
+          {inboxCount > 0 && <span className="count">{inboxCount}</span>}
+        </button>
+
+        <div className="nav-group">
+          <span>项目</span>
+          <button className="icon-btn tiny" onClick={() => setNewProject((v) => !v)} aria-label="新建项目">
+            <Plus size={14} />
+          </button>
+        </div>
+
+        {newProject && (
+          <form
+            className="new-project"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!name.trim()) return;
+              const palette = ["#3b6fd4", "#7c5cd6", "#1f8a6d", "#d97706", "#c2410c", "#0e7490"];
+              const color = palette[state.projects.length % palette.length];
+              addProject(name.trim(), color);
+              setName("");
+              setNewProject(false);
+            }}
+          >
+            <input
+              autoFocus
+              value={name}
+              placeholder="项目名"
+              maxLength={20}
+              onChange={(e) => setName(e.target.value)}
+              onKeyDown={(e) => e.key === "Escape" && setNewProject(false)}
+            />
+          </form>
+        )}
+
+        {state.projects.map((p) => {
+          const n = state.tasks.filter((t) => t.status === "active" && t.projectId === p.id).length;
+          return (
+            <button
+              key={p.id}
+              className={`nav sub${active("project", p.id) ? " on" : ""}`}
+              onClick={() => setView({ kind: "project", id: p.id })}
+              title={p.name}
+            >
+              <i className="dot" style={{ background: p.color }} />
+              {p.name}
+              <span className="count">{n}</span>
+            </button>
+          );
+        })}
+
+        {tags.length > 0 && <div className="nav-group"><span>标签</span></div>}
+        {tags.map(([tag, n]) => (
+          <button
+            key={tag}
+            className={`nav sub${view.kind === "tag" && view.name === tag ? " on" : ""}`}
+            onClick={() => setView({ kind: "tag", name: tag })}
+            title={`#${tag}`}
+          >
+            <span className="hash">#</span>
+            {tag}
+            <span className="count">{n}</span>
+          </button>
+        ))}
+
+        <div className="nav-spacer" />
+
+        <button className={`nav${view.kind === "archive" ? " on" : ""}`} onClick={() => setView({ kind: "archive" })}>
+          <X size={16} />
+          归档
+        </button>
+        <button className={`nav${view.kind === "settings" ? " on" : ""}`} onClick={() => setView({ kind: "settings" })}>
+          <Gear size={16} />
+          设置
+        </button>
+      </nav>
+
+      <div className="sidebar-foot">
+        <span className="sync-dot" />
+        已同步 · {state.devices.length} 台设备
+      </div>
+    </aside>
+  );
+}
+
+/** 绕过 hook 规则的小工具：Sidebar 里表单提交时调用 */
+function TodayView({
+  onOpen,
+  query,
+  compact,
+}: {
+  onOpen: (t: Task) => void;
+  query: string;
+  compact?: boolean;
+}) {
+  const { rows, today } = useStore();
+  const [showDone, setShowDone] = useState(!compact);
+  const buckets = useMemo(() => bucketToday(rows, today), [rows, today]);
+
+  const match = (r: Row) =>
+    !query ||
+    r.task.title.toLowerCase().includes(query.toLowerCase()) ||
+    r.task.tags.some((t) => t.toLowerCase().includes(query.toLowerCase()));
+
+  const overdue = buckets.overdue.filter(match);
+  const pending = buckets.today.filter(match);
+  const done = buckets.done.filter(match);
+  const todayTotal = pending.length + overdue.filter((r) => r.inst.dueDate === today).length + done.length;
+  const doneToday = done.filter((r) => r.inst.dueDate === today).length;
+
+  if (compact) {
+    return (
+      <div className="phone-today">
+        <div className="pt-head">
+          <div>
+            <div className="pt-date">{dateLabel(today)}</div>
+            <div className="pt-stat">
+              今天 {todayTotal} 件 · 逾期 {overdue.length} 件
+            </div>
+          </div>
+          <div className="pt-progress">
+            {doneToday}/{todayTotal || 0}
+          </div>
+        </div>
+        <div className="pt-list">
+          {overdue.length > 0 && <div className="pt-label warn">逾期</div>}
+          {overdue.map((r) => (
+            <TaskRow key={r.inst.id} row={r} onOpen={() => onOpen(r.task)} compact />
+          ))}
+          {pending.length > 0 && <div className="pt-label">今天</div>}
+          {pending.map((r) => (
+            <TaskRow key={r.inst.id} row={r} onOpen={() => onOpen(r.task)} compact />
+          ))}
+          {overdue.length + pending.length === 0 && <div className="empty sm">今天空着</div>}
+        </div>
+        <div className="pt-done">
+          {doneToday} 已完成
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <>
+      <div className="day-head">
+        <div>
+          <div className="day-date">{dateLabel(today)}</div>
+          <div className="day-stat">
+            今天 {todayTotal} 件 · 逾期 {overdue.length} 件 · 已完成 {doneToday}/{todayTotal}
+          </div>
+        </div>
+      </div>
+
+      {buckets.prompt.length > 0 && <PromptCard rows={buckets.prompt} />}
+
+      {overdue.length > 0 && (
+        <section className="section">
+          <div className="section-head">
+            <span className="section-title warn">逾期</span>
+            <span className="section-count">{overdue.length}</span>
+          </div>
+          {overdue.slice(0, 7).map((r) => (
+            <TaskRow key={r.inst.id} row={r} onOpen={() => onOpen(r.task)} />
+          ))}
+          {overdue.length > 7 && <div className="more">还有 {overdue.length - 7} 条逾期</div>}
+        </section>
+      )}
+
+      <section className="section">
+        <div className="section-head">
+          <span className="section-title">今天</span>
+          <span className="section-count">{pending.length}</span>
+        </div>
+        {pending.map((r) => (
+          <TaskRow key={r.inst.id} row={r} onOpen={() => onOpen(r.task)} />
+        ))}
+        {pending.length === 0 && (
+          <div className={`empty${overdue.length > 0 ? " sm" : ""}`}>
+            {overdue.length > 0 ? (
+              "今天没有待办了。"
+            ) : (
+              <>
+                今天空着。
+                <br />
+                按 <kbd>Ctrl</kbd> + <kbd>K</kbd> 加一件？
+              </>
+            )}
+          </div>
+        )}
+      </section>
+
+      <section className="section">
+        <button className="section-head as-button" onClick={() => setShowDone((v) => !v)}>
+          <span className="section-title muted">已完成</span>
+          <span className="section-count">{done.length}</span>
+          <Chevron size={14} className={showDone ? "rot" : ""} />
+        </button>
+        {showDone && done.map((r) => <TaskRow key={r.inst.id} row={r} onOpen={() => onOpen(r.task)} />)}
+      </section>
+
+      <div className="tip">
+        提示：<kbd>Ctrl</kbd> + <kbd>K</kbd> 快速添加，<kbd>N</kbd> 新建任务。
+      </div>
+    </>
+  );
+}
+
+function PromptCard({ rows }: { rows: Row[] }) {
+  const { postpone, abandon } = useStore();
+  return (
+    <section className="prompt-card">
+      <div className="prompt-head">这几条已经放了 7 天以上，怎么处理？</div>
+      {rows.slice(0, 3).map((r) => (
+        <div key={r.inst.id} className="prompt-row">
+          <div className="prompt-main">
+            <span className="prompt-title">{r.task.title}</span>
+            <span className="hint">逾期 {diffDays(r.inst.dueDate, todayKey())} 天</span>
+          </div>
+          <div className="prompt-actions">
+            <button className="ghost sm" onClick={() => postpone(r.inst.id)}>
+              顺延到今天
+            </button>
+            <button className="ghost sm" onClick={() => abandon(r.inst.id)}>
+              放弃
+            </button>
+          </div>
+        </div>
+      ))}
+      {rows.length > 3 && <div className="hint">还有 {rows.length - 3} 条待处理</div>}
+    </section>
+  );
+}
+
+function TaskList({
+  tasks,
+  onOpen,
+  query,
+  empty,
+}: {
+  tasks: Task[];
+  onOpen: (t: Task) => void;
+  query: string;
+  empty: string;
+}) {
+  const { state, today } = useStore();
+  const list = useMemo(() => {
+    const q = query.toLowerCase();
+    const filtered = tasks.filter(
+      (t) => !q || t.title.toLowerCase().includes(q) || t.tags.some((tag) => tag.toLowerCase().includes(q)),
+    );
+    return filtered
+      .map((t) => ({ task: t, next: nextOccurrence(t, today) }))
+      .sort((a, b) => (a.next ?? "9999") < (b.next ?? "9999") ? -1 : 1);
+  }, [tasks, query, today]);
+
+  if (list.length === 0) return <div className="empty">{empty}</div>;
+
+  return (
+    <div className="task-list">
+      {list.map(({ task, next }) => {
+        const project = state.projects.find((p) => p.id === task.projectId);
+        const paused = task.status === "paused";
+        return (
+          <button key={task.id} className="line" onClick={() => onOpen(task)}>
+            <span className={`prio p${task.priority}`} />
+            <span className="line-main">
+              <span className="line-title">
+                {task.title}
+                {paused && <em className="badge">已暂停</em>}
+              </span>
+              <span className="line-meta">
+                {project && <span>{project.name}</span>}
+                <span>{repeatLabel(task.repeat)}</span>
+                {task.dueTime && <span className="num">{task.dueTime}</span>}
+                {task.tags.slice(0, 2).map((t) => (
+                  <span key={t}>#{t}</span>
+                ))}
+              </span>
+            </span>
+            <span className="line-side">
+              {next ? (
+                <span className="next">{`${relativeDay(next, today)}${task.dueTime ? " " + task.dueTime : ""}`}</span>
+              ) : (
+                <span className="next muted">不出现</span>
+              )}
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function ArchiveView({ onOpen }: { onOpen: (t: Task) => void }) {
+  const { state, restoreTask } = useStore();
+  const archived = state.tasks.filter((t) => t.status === "archived");
+  if (archived.length === 0)
+    return <div className="empty">归档是空的。删掉的任务会一直留在这儿，随时可以恢复。</div>;
+  return (
+    <div className="task-list">
+      {archived.map((t) => (
+        <div key={t.id} className="line as-div">
+          <span className="prio p1" />
+          <button className="line-main bare" onClick={() => onOpen(t)}>
+            <span className="line-title">{t.title}</span>
+            <span className="line-meta">
+              <span>{repeatLabel(t.repeat)}</span>
+              <span>删除于 {t.deletedAt?.slice(0, 10) ?? "—"}</span>
+            </span>
+          </button>
+          <button className="ghost sm" onClick={() => restoreTask(t.id)}>
+            恢复
+          </button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function SettingsView() {
+  const { state, updateSettings, resetDemo } = useStore();
+
+  function exportJson() {
+    const blob = new Blob([JSON.stringify(state, null, 2)], { type: "application/json" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "etoe-export.json";
+    a.click();
+    URL.revokeObjectURL(a.href);
+  }
+
+  return (
+    <div className="settings">
+      <section>
+        <h3>提醒</h3>
+        <div className="setting-row">
+          <div>
+            <div className="setting-title">免打扰</div>
+            <div className="hint">这段时间一条都不发，解除后合并补一条</div>
+          </div>
+          <div className="inline">
+            <input
+              className="control time"
+              type="time"
+              value={state.settings.quietHours.from}
+              onChange={(e) =>
+                updateSettings({ quietHours: { ...state.settings.quietHours, from: e.target.value } })
+              }
+            />
+            <span className="hint">至</span>
+            <input
+              className="control time"
+              type="time"
+              value={state.settings.quietHours.to}
+              onChange={(e) =>
+                updateSettings({ quietHours: { ...state.settings.quietHours, to: e.target.value } })
+              }
+            />
+            <label className="switch">
+              <input
+                type="checkbox"
+                checked={state.settings.quietHours.enabled}
+                onChange={(e) =>
+                  updateSettings({ quietHours: { ...state.settings.quietHours, enabled: e.target.checked } })
+                }
+              />
+              <span>开启</span>
+            </label>
+          </div>
+        </div>
+        <div className="setting-row">
+          <div>
+            <div className="setting-title">早间汇总</div>
+            <div className="hint">今天有几件事，客户端本地生成，断网也发</div>
+          </div>
+          <div className="inline">
+            <input
+              className="control time"
+              type="time"
+              value={state.settings.digestMorning.time}
+              onChange={(e) =>
+                updateSettings({ digestMorning: { ...state.settings.digestMorning, time: e.target.value } })
+              }
+            />
+            <label className="switch">
+              <input
+                type="checkbox"
+                checked={state.settings.digestMorning.enabled}
+                onChange={(e) =>
+                  updateSettings({ digestMorning: { ...state.settings.digestMorning, enabled: e.target.checked } })
+                }
+              />
+              <span>开启</span>
+            </label>
+          </div>
+        </div>
+        <div className="setting-row">
+          <div>
+            <div className="setting-title">晚间复盘</div>
+            <div className="hint">还有几件没完成</div>
+          </div>
+          <div className="inline">
+            <input
+              className="control time"
+              type="time"
+              value={state.settings.digestEvening.time}
+              onChange={(e) =>
+                updateSettings({ digestEvening: { ...state.settings.digestEvening, time: e.target.value } })
+              }
+            />
+            <label className="switch">
+              <input
+                type="checkbox"
+                checked={state.settings.digestEvening.enabled}
+                onChange={(e) =>
+                  updateSettings({ digestEvening: { ...state.settings.digestEvening, enabled: e.target.checked } })
+                }
+              />
+              <span>开启</span>
+            </label>
+          </div>
+        </div>
+      </section>
+
+      <section>
+        <h3>设备</h3>
+        {state.devices.map((d) => (
+          <div key={d.id} className="setting-row">
+            <div>
+              <div className="setting-title">
+                {d.platform === "android" ? "📱" : "💻"} {d.name}
+              </div>
+              <div className="hint">
+                {d.platform === "android" ? "Android" : "Windows 10"} · 最后同步{" "}
+                {minutesLabel(Math.max(1, Math.round((Date.now() - new Date(d.lastSeenAt).getTime()) / 60000)))}前
+              </div>
+            </div>
+            <button className="ghost sm danger">移除</button>
+          </div>
+        ))}
+      </section>
+
+      <section>
+        <h3>数据</h3>
+        <div className="setting-row">
+          <div>
+            <div className="setting-title">导出</div>
+            <div className="hint">JSON 全量导出，备份用</div>
+          </div>
+          <button className="ghost sm" onClick={exportJson}>
+            导出 JSON
+          </button>
+        </div>
+        <div className="setting-row">
+          <div>
+            <div className="setting-title">演示数据</div>
+            <div className="hint">重置成初始的样子</div>
+          </div>
+          <button className="ghost sm danger" onClick={resetDemo}>
+            重置
+          </button>
+        </div>
+      </section>
+
+      <p className="foot-note">
+        这是界面原型（假数据，存在浏览器里）。接口按 <code>docs/spec/03</code> 的契约来，切换后端时界面不用改。
+      </p>
+    </div>
+  );
+}

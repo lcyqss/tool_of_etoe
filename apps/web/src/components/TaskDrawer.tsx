@@ -1,0 +1,394 @@
+import { useMemo, useState } from "react";
+import type { Priority, Repeat, Task } from "../types";
+import { useStore } from "../store";
+import { nextOccurrence } from "../lib/recurrence";
+import { WEEK_CN, addDays, nowTimeLabel, relativeDay, todayKey } from "../lib/date";
+import { Plus, Trash, X } from "./Icons";
+type RepeatType = "once" | "daily" | "interval" | "weekly" | "monthly";
+
+const REMIND_OPTIONS = [
+  { value: 0, label: "到点" },
+  { value: -5, label: "提前 5 分" },
+  { value: -10, label: "提前 10 分" },
+  { value: -30, label: "提前 30 分" },
+];
+
+function initRepeat(r: Repeat): { type: RepeatType; interval: number; days: number[]; day: number } {
+  if (r.kind === "daily") {
+    return { type: r.interval === 1 ? "daily" : "interval", interval: r.interval, days: [1, 3, 5], day: 1 };
+  }
+  if (r.kind === "weekly") return { type: "weekly", interval: 2, days: r.days, day: 1 };
+  if (r.kind === "monthly") return { type: "monthly", interval: 2, days: [1, 3, 5], day: r.day };
+  return { type: "once", interval: 2, days: [1, 3, 5], day: 1 };
+}
+
+export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void }) {
+  const { state, saveTask, archiveTask, today } = useStore();
+  const isEdit = state.tasks.some((t) => t.id === task.id);
+
+  const init = initRepeat(task.repeat);
+  const [title, setTitle] = useState(task.title);
+  const [projectId, setProjectId] = useState<string | null>(task.projectId);
+  const [date, setDate] = useState(task.startDate);
+  const [allDay, setAllDay] = useState(task.dueTime === null);
+  const [time, setTime] = useState(task.dueTime ?? task.remindAt ?? "09:00");
+  const [rType, setRType] = useState<RepeatType>(init.type);
+  const [interval, setInterval] = useState(init.interval);
+  const [days, setDays] = useState<number[]>(init.days);
+  const [monthDay, setMonthDay] = useState(init.day);
+  const [offsets, setOffsets] = useState<number[]>(task.remindOffsets);
+  const [remindMax, setRemindMax] = useState(task.remindMax);
+  const [priority, setPriority] = useState<Priority>(task.priority);
+  const [tags, setTags] = useState<string[]>(task.tags);
+  const [tagText, setTagText] = useState("");
+  const [notes, setNotes] = useState(task.notes ?? "");
+  const [fromToday, setFromToday] = useState(true);
+  const [error, setError] = useState("");
+  const [confirmDel, setConfirmDel] = useState(false);
+
+  const repeat: Repeat = useMemo(() => {
+    switch (rType) {
+      case "daily":
+        return { kind: "daily", interval: 1 };
+      case "interval":
+        return { kind: "daily", interval: Math.max(1, interval) };
+      case "weekly":
+        return { kind: "weekly", days: days.length ? days : [1] };
+      case "monthly":
+        return { kind: "monthly", day: Math.min(31, Math.max(1, monthDay)) };
+      default:
+        return { kind: "once" };
+    }
+  }, [rType, interval, days, monthDay]);
+
+  const preview = useMemo(() => {
+    const probe: Task = {
+      ...task,
+      repeat,
+      startDate: date,
+      dueTime: allDay ? null : time,
+      effectiveFrom: fromToday ? today : addDays(today, 1),
+    };
+    if (repeat.kind === "once" && date < today) return "日期已过";
+    const next = nextOccurrence(probe, today);
+    if (!next) return "不会再出现";
+    const clock = probe.dueTime ?? probe.remindAt;
+    const passed = next === today && clock < nowTimeLabel();
+    return `${relativeDay(next, today)} ${clock}${passed ? "（已过）" : ""}`;
+  }, [task, repeat, date, allDay, time, fromToday, today]);
+
+  function addTag() {
+    const v = tagText.trim().replace(/^#/, "");
+    if (!v || tags.includes(v) || tags.length >= 5) return;
+    setTags([...tags, v]);
+    setTagText("");
+  }
+
+  function save() {
+    if (!title.trim()) {
+      setError("先写点什么吧");
+      return;
+    }
+    const next: Task = {
+      ...task,
+      title: title.trim(),
+      projectId,
+      notes,
+      priority,
+      tags,
+      repeat,
+      startDate: date,
+      effectiveFrom: fromToday || !isEdit ? date : addDays(today, 1),
+      dueTime: allDay ? null : time,
+      remindAt: allDay ? time : task.remindAt,
+      remindOffsets: offsets,
+      remindMax,
+      version: task.version + 1,
+      status: "active",
+    };
+    saveTask(next);
+    onClose();
+  }
+
+  function remove() {
+    if (!confirmDel) {
+      setConfirmDel(true);
+      window.setTimeout(() => setConfirmDel(false), 3000);
+      return;
+    }
+    archiveTask(task.id);
+    onClose();
+  }
+
+  return (
+    <div className="drawer-wrap">
+      <div className="drawer-backdrop" onClick={onClose} />
+      <aside className="drawer" role="dialog" aria-label="任务编辑">
+        <header className="drawer-head">
+          <span>{isEdit ? "编辑任务" : "新建任务"}</span>
+          <button className="icon-btn" onClick={onClose} aria-label="关闭">
+            <X size={18} />
+          </button>
+        </header>
+
+        <div className="drawer-body">
+          <input
+            className={`title-input${error ? " has-error" : ""}`}
+            value={title}
+            autoFocus
+            placeholder="要做什么？"
+            maxLength={80}
+            onChange={(e) => {
+              setTitle(e.target.value);
+              setError("");
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.nativeEvent.isComposing) save();
+            }}
+          />
+          {error && <div className="field-error">{error}</div>}
+
+          <div className="field">
+            <label>项目</label>
+            <div className="chips">
+              <button
+                className={`chip${projectId === null ? " on" : ""}`}
+                onClick={() => setProjectId(null)}
+              >
+                收件箱
+              </button>
+              {state.projects.map((p) => (
+                <button
+                  key={p.id}
+                  className={`chip${projectId === p.id ? " on" : ""}`}
+                  onClick={() => setProjectId(p.id)}
+                >
+                  <i className="dot" style={{ background: p.color }} />
+                  {p.name}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="field">
+            <label>日期与时间</label>
+            <div className="inline">
+              <button className="chip" onClick={() => setDate(today)}>
+                今天
+              </button>
+              <button className="chip" onClick={() => setDate(addDays(today, 1))}>
+                明天
+              </button>
+              <input
+                className="control date"
+                type="date"
+                value={date}
+                onChange={(e) => setDate(e.target.value || today)}
+              />
+            </div>
+            <div className="inline mt8">
+              <label className="switch">
+                <input type="checkbox" checked={allDay} onChange={(e) => setAllDay(e.target.checked)} />
+                <span>全天</span>
+              </label>
+              <input
+                className="control time"
+                type="time"
+                value={time}
+                disabled={false}
+                onChange={(e) => setTime(e.target.value || "09:00")}
+              />
+              <span className="hint">{allDay ? "全天任务在这个时刻提醒" : "到点提醒"}</span>
+            </div>
+          </div>
+
+          <div className="field">
+            <label>循环</label>
+            <div className="seg">
+              {(
+                [
+                  ["once", "不循环"],
+                  ["daily", "每天"],
+                  ["interval", "每 N 天"],
+                  ["weekly", "每周"],
+                  ["monthly", "每月"],
+                ] as [RepeatType, string][]
+              ).map(([k, label]) => (
+                <button key={k} className={rType === k ? "on" : ""} onClick={() => setRType(k)}>
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            {rType === "interval" && (
+              <div className="inline mt8">
+                <span className="hint">每</span>
+                <div className="stepper">
+                  <button onClick={() => setInterval(Math.max(2, interval - 1))}>−</button>
+                  <span>{interval}</span>
+                  <button onClick={() => setInterval(Math.min(30, interval + 1))}>+</button>
+                </div>
+                <span className="hint">天（从 {date} 起算）</span>
+              </div>
+            )}
+
+            {rType === "weekly" && (
+              <div className="inline mt8">
+                {[1, 2, 3, 4, 5, 6, 7].map((d) => (
+                  <button
+                    key={d}
+                    className={`day${days.includes(d) ? " on" : ""}`}
+                    onClick={() =>
+                      setDays((cur) => (cur.includes(d) ? cur.filter((x) => x !== d) : [...cur, d]))
+                    }
+                  >
+                    {WEEK_CN[d % 7]}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {rType === "monthly" && (
+              <div className="inline mt8">
+                <span className="hint">每月</span>
+                <div className="stepper">
+                  <button onClick={() => setMonthDay(Math.max(1, monthDay - 1))}>−</button>
+                  <span>{monthDay}</span>
+                  <button onClick={() => setMonthDay(Math.min(31, monthDay + 1))}>+</button>
+                </div>
+                <span className="hint">号（31 号在小月自动落到月末）</span>
+              </div>
+            )}
+          </div>
+
+          <div className="field">
+            <label>提醒</label>
+            <div className="chips">
+              <button
+                className={`chip${offsets.length === 0 ? " on" : ""}`}
+                onClick={() => setOffsets([])}
+              >
+                不提醒
+              </button>
+              {REMIND_OPTIONS.map((o) => (
+                <button
+                  key={o.value}
+                  className={`chip${offsets.includes(o.value) ? " on" : ""}`}
+                  onClick={() =>
+                    setOffsets((cur) =>
+                      cur.includes(o.value) ? cur.filter((x) => x !== o.value) : [...cur, o.value].sort((a, b) => a - b),
+                    )
+                  }
+                >
+                  {o.label}
+                </button>
+              ))}
+            </div>
+            {offsets.length > 0 && (
+              <div className="inline mt8">
+                <span className="hint">每天最多响</span>
+                <div className="stepper">
+                  <button onClick={() => setRemindMax(Math.max(1, remindMax - 1))}>−</button>
+                  <span>{remindMax}</span>
+                  <button onClick={() => setRemindMax(Math.min(5, remindMax + 1))}>+</button>
+                </div>
+                <span className="hint">次（含逾期催办）</span>
+              </div>
+            )}
+          </div>
+
+          <div className="field">
+            <label>优先级</label>
+            <div className="seg">
+              {(
+                [
+                  [0, "低"],
+                  [1, "普通"],
+                  [2, "高"],
+                ] as [Priority, string][]
+              ).map(([v, label]) => (
+                <button key={v} className={priority === v ? "on" : ""} onClick={() => setPriority(v)}>
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="field">
+            <label>标签</label>
+            <div className="chips">
+              {tags.map((t) => (
+                <span key={t} className="chip on">
+                  #{t}
+                  <button className="chip-x" onClick={() => setTags(tags.filter((x) => x !== t))}>
+                    <X size={11} />
+                  </button>
+                </span>
+              ))}
+              {tags.length < 5 && (
+                <input
+                  className="tag-input"
+                  placeholder="回车添加"
+                  value={tagText}
+                  maxLength={12}
+                  onChange={(e) => setTagText(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                      e.preventDefault();
+                      addTag();
+                    }
+                  }}
+                />
+              )}
+            </div>
+          </div>
+
+          <div className="field">
+            <label>备注</label>
+            <textarea
+              className="control"
+              rows={3}
+              value={notes}
+              maxLength={2000}
+              onChange={(e) => setNotes(e.target.value)}
+              placeholder="可选"
+            />
+          </div>
+
+          {isEdit && (
+            <div className="field">
+              <label>改动生效</label>
+              <div className="seg">
+                <button className={fromToday ? "on" : ""} onClick={() => setFromToday(true)}>
+                  从今天
+                </button>
+                <button className={!fromToday ? "on" : ""} onClick={() => setFromToday(false)}>
+                  从明天
+                </button>
+              </div>
+              <div className="hint mt6">改时间或循环规则时，决定今天这条按不按新规则走。</div>
+            </div>
+          )}
+        </div>
+
+        <footer className="drawer-foot">
+          <div className="next-preview">
+            下次
+            <strong>{preview}</strong>
+          </div>
+          <div className="foot-actions">
+            {isEdit && (
+              <button className={`ghost danger${confirmDel ? " armed" : ""}`} onClick={remove}>
+                <Trash size={14} />
+                {confirmDel ? "确认删除？" : "删除"}
+              </button>
+            )}
+            <button className="primary" onClick={save}>
+              保存
+            </button>
+          </div>
+        </footer>
+      </aside>
+    </div>
+  );
+}
