@@ -39,6 +39,14 @@ public final class EtStore {
         prefs(c).edit().putString(KEY_PLAN, plan).apply();
     }
 
+    public static String today(Context c) {
+        return prefs(c).getString("today", "");
+    }
+
+    public static void saveToday(Context c, String json) {
+        prefs(c).edit().putString("today", json).apply();
+    }
+
     public static java.util.Set<String> alarmIds(Context c) {
         java.util.Set<String> def = new java.util.HashSet<>();
         return new java.util.HashSet<>(prefs(c).getStringSet(KEY_IDS, def));

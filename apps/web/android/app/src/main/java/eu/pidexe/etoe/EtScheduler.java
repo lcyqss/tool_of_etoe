@@ -29,7 +29,14 @@ public final class EtScheduler {
         String json = EtApi.get(c, "/plan");
         EtStore.savePlan(c, json);
         int n = scheduleFromJson(c, json);
+        // 顺带缓存今日清单给小部件用；这个失败不影响闹钟
+        try {
+            EtStore.saveToday(c, EtApi.get(c, "/instances"));
+        } catch (Exception ignored) {}
         EtStore.markSync(c, true, null);
+        try {
+            EtWidgetProvider.refresh(c);
+        } catch (Exception ignored) {}
         return n;
     }
 
