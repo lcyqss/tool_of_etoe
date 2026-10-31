@@ -7,7 +7,7 @@ import { TaskDrawer } from "./components/TaskDrawer";
 import { QuickAdd } from "./components/QuickAdd";
 import { NotifyPreview } from "./components/NotifyPreview";
 import { Toast } from "./components/Toast";
-import { Bell, Calendar, Chevron, Gear, Inbox, Menu, Phone, Plus, Search, X } from "./components/Icons";
+import { Calendar, Chevron, Gear, Inbox, Menu, Plus, Search, X } from "./components/Icons";
 import { AuthScreen, BootScreen, ErrorScreen } from "./components/Auth";
 import { NativePanel } from "./components/NativePanel";
 import { ProjectDialog } from "./components/ProjectDialog";
@@ -178,14 +178,6 @@ function Shell() {
                 onKeyDown={(e) => e.key === "Escape" && setQuery("")}
               />
             </div>
-            <button className="ghost" onClick={() => setPhoneOpen(true)} title="看手机端">
-              <Phone size={15} />
-              手机
-            </button>
-            <button className="ghost" onClick={() => setNotifyOpen(true)} title="通知预览">
-              <Bell size={15} />
-              通知
-            </button>
             <button className="primary" onClick={() => setEditing(emptyTask())}>
               <Plus size={15} />
               新建
