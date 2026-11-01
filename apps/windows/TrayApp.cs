@@ -168,6 +168,13 @@ public sealed class TrayApp : ApplicationContext
             {
                 _state.ServerSyncMinutes = plan.Client.SyncMinutes;
             }
+            // 网页端设的免打扰是"用户设置"，默认以它为准；本地勾了自定义才不管
+            if (_state.UseServerQuiet && plan.Client?.QuietHours is { } quiet)
+            {
+                _state.QuietEnabled = quiet.Enabled;
+                _state.QuietFrom = quiet.From;
+                _state.QuietTo = quiet.To;
+            }
             _state.LastSync = DateTimeOffset.Now;
             _state.Save();
             _retryCount = 0;

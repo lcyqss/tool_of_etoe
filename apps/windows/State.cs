@@ -58,6 +58,22 @@ public sealed class PlanClient
 {
     [JsonPropertyName("syncMinutes")]
     public int SyncMinutes { get; set; } = 15;
+
+    /// <summary>服务端（网页设置里）的免打扰时段</summary>
+    [JsonPropertyName("quietHours")]
+    public QuietHours? QuietHours { get; set; }
+}
+
+public sealed class QuietHours
+{
+    [JsonPropertyName("enabled")]
+    public bool Enabled { get; set; } = true;
+
+    [JsonPropertyName("from")]
+    public string From { get; set; } = "23:00";
+
+    [JsonPropertyName("to")]
+    public string To { get; set; } = "07:30";
 }
 
 /// <summary>本地状态：登录信息 + 提醒计划 + 已经弹过的提醒</summary>
@@ -85,7 +101,8 @@ public sealed class AppState
     /// <summary>是否弹 Toast</summary>
     public bool Notify { get; set; } = true;
 
-    /// <summary>免打扰：这段时间内不弹，过了再说</summary>
+    /// <summary>免打扰：默认跟随网页设置，下面三个字段是本地缓存或自定义值</summary>
+    public bool UseServerQuiet { get; set; } = true;
     public bool QuietEnabled { get; set; } = true;
     public string QuietFrom { get; set; } = "23:00";
     public string QuietTo { get; set; } = "07:30";

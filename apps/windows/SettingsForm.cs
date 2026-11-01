@@ -19,6 +19,7 @@ public sealed class SettingsForm : Form
 
     private readonly CheckBox _notify = new() { Text = "弹窗提醒", AutoSize = true, Checked = true };
     private readonly CheckBox _quiet = new() { Text = "免打扰", AutoSize = true, Checked = true };
+    private readonly CheckBox _quietFollow = new() { Text = "跟随网页设置", AutoSize = true, Checked = true };
     private readonly DateTimePicker _quietFrom = TimePicker();
     private readonly DateTimePicker _quietTo = TimePicker();
 
@@ -38,7 +39,7 @@ public sealed class SettingsForm : Form
         StartPosition = FormStartPosition.CenterScreen;
         MaximizeBox = false;
         MinimizeBox = false;
-        ClientSize = new Size(460, 700);
+        ClientSize = new Size(460, 745);
         Font = new Font("Microsoft YaHei UI", 9F);
         BackColor = Color.FromArgb(0xFB, 0xFA, 0xF7);
 
@@ -50,13 +51,19 @@ public sealed class SettingsForm : Form
         _quiet.Checked = state.QuietEnabled;
         _quietFrom.Value = ParseTime(state.QuietFrom);
         _quietTo.Value = ParseTime(state.QuietTo);
-        _quietFrom.Enabled = _quiet.Checked;
-        _quietTo.Enabled = _quiet.Checked;
-        _quiet.CheckedChanged += (_, _) =>
+        _quietFollow.Checked = state.UseServerQuiet;
+
+        void SyncQuietEnabled()
         {
-            _quietFrom.Enabled = _quiet.Checked;
-            _quietTo.Enabled = _quiet.Checked;
-        };
+            var editable = !_quietFollow.Checked;
+            _quiet.Enabled = editable;
+            _quietFrom.Enabled = editable && _quiet.Checked;
+            _quietTo.Enabled = editable && _quiet.Checked;
+        }
+
+        _quiet.CheckedChanged += (_, _) => SyncQuietEnabled();
+        _quietFollow.CheckedChanged += (_, _) => SyncQuietEnabled();
+        SyncQuietEnabled();
 
         _syncEvery.Items.AddRange(new object[] { "5 分钟", "10 分钟", "15 分钟", "30 分钟", "60 分钟" });
         _syncEvery.SelectedIndex = state.SyncMinutes switch { 5 => 0, 10 => 1, 30 => 3, 60 => 4, _ => 2 };
@@ -117,6 +124,9 @@ public sealed class SettingsForm : Form
         // ---------- 提醒 ----------
         Section(table, "提醒");
         Row(table, "", _notify);
+
+        Row(table, "", _quietFollow);
+        Hint(table, "网页「设置 → 免打扰」是账号级设置；取消勾选才用下面的自定义时段");
 
         var quietRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 3, 0, 3) };
         quietRow.Controls.Add(_quiet);
@@ -190,9 +200,14 @@ public sealed class SettingsForm : Form
     public void Apply()
     {
         _state.Notify = _notify.Checked;
-        _state.QuietEnabled = _quiet.Checked;
-        _state.QuietFrom = _quietFrom.Value.ToString("HH:mm");
-        _state.QuietTo = _quietTo.Value.ToString("HH:mm");
+        _state.UseServerQuiet = _quietFollow.Checked;
+        // 跟随服务端时不写回本地时段，免得下次同步前用旧值判断
+        if (!_quietFollow.Checked)
+        {
+            _state.QuietEnabled = _quiet.Checked;
+            _state.QuietFrom = _quietFrom.Value.ToString("HH:mm");
+            _state.QuietTo = _quietTo.Value.ToString("HH:mm");
+        }
         _state.UseServerSync = _followServer.Checked;
         _state.SyncMinutes = _syncEvery.SelectedIndex switch { 0 => 5, 1 => 10, 3 => 30, 4 => 60, _ => 15 };
         _state.Save();
