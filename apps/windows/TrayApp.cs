@@ -345,17 +345,20 @@ public sealed class TrayApp : ApplicationContext
 
         foreach (var item in _state.Items)
         {
-            // 被推迟过的：到点提醒一次。以前这里是直接 continue，
-            // 结果点了「10 分钟后」就再也不会响
+            // 被推迟过的：推迟时刻再响一次（用户主动要的，不占提醒额度）
+            var snoozeAt = DateTimeOffset.MinValue;
             if (item.SnoozeUntil is DateTimeOffset until)
             {
-                if (until > now) continue;
-                if (until < now.AddHours(-6)) continue;
-                var snoozeKey = $"snooze:{item.InstanceId}:{until:yyyyMMddHHmm}";
-                if (_state.Fired.Contains(snoozeKey)) continue;
-                _state.Fired.Add(snoozeKey);
-                due.Add((item, 0, false));
-                continue;
+                snoozeAt = until;
+                if (until <= now && until >= now.AddHours(-6))
+                {
+                    var snoozeKey = $"snooze:{item.InstanceId}:{until:yyyyMMddHHmm}";
+                    if (!_state.Fired.Contains(snoozeKey))
+                    {
+                        _state.Fired.Add(snoozeKey);
+                        due.Add((item, 0, false));
+                    }
+                }
             }
             // 「每天最多响 N 次」在这里生效：只取前 N 个提前量，且已经响过的要扣掉
             var remaining = Math.Max(0, item.RemindMax - item.RemindCount);
@@ -364,6 +367,8 @@ public sealed class TrayApp : ApplicationContext
             {
                 var offset = offsets[idx];
                 var at = item.DueAt.AddMinutes(offset);
+                // 比推迟时刻还早的提醒已经被这次推迟取代了
+                if (snoozeAt != DateTimeOffset.MinValue && at <= snoozeAt) continue;
                 if (at > now) continue;
                 if (at < now.AddHours(-6)) continue; // 太旧的不补发
                 var key = $"{item.InstanceId}:{offset}:{at:yyyyMMddHHmm}";

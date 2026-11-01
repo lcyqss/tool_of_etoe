@@ -19,8 +19,10 @@ public class EtFireReceiver extends BroadcastReceiver {
         int id = (int) ((instanceId * 131 + 1440) % 2_000_000_000L) + 1;
         EtNotify.show(context, id, instanceId, title, body, last);
 
-        // 记一次"已提醒"，服务端据此判断今天还剩几次
-        if (instanceId > 0) {
+        // 记一次"已提醒"，服务端据此判断今天还剩几次。
+        // 推迟后的那次提醒是用户主动要的，不走这个额度
+        final boolean report = intent.getBooleanExtra("report", true);
+        if (instanceId > 0 && report) {
             final Context app = context.getApplicationContext();
             new Thread(
                 () -> {

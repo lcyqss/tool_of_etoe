@@ -21,6 +21,8 @@ import org.json.JSONObject;
 public final class EtScheduler {
     public static final String ACTION_FIRE = "eu.pidexe.etoe.action.FIRE";
     private static final long HORIZON_MS = 3L * 24 * 3600 * 1000;
+    /** 推迟提醒用的通知 id 槽位，避开 offsets（分钟数） */
+    private static final int SNOOZE_SLOT = 9000;
 
     private EtScheduler() {}
 
@@ -62,7 +64,7 @@ public final class EtScheduler {
         if (am == null) return;
         for (String s : EtStore.alarmIds(c)) {
             try {
-                am.cancel(fireIntent(c, Integer.parseInt(s), 0, "", "", false));
+                am.cancel(fireIntent(c, Integer.parseInt(s), 0, "", "", false, false));
             } catch (Exception ignored) {}
         }
         EtStore.saveAlarmIds(c, new HashSet<String>());
@@ -103,16 +105,18 @@ public final class EtScheduler {
             String repeat = item.optString("repeatLabel", "");
             String body = project.isEmpty() ? repeat : (repeat.isEmpty() ? project : project + " · " + repeat);
 
-            // 被推迟过的条目：按 snoozeUntil 再响一次，否则"10 分钟后"就再也不会提醒
+            // 被推迟过的条目：推迟时刻再响一次
+            long snoozeAt = 0;
             if (!item.isNull("snoozeUntil")) {
-                long until = parseIso(item.optString("snoozeUntil", ""));
-                if (until > now + 5_000 && until <= horizon) {
-                    int id = notificationId(instanceId, 0);
+                snoozeAt = parseIso(item.optString("snoozeUntil", ""));
+                if (snoozeAt > now + 5_000 && snoozeAt <= horizon) {
+                    // 用和 offsets 不同的通知 id，免得两个闹钟互相覆盖
+                    int id = notificationId(instanceId, SNOOZE_SLOT);
                     ids.add(String.valueOf(id));
-                    scheduleOne(am, c, id, until, instanceId, title, body.isEmpty() ? "推迟后的提醒" : body, false);
+                    // 推迟是用户主动要的，不占「每天最多响 N 次」的额度
+                    scheduleOne(am, c, id, snoozeAt, instanceId, title, body.isEmpty() ? "推迟后的提醒" : body, false, false);
                     count++;
                 }
-                continue;
             }
             if (due <= 0) continue;
 
@@ -132,11 +136,13 @@ public final class EtScheduler {
                 int offset = sorted.get(j);
                 long at = due + offset * 60_000L;
                 if (at <= now + 5_000 || at > horizon) continue;
+                // 比推迟时刻还早的那些已经被这次推迟取代了
+                if (snoozeAt > 0 && at <= snoozeAt) continue;
 
                 int id = notificationId(instanceId, offset);
                 String text = offset == 0 ? title : (-offset) + " 分钟后：" + title;
                 ids.add(String.valueOf(id));
-                scheduleOne(am, c, id, at, instanceId, text, body, j == remaining - 1);
+                scheduleOne(am, c, id, at, instanceId, text, body, j == remaining - 1, true);
                 count++;
             }
         }
@@ -148,7 +154,13 @@ public final class EtScheduler {
     private static void scheduleOne(
         AlarmManager am, Context c, int id, long at, long instanceId, String title, String body, boolean last
     ) {
-        PendingIntent pi = fireIntent(c, id, instanceId, title, body, last);
+        scheduleOne(am, c, id, at, instanceId, title, body, last, true);
+    }
+
+    private static void scheduleOne(
+        AlarmManager am, Context c, int id, long at, long instanceId, String title, String body, boolean last, boolean report
+    ) {
+        PendingIntent pi = fireIntent(c, id, instanceId, title, body, last, report);
         Intent showIntent = new Intent(c, MainActivity.class);
         PendingIntent showPi = PendingIntent.getActivity(
             c, id, showIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
@@ -179,7 +191,7 @@ public final class EtScheduler {
         AlarmManager am = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
         if (am == null) return;
         long at = System.currentTimeMillis() + seconds * 1000L;
-        PendingIntent pi = fireIntent(c, 990001, 0, "提醒测试成功", "这条能弹，说明闹钟和通知都通", false);
+        PendingIntent pi = fireIntent(c, 990001, 0, "提醒测试成功", "这条能弹，说明闹钟和通知都通", false, false);
         try {
             am.setAlarmClock(new AlarmManager.AlarmClockInfo(at, null), pi);
         } catch (SecurityException e) {
@@ -187,12 +199,13 @@ public final class EtScheduler {
         }
     }
 
-    private static PendingIntent fireIntent(Context c, int id, long instanceId, String title, String body, boolean last) {
+    private static PendingIntent fireIntent(Context c, int id, long instanceId, String title, String body, boolean last, boolean report) {
         Intent i = new Intent(c, EtFireReceiver.class).setAction(ACTION_FIRE);
         i.putExtra("instanceId", instanceId);
         i.putExtra("title", title);
         i.putExtra("body", body);
         i.putExtra("last", last);
+        i.putExtra("report", report);
         return PendingIntent.getBroadcast(
             c, id, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
