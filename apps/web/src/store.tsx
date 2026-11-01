@@ -80,7 +80,17 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [me, setMe] = useState<{ username: string; role: "admin" | "member" } | null>(null);
   const [syncMinutes, setSyncMinutes] = useState(15);
   const timer = useRef<number | undefined>(undefined);
-  const today = todayKey();
+  // 页面开着过夜时，"今天"要跟着变；否则第二天醒来还显示昨天的日期
+  const [dayKey, setDayKey] = useState(() => todayKey());
+  const today = dayKey;
+
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      const k = todayKey();
+      setDayKey((prev) => (prev === k ? prev : k));
+    }, 30_000);
+    return () => window.clearInterval(id);
+  }, []);
 
   const notify = useCallback((msg: string, action?: ToastState["action"]) => {
     setToast({ msg, action });

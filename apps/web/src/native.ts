@@ -55,7 +55,12 @@ async function apiPost<T>(path: string, body: string): Promise<T> {
 
 /** 设备登录：拿长期令牌，之后所有请求走 Bearer */
 export async function nativeLogin(server: string, username: string, password: string): Promise<void> {
-  const base = server.trim().replace(/\/+$/, "");
+  // 归一化：用户可能把 ".../api/v1" 整段粘进来，直接拼会 404
+  const base = server
+    .trim()
+    .replace(/\/+$/, "")
+    .replace(/\/api\/v1$/i, "")
+    .replace(/\/api$/i, "");
   const res = await fetch(`${base}/api/v1/auth/login`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },

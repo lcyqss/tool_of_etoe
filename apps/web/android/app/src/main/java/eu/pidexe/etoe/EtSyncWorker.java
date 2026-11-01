@@ -34,6 +34,9 @@ public class EtSyncWorker extends Worker {
             return Result.success();
         } catch (Exception e) {
             EtStore.markSync(getApplicationContext(), false, e.getMessage());
+            // 账号被停用（403）重试也没用，别每 15 分钟白跑一趟
+            String msg = e.getMessage();
+            if (msg != null && msg.startsWith("HTTP 403")) return Result.success();
             return Result.retry();
         }
     }
