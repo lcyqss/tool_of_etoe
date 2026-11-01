@@ -18,27 +18,11 @@ export function materialize(user: UserRow): number {
     .prepare("SELECT * FROM task WHERE user_id = ? AND status = 'active'")
     .all(user.id) as unknown as TaskRow[];
 
-  const desired = new Map<string, { task: TaskRow; date: string }>();
-  for (const task of tasks) {
-    // 一次性任务只有一天，而且可能已经过期很久——不能被生成窗口排除掉，
-    // 否则"9 天前该交的周报"会直接从界面上消失。
-    if (task.kind === "once") {
-      const date = task.start_date;
-      if (date <= to && diffDays(date, today) <= 365 && occursOn(task, date)) {
-        desired.set(`${task.id}@${date}`, { task, date });
-      }
-      continue;
-    }
-    for (let d = from; d <= to; d = addDays(d, 1)) {
-      if (occursOn(task, d)) desired.set(`${task.id}@${d}`, { task, date: d });
-    }
-  }
-
   // 取窗口内所有状态的实例：完成/跳过的也占着 (task_id, due_date) 唯一键，
   // 如果只查 pending，就会每轮都尝试插入、被 IGNORE 掉、却仍算作"有变更"
   const allRows = db
     .prepare(
-      `SELECT id, task_id, due_date, due_at, status, is_overridden
+      `SELECT id, task_id, due_date, due_at, status, is_overridden, moved_from
          FROM task_instance
         WHERE user_id = ? AND due_date BETWEEN ? AND ?`,
     )
@@ -49,7 +33,31 @@ export function materialize(user: UserRow): number {
     due_at: string;
     status: string;
     is_overridden: number;
+    moved_from: string | null;
   }[];
+
+  // 被顺延走的那些日期，不要再补一条新的出来
+  const consumed = new Set(
+    allRows.filter((r) => r.moved_from).map((r) => `${r.task_id}@${r.moved_from}`),
+  );
+
+  const desired = new Map<string, { task: TaskRow; date: string }>();
+  for (const task of tasks) {
+    // 一次性任务只有一天，而且可能已经过期很久——不能被生成窗口排除掉，
+    // 否则"9 天前该交的周报"会直接从界面上消失。
+    if (task.kind === "once") {
+      const date = task.start_date;
+      if (date <= to && diffDays(date, today) <= 365 && occursOn(task, date) && !consumed.has(`${task.id}@${date}`)) {
+        desired.set(`${task.id}@${date}`, { task, date });
+      }
+      continue;
+    }
+    for (let d = from; d <= to; d = addDays(d, 1)) {
+      if (occursOn(task, d) && !consumed.has(`${task.id}@${d}`)) {
+        desired.set(`${task.id}@${d}`, { task, date: d });
+      }
+    }
+  }
 
   const existingKeys = new Set(allRows.map((r) => `${r.task_id}@${r.due_date}`));
   const pending = allRows.filter((r) => r.status === "pending");

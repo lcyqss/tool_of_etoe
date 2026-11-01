@@ -17,7 +17,7 @@ import { ProjectDialog } from "./components/ProjectDialog";
 import { isNative } from "./native";
 import { bucketToday, nextOccurrence, remindLabel, repeatLabel } from "./lib/recurrence";
 import { api, getBase } from "./lib/api";
-import { atTime, dateLabel, diffDays, minutesLabel, relativeDay, todayKey } from "./lib/date";
+import { atTime, clockOf, dateLabel, diffDays, minutesLabel, relativeDay, todayKey } from "./lib/date";
 
 type View =
   | { kind: "today" }
@@ -579,7 +579,7 @@ function TaskList({
         (t.notes ?? "").toLowerCase().includes(q),
     );
 
-    const pend: { task: Task; next: string | null }[] = [];
+    const pend: { task: Task; next: string | null; inst?: Instance }[] = [];
     const fin: { task: Task; inst: Instance }[] = [];
 
     for (const t of filtered) {
@@ -587,7 +587,10 @@ function TaskList({
       if (t.repeat.kind === "once" && inst && (inst.status === "done" || inst.status === "skipped")) {
         fin.push({ task: t, inst });
       } else {
-        pend.push({ task: t, next: nextOccurrence(t, today) });
+        const next = nextOccurrence(t, today);
+        // 找这条任务"下一次"的实例，用来显示确切时刻
+        const nextInst = next ? state.instances.find((i) => i.taskId === t.id && i.dueDate === next) : undefined;
+        pend.push({ task: t, next, inst: nextInst });
       }
     }
 
@@ -622,6 +625,9 @@ function TaskList({
     const finished = !!inst;
     const checklistDone = task.checklist.filter((c) => c.done).length;
     const remind = task.remindOffsets.length > 0;
+    // 没设具体时间的任务也显示实例时刻，避免"只有今天"看不出什么时候
+    const clock = task.dueTime ?? clockOf(inst?.dueAt ?? null);
+    const snoozed = !!inst?.snoozeUntil && new Date(inst.snoozeUntil).getTime() > Date.now();
 
     return (
       <button key={task.id} className={`line${finished ? " is-done" : ""}`} onClick={() => onOpen(task)}>
@@ -636,7 +642,8 @@ function TaskList({
           <span className="line-meta">
             {project && <span>{project.name}</span>}
             <span>{repeatLabel(task.repeat)}</span>
-            {task.dueTime && <span className="num">{task.dueTime}</span>}
+            {clock && <span className="num">{clock}</span>}
+            {snoozed && <span className="tag">推迟到 {clockOf(inst?.snoozeUntil ?? null)}</span>}
             {task.tags.slice(0, 3).map((t) => (
               <span key={t}>#{t}</span>
             ))}
@@ -657,7 +664,7 @@ function TaskList({
               完成 {inst?.doneAt ? new Date(inst.doneAt).toLocaleTimeString("zh-CN", { hour12: false, hour: "2-digit", minute: "2-digit" }) : ""}
             </span>
           ) : next ? (
-            <span className="next">{`${relativeDay(next, today)}${task.dueTime ? " " + task.dueTime : ""}`}</span>
+            <span className="next">{`${relativeDay(next, today)}${clock ? " " + clock : ""}`}</span>
           ) : (
             <span className="next muted">不出现</span>
           )}

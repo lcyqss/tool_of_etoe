@@ -84,3 +84,13 @@ export function atTime(dateKeyStr: string, hhmm: string): string {
   d.setHours(h, m, 0, 0);
   return d.toISOString();
 }
+
+/** ISO 字符串 → 本地 HH:mm */
+export function clockOf(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const hh = String(d.getHours()).padStart(2, "0");
+  const mm = String(d.getMinutes()).padStart(2, "0");
+  return `${hh}:${mm}`;
+}

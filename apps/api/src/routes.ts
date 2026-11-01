@@ -874,8 +874,11 @@ export async function registerRoutes(app: FastifyInstance) {
       : zonedToUtc(dueDate, clock, user.timezone);
 
     db.prepare(
-      "UPDATE task_instance SET due_date = ?, due_at = ?, is_overridden = 1, prompted_at = ? WHERE id = ?",
-    ).run(dueDate, dueAt, nowIso(), id);
+      `UPDATE task_instance
+          SET due_date = ?, due_at = ?, is_overridden = 1, prompted_at = ?,
+              moved_from = COALESCE(moved_from, ?)
+        WHERE id = ?`,
+    ).run(dueDate, dueAt, nowIso(), inst.due_date, id);
     bumpPlan();
     return instanceOut(instanceById(id, user.id)!);
   });

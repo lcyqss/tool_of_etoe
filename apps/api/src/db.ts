@@ -31,6 +31,12 @@ function migrate(): void {
   if (admins === 0) {
     db.exec("UPDATE user SET role = 'admin' WHERE id = (SELECT MIN(id) FROM user)");
   }
+
+  // 顺延过的实例要记住"原来在哪一天"，否则补齐实例时会把它又生成一遍
+  const instCols = db.prepare("PRAGMA table_info(task_instance)").all() as unknown as { name: string }[];
+  if (!instCols.some((c) => c.name === "moved_from")) {
+    db.exec("ALTER TABLE task_instance ADD COLUMN moved_from TEXT");
+  }
 }
 
 migrate();

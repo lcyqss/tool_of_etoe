@@ -1,7 +1,7 @@
 import type { Row } from "../types";
 import { useStore } from "../store";
 import { isOverdue, repeatLabel } from "../lib/recurrence";
-import { diffDays, minutesLabel, nowMinutes, relativeDay, toMinutes, todayKey } from "../lib/date";
+import { clockOf, diffDays, minutesLabel, nowMinutes, relativeDay, toMinutes, todayKey } from "../lib/date";
 import { Bell, Check, Dots } from "./Icons";
 
 function overdueText(row: Row): string {
@@ -23,6 +23,11 @@ export function TaskRow({ row, onOpen, compact }: { row: Row; onOpen: () => void
   const overdue = isOverdue(row);
   const checklistDone = task.checklist.filter((c) => c.done).length;
   const remindersLeft = Math.max(0, task.remindMax - inst.remindCount);
+  // 没有设置具体时间的任务，也用实例的真实时刻（全天任务 = 提醒时刻），
+  // 否则列表里只有"今天"，看不出什么时候该做
+  const clock = task.dueTime ?? clockOf(inst.dueAt);
+  const snoozeUntil = inst.snoozeUntil ? new Date(inst.snoozeUntil) : null;
+  const snoozed = snoozeUntil !== null && snoozeUntil.getTime() > Date.now();
 
   return (
     <div className={`row${done ? " is-done" : ""}${skipped ? " is-skipped" : ""}${overdue ? " is-overdue" : ""}`}>
@@ -51,7 +56,10 @@ export function TaskRow({ row, onOpen, compact }: { row: Row; onOpen: () => void
           {inst.dueDate !== today && !done && (
             <span className={overdue ? "warn" : ""}>{relativeDay(inst.dueDate, today)}</span>
           )}
-          {task.dueTime && <span className={overdue ? "warn" : "num"}>{task.dueTime}</span>}
+          {clock && <span className={overdue ? "warn" : "num"}>{clock}</span>}
+          {snoozed && clock !== "" && (
+            <span className="tag">推迟到 {clockOf(snoozeUntil!.toISOString())}</span>
+          )}
           {task.repeat.kind !== "once" && <span>{repeatLabel(task.repeat)}</span>}
           {task.tags.slice(0, 2).map((t) => (
             <span key={t} className="tag">
