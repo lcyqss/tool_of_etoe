@@ -406,7 +406,9 @@ public sealed class TrayApp : ApplicationContext
                 var key = $"{item.InstanceId}:{offset}:{at:yyyyMMddHHmm}";
                 if (_state.Fired.Contains(key)) continue;
                 _state.Fired.Add(key);
-                due.Add((item, offset, idx == offsets.Count - 1));
+                // 「最后一次」看的是每日提醒额度，不是提前量个数：只设了「到点」时额度还剩 2 次，不该标成最后一次
+                var isLastAllowed = item.RemindCount + 1 >= item.RemindMax;
+                due.Add((item, offset, isLastAllowed));
                 _ = ReportRemindedAsync(item.InstanceId);
             }
         }
@@ -455,8 +457,10 @@ public sealed class TrayApp : ApplicationContext
             )
             .AddButton(
                 new ToastButton()
-                    .SetContent(last || item.SnoozeCount >= 3 ? "改到明天" : "10 分钟后")
-                    .AddArgument("action", last || item.SnoozeCount >= 3 ? "tomorrow" : "snooze")
+                    // 只有推迟次数用完了才换成「改到明天」；
+                    // "今天最后一次自动提醒"不该影响这个按钮
+                    .SetContent(item.SnoozeCount >= 3 ? "改到明天" : "10 分钟后")
+                    .AddArgument("action", item.SnoozeCount >= 3 ? "tomorrow" : "snooze")
                     .AddArgument("id", item.InstanceId.ToString())
             )
             .GetToastContent();

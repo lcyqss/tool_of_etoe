@@ -152,7 +152,9 @@ public final class EtScheduler {
                 int id = notificationId(instanceId, offset);
                 String text = offset == 0 ? title : (-offset) + " 分钟后：" + title;
                 ids.add(String.valueOf(id));
-                scheduleOne(am, c, id, at, instanceId, text, body, j == remaining - 1, true, canSnooze);
+                // 「最后一次」按每日提醒额度算，不是按提前量个数
+                boolean isLast = (remindCount + j + 1) >= remindMax;
+                scheduleOne(am, c, id, at, instanceId, text, body, isLast, true, canSnooze);
                 count++;
             }
         }

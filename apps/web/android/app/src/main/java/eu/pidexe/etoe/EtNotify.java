@@ -56,7 +56,8 @@ public final class EtNotify {
      */
     public static void show(Context c, int id, long instanceId, String title, String body, boolean last, boolean canSnooze) {
         ensureChannel(c);
-        boolean tomorrow = last || !canSnooze;
+        // 只有推迟次数用完才换按钮；"今天最后一次自动提醒"不影响
+        boolean tomorrow = !canSnooze;
 
         Intent open = new Intent(c, MainActivity.class);
         open.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
