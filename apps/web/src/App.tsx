@@ -526,7 +526,10 @@ function TodayView({
 }
 
 function PromptCard({ rows }: { rows: Row[] }) {
-  const { postpone, abandon } = useStore();
+  const { postpone, abandon, state, today } = useStore();
+  // 今天的这条已经有了（每天重复的任务），就没必要"顺延到今天"
+  const hasToday = (taskId: number) =>
+    state.instances.some((i) => i.taskId === taskId && i.dueDate === today && i.status === "pending");
   return (
     <section className="prompt-card">
       <div className="prompt-head">这几条已经放了 7 天以上，怎么处理？</div>
@@ -537,9 +540,11 @@ function PromptCard({ rows }: { rows: Row[] }) {
             <span className="hint">逾期 {diffDays(r.inst.dueDate, todayKey())} 天</span>
           </div>
           <div className="prompt-actions">
-            <button className="ghost sm" onClick={() => postpone(r.inst.id)}>
-              顺延到今天
-            </button>
+            {!hasToday(r.task.id) && (
+              <button className="ghost sm" onClick={() => postpone(r.inst.id)}>
+                顺延到今天
+              </button>
+            )}
             <button className="ghost sm" onClick={() => abandon(r.inst.id)}>
               放弃
             </button>

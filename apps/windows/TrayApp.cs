@@ -210,7 +210,7 @@ public sealed class TrayApp : ApplicationContext
     private int PendingToday()
     {
         var today = DateTimeOffset.Now.Date;
-        return _state.Items.Count(i => i.DueAt.LocalDateTime.Date == today);
+        return _state.Items.Count(i => i.DueAt.LocalDateTime.Date <= today);
     }
 
     private void Tick()

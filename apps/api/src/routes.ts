@@ -872,8 +872,16 @@ export async function registerRoutes(app: FastifyInstance) {
     if (dueDate !== inst.due_date) {
       const clash = db
         .prepare("SELECT id FROM task_instance WHERE task_id = ? AND due_date = ?")
-        .get(inst.task_id, dueDate);
-      if (clash) throw new ApiError(409, "INSTANCE_EXISTS", "这一天已经有这条任务了");
+        .get(inst.task_id, dueDate) as { id: number } | undefined;
+      // 目标日期已经有这条任务了（比如每天重复的任务），
+      // 顺延没法放两条，就把旧的这条标记跳过，而不是报错
+      if (clash) {
+        db.prepare(
+          "UPDATE task_instance SET status = 'skipped', skip_reason = 'merged', prompted_at = ? WHERE id = ?",
+        ).run(nowIso(), id);
+        bumpPlan();
+        return instanceOut(instanceById(Number(clash.id), user.id)!);
+      }
     }
     const clock = task.due_time ?? task.remind_at ?? user.all_day_remind_at;
     const dueAt = body.dueAt
@@ -1151,18 +1159,19 @@ export async function registerRoutes(app: FastifyInstance) {
     }
     db.prepare("UPDATE user SET password_hash = ? WHERE id = ?").run(hashPassword(next), user.id);
 
-    // 改完密码让其它设备重新登录，但保持当前这个会话可用
-    const keep = (req.cookies as Record<string, string | undefined> | undefined)?.sid;
+    // 改完密码要踢掉其它登录——包括手机/电脑的设备令牌，
+    // 否则密码泄露后改了密码，旧设备的令牌还能用 90 天
     const ts = nowIso();
-    if (keep) {
-      db.prepare("UPDATE session SET revoked_at = ? WHERE user_id = ? AND token_hash <> ? AND revoked_at IS NULL").run(
-        ts,
-        user.id,
-        hashToken(keep),
-      );
-    } else {
-      db.prepare("UPDATE device SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").run(ts, user.id);
-    }
+    const sid = (req.cookies as Record<string, string | undefined> | undefined)?.sid;
+    db.prepare(
+      "UPDATE session SET revoked_at = ? WHERE user_id = ? AND token_hash <> ? AND revoked_at IS NULL",
+    ).run(ts, user.id, sid ? hashToken(sid) : "");
+
+    const auth = req.headers.authorization;
+    const bearer = auth?.startsWith("Bearer ") ? hashToken(auth.slice(7).trim()) : "";
+    db.prepare(
+      "UPDATE device SET revoked_at = ? WHERE user_id = ? AND token_hash <> ? AND revoked_at IS NULL",
+    ).run(ts, user.id, bearer);
     return { ok: true };
   });
 
