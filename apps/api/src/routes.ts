@@ -809,8 +809,17 @@ export async function registerRoutes(app: FastifyInstance) {
         break;
       case "snooze": {
         const minutes = intIn(body.minutes, "minutes", 1, 1440, 10);
+        const nowMs = Date.now();
+        const activeUntil = inst.snooze_until ? new Date(inst.snooze_until).getTime() : 0;
+        // 已经推迟过、且还没到点：多半是在另一台设备上又点了一次，
+        // 只顺延时间，不再扣配额（否则一次意图会被记成两次）
+        if (activeUntil > nowMs) {
+          const extended = new Date(Math.max(activeUntil, nowMs + minutes * 60_000)).toISOString();
+          db.prepare("UPDATE task_instance SET snooze_until = ? WHERE id = ?").run(extended, id);
+          break;
+        }
         if (inst.snooze_count >= 3) throw new ApiError(409, "SNOOZE_LIMIT", "已经推迟 3 次了，要不要改到明天？");
-        const until = new Date(Date.now() + minutes * 60_000).toISOString();
+        const until = new Date(nowMs + minutes * 60_000).toISOString();
         db.prepare("UPDATE task_instance SET snooze_until = ?, snooze_count = snooze_count + 1 WHERE id = ?").run(
           until,
           id,
