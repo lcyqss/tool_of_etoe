@@ -333,6 +333,13 @@ export async function registerRoutes(app: FastifyInstance) {
     const rec = loginAttempts.get(key);
     if (!rec || rec.until < now) loginAttempts.set(key, { count: 1, until: now + WINDOW_MS });
     else rec.count += 1;
+
+    // 被扫号时这张表会一直涨，顺手清掉过期的
+    if (loginAttempts.size > 500) {
+      for (const [k, v] of loginAttempts) {
+        if (v.until < now) loginAttempts.delete(k);
+      }
+    }
   }
 
   app.post("/api/v1/auth/login", async (req, reply) => {
@@ -876,9 +883,12 @@ export async function registerRoutes(app: FastifyInstance) {
     db.prepare(
       `UPDATE task_instance
           SET due_date = ?, due_at = ?, is_overridden = 1, prompted_at = ?,
-              moved_from = COALESCE(moved_from, ?)
+              moved_from = CASE
+                WHEN moved_from IS NULL OR moved_from = '' THEN ?
+                ELSE moved_from || ',' || ?
+              END
         WHERE id = ?`,
-    ).run(dueDate, dueAt, nowIso(), inst.due_date, id);
+    ).run(dueDate, dueAt, nowIso(), inst.due_date, inst.due_date, id);
     bumpPlan();
     return instanceOut(instanceById(id, user.id)!);
   });

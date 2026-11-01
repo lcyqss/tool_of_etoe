@@ -27,6 +27,8 @@ public class EtSyncWorker extends Worker {
     @NonNull
     @Override
     public Result doWork() {
+        // 没登录就别重试了，否则会一直退避重跑，白耗电
+        if (EtStore.token(getApplicationContext()).isEmpty()) return Result.success();
         try {
             EtScheduler.sync(getApplicationContext());
             return Result.success();

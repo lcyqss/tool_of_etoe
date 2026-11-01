@@ -36,10 +36,15 @@ export function materialize(user: UserRow): number {
     moved_from: string | null;
   }[];
 
-  // 被顺延走的那些日期，不要再补一条新的出来
-  const consumed = new Set(
-    allRows.filter((r) => r.moved_from).map((r) => `${r.task_id}@${r.moved_from}`),
-  );
+  // 被顺延走的那些日期，不要再补一条新的出来。
+  // moved_from 可能是 "2026-11-01,2026-11-02"（连续顺延过两次）
+  const consumed = new Set<string>();
+  for (const r of allRows) {
+    if (!r.moved_from) continue;
+    for (const d of r.moved_from.split(",")) {
+      if (d) consumed.add(`${r.task_id}@${d}`);
+    }
+  }
 
   const desired = new Map<string, { task: TaskRow; date: string }>();
   for (const task of tasks) {

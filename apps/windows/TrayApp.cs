@@ -342,6 +342,31 @@ public sealed class TrayApp : ApplicationContext
         }
     }
 
+    /// <summary>
+    /// 补发窗口。刚过免打扰时要覆盖整个免打扰时段，
+    /// 否则 23:00 的任务到 07:30 已经超过 6 小时，会被当成"太旧"直接丢掉。
+    /// </summary>
+    private int CatchupHours()
+    {
+        if (!_state.QuietEnabled) return 6;
+        if (!TimeSpan.TryParse(_state.QuietTo, out var to)) return 6;
+        var now = DateTimeOffset.Now;
+        var since = now.TimeOfDay - to;
+        var quietLen = TimeoutQuiet();
+        if (since >= TimeSpan.Zero && since <= TimeSpan.FromHours(2))
+        {
+            return Math.Max(6, (int)Math.Ceiling(quietLen.TotalHours) + 1);
+        }
+        return 6;
+    }
+
+    private TimeSpan TimeoutQuiet()
+    {
+        if (!TimeSpan.TryParse(_state.QuietFrom, out var from)) return TimeSpan.FromHours(8);
+        if (!TimeSpan.TryParse(_state.QuietTo, out var to)) return TimeSpan.FromHours(8);
+        var len = to - from;
+        return len > TimeSpan.Zero ? len : len + TimeSpan.FromDays(1);
+    }
     private void CheckDue()    {
         if (string.IsNullOrEmpty(_state.Token)) return;
         if (!_state.Notify) return;
@@ -357,7 +382,7 @@ public sealed class TrayApp : ApplicationContext
             if (item.SnoozeUntil is DateTimeOffset until)
             {
                 snoozeAt = until;
-                if (until <= now && until >= now.AddHours(-6))
+                if (until <= now && until >= now.AddHours(-CatchupHours()))
                 {
                     var snoozeKey = $"snooze:{item.InstanceId}:{until:yyyyMMddHHmm}";
                     if (!_state.Fired.Contains(snoozeKey))
@@ -377,7 +402,7 @@ public sealed class TrayApp : ApplicationContext
                 // 比推迟时刻还早的提醒已经被这次推迟取代了
                 if (snoozeAt != DateTimeOffset.MinValue && at <= snoozeAt) continue;
                 if (at > now) continue;
-                if (at < now.AddHours(-6)) continue; // 太旧的不补发
+                if (at < now.AddHours(-CatchupHours())) continue; // 太旧的不补发
                 var key = $"{item.InstanceId}:{offset}:{at:yyyyMMddHHmm}";
                 if (_state.Fired.Contains(key)) continue;
                 _state.Fired.Add(key);
