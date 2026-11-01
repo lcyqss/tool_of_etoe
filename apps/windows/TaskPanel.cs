@@ -25,6 +25,9 @@ public sealed class TaskPanel : Form
     private readonly System.Windows.Forms.Timer _hideTimer;
     private DateTime _leftAt = DateTime.MinValue;
 
+    /// <summary>上次同步时间，显示在底部，方便判断看到的是不是旧数据</summary>
+    public DateTimeOffset LastSync { get; set; }
+
     public TaskPanel(
         Func<IReadOnlyList<PlanItem>> getItems,
         Func<long, System.Threading.Tasks.Task> onComplete,
@@ -76,8 +79,7 @@ public sealed class TaskPanel : Form
         e.Graphics.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
     }
 
-    public void ShowNearTray()
-    {
+    public void ShowNearTray()    {
         RefreshContent();
         var wa = Screen.FromPoint(Cursor.Position).WorkingArea;
         Location = new Point(wa.Right - Width - 12, wa.Bottom - Height - 12);
@@ -201,7 +203,10 @@ public sealed class TaskPanel : Form
 
         var more = new Label
         {
-            Text = items.Count > rows.Count ? $"还有 {items.Count - rows.Count} 件" : "",
+            // 有隐藏条目就报数量，否则显示上次同步时间——免得看到的是旧数据却不知道
+            Text = items.Count > rows.Count
+                ? $"还有 {items.Count - rows.Count} 件"
+                : LastSync == default ? "" : $"{LastSync.ToLocalTime():HH:mm} 同步",
             Font = new Font("Microsoft YaHei UI", 8.5F),
             ForeColor = Color.FromArgb(0x7A, 0x77, 0x6F),
             AutoSize = true,
@@ -240,9 +245,12 @@ public sealed class TaskPanel : Form
             BackColor = Color.Transparent,
         };
 
-        var overdue = item.DueAt < DateTimeOffset.Now;
+        // 和网页保持一致：只有"到期日早于今天"才算逾期。
+        // 按时刻算的话，每天 09:00 之后所有全天任务都会变红，提示就没意义了。
+        var today = DateTimeOffset.Now.Date;
+        var overdue = item.DueAt.ToLocalTime().Date < today;
         var timeText = overdue
-            ? $"{item.DueAt.ToLocalTime():HH:mm} 逾期"
+            ? $"{item.DueAt.ToLocalTime():MM-dd} 逾期"
             : $"{item.DueAt.ToLocalTime():HH:mm}";
         var timeFont = new Font("Microsoft YaHei UI", 8.5F);
 

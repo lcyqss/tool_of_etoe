@@ -281,6 +281,7 @@ public sealed class TrayApp : ApplicationContext
     private void ShowPanel()
     {
         if (string.IsNullOrEmpty(_state.Token)) return;
+        _panel.LastSync = _state.LastSync;
         _panel.ShowNearTray();
         // 打开时才同步，避免长时间挂着面板看到旧数据
         if (DateTimeOffset.Now - _state.LastSync > TimeSpan.FromSeconds(60))
