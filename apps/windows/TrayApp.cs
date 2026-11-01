@@ -299,8 +299,9 @@ public sealed class TrayApp : ApplicationContext
     private IReadOnlyList<PlanItem> GetPanelItems()
     {
         var today = DateTimeOffset.Now.Date;
+        // 推迟过的任务照样是今天的任务，不能从列表里消失（只在行上标「推迟 HH:mm」）
         return _state.Items
-            .Where(i => i.SnoozeUntil == null && i.DueAt.ToLocalTime().Date <= today)
+            .Where(i => i.DueAt.ToLocalTime().Date <= today)
             .OrderBy(i => i.DueAt)
             .ToList();
     }

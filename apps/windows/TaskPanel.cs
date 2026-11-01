@@ -247,11 +247,15 @@ public sealed class TaskPanel : Form
 
         // 和网页保持一致：只有"到期日早于今天"才算逾期。
         // 按时刻算的话，每天 09:00 之后所有全天任务都会变红，提示就没意义了。
-        var today = DateTimeOffset.Now.Date;
+        var now = DateTimeOffset.Now;
+        var today = now.Date;
         var overdue = item.DueAt.ToLocalTime().Date < today;
+        var snoozedUntil = item.SnoozeUntil is DateTimeOffset u && u > now ? u : (DateTimeOffset?)null;
         var timeText = overdue
             ? $"{item.DueAt.ToLocalTime():MM-dd} 逾期"
-            : $"{item.DueAt.ToLocalTime():HH:mm}";
+            : snoozedUntil is not null
+                ? $"推迟 {snoozedUntil.Value.ToLocalTime():HH:mm}"
+                : $"{item.DueAt.ToLocalTime():HH:mm}";
         var timeFont = new Font("Microsoft YaHei UI", 8.5F);
 
         // 固定宽度 + 右对齐，右边缘贴在 PanelWidth - Pad，避免测量误差把字裁掉

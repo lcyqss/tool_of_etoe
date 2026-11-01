@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
@@ -24,6 +24,8 @@ internal static class PanelPreview
                 new() { InstanceId = 3, Title = "吃维生素 B", DueAt = now.Date.AddHours(8), RepeatLabel = "每天", ProjectName = "健康" },
                 new() { InstanceId = 4, Title = "背 20 个单词", DueAt = now.Date.AddHours(20).AddMinutes(30), RepeatLabel = "每天", ProjectName = "学习" },
                 new() { InstanceId = 5, Title = "给妈妈打电话", DueAt = now.Date.AddHours(21), RepeatLabel = "每周日", ProjectName = "家里" },
+                // 推迟过的条目也得出现在列表里
+                new() { InstanceId = 6, Title = "晚饭", DueAt = now.Date.AddHours(9), RepeatLabel = "不循环", SnoozeUntil = now.AddMinutes(12) },
             };
 
             var panel = new TaskPanel(() => items, _ => Task.CompletedTask, () => { });
