@@ -251,15 +251,19 @@ public sealed class TaskPanel : Form
         var today = now.Date;
         var overdue = item.DueAt.ToLocalTime().Date < today;
         var snoozedUntil = item.SnoozeUntil is DateTimeOffset u && u > now ? u : (DateTimeOffset?)null;
+        // 自动提醒用完了：和网页一样标出来，别再让人等一个不会来的提醒
+        var exhausted = item.RemindMax > 0 && item.RemindCount >= item.RemindMax;
         var timeText = overdue
             ? $"{item.DueAt.ToLocalTime():MM-dd} 逾期"
             : snoozedUntil is not null
                 ? $"推迟 {snoozedUntil.Value.ToLocalTime():HH:mm}"
-                : $"{item.DueAt.ToLocalTime():HH:mm}";
+                : exhausted
+                    ? $"{item.DueAt.ToLocalTime():HH:mm} 已提醒完"
+                    : $"{item.DueAt.ToLocalTime():HH:mm}";
         var timeFont = new Font("Microsoft YaHei UI", 8.5F);
 
         // 固定宽度 + 右对齐，右边缘贴在 PanelWidth - Pad，避免测量误差把字裁掉
-        const int timeW = 96;
+        const int timeW = 118;
         var timeX = PanelWidth - Pad - timeW;
         var time = new Label
         {
