@@ -115,6 +115,54 @@ public final class EtStore {
         prefs(c).edit().putInt("sync_minutes", minutes).apply();
     }
 
+    /** 免打扰：存成 "1|23:00|07:30"（启用|开始|结束），和网页设置同源 */
+    public static void saveQuiet(Context c, boolean enabled, String from, String to) {
+        prefs(c).edit().putString("quiet", (enabled ? "1" : "0") + "|" + from + "|" + to).apply();
+    }
+
+    /** 现在是否在免打扰时段内 */
+    public static boolean inQuiet(Context c, long nowMs) {
+        String raw = prefs(c).getString("quiet", "");
+        if (raw == null || raw.isEmpty()) return false;
+        String[] parts = raw.split("\\|");
+        if (parts.length < 3 || !"1".equals(parts[0])) return false;
+        int from = minutesOf(parts[1]);
+        int to = minutesOf(parts[2]);
+        if (from < 0 || to < 0 || from == to) return false;
+        java.util.Calendar cal = java.util.Calendar.getInstance();
+        cal.setTimeInMillis(nowMs);
+        int now = cal.get(java.util.Calendar.HOUR_OF_DAY) * 60 + cal.get(java.util.Calendar.MINUTE);
+        return from < to ? (now >= from && now < to) : (now >= from || now < to);
+    }
+
+    /** 免打扰结束时刻（毫秒），用来把提醒压后到解除时 */
+    public static long quietEndMs(Context c, long nowMs) {
+        String raw = prefs(c).getString("quiet", "");
+        if (raw == null) return nowMs;
+        String[] parts = raw.split("\\|");
+        if (parts.length < 3) return nowMs;
+        int to = minutesOf(parts[2]);
+        if (to < 0) return nowMs;
+        java.util.Calendar cal = java.util.Calendar.getInstance();
+        cal.setTimeInMillis(nowMs);
+        int now = cal.get(java.util.Calendar.HOUR_OF_DAY) * 60 + cal.get(java.util.Calendar.MINUTE);
+        cal.set(java.util.Calendar.HOUR_OF_DAY, to / 60);
+        cal.set(java.util.Calendar.MINUTE, to % 60);
+        cal.set(java.util.Calendar.SECOND, 0);
+        cal.set(java.util.Calendar.MILLISECOND, 0);
+        if (to <= now) cal.add(java.util.Calendar.DAY_OF_MONTH, 1);
+        return cal.getTimeInMillis();
+    }
+
+    private static int minutesOf(String hhmm) {
+        try {
+            String[] hm = hhmm.split(":");
+            return Integer.parseInt(hm[0]) * 60 + Integer.parseInt(hm[1]);
+        } catch (Exception e) {
+            return -1;
+        }
+    }
+
     public static void clear(Context c) {
         prefs(c).edit().clear().apply();
     }

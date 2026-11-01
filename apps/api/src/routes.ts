@@ -914,7 +914,7 @@ export async function registerRoutes(app: FastifyInstance) {
 
     return reply.header("ETag", etag).send({
       planVersion: version,
-      client: { syncMinutes: syncMinutes() },
+      client: { syncMinutes: syncMinutes(), quietHours: getSettings(user.id).quietHours },
       serverTime: nowIso(),
       generatedAt: nowIso(),
       items: rows.map((i) => ({

@@ -43,11 +43,20 @@ public final class EtScheduler {
         return n;
     }
 
-    /** 服务端建议的同步间隔变了就重排后台同步（WorkManager 下限 15 分钟） */
+    /** 服务端下发的客户端策略：同步间隔 + 免打扰时段 */
     private static void applyServerSyncInterval(Context c, String json) {
         try {
             JSONObject client = new JSONObject(json).optJSONObject("client");
             if (client == null) return;
+            JSONObject quiet = client.optJSONObject("quietHours");
+            if (quiet != null) {
+                EtStore.saveQuiet(
+                    c,
+                    quiet.optBoolean("enabled", true),
+                    quiet.optString("from", "23:00"),
+                    quiet.optString("to", "07:30")
+                );
+            }
             int minutes = client.optInt("syncMinutes", 0);
             if (minutes <= 0) return;
             if (minutes == EtStore.syncMinutes(c)) return;
@@ -185,6 +194,13 @@ public final class EtScheduler {
         } catch (SecurityException e) {
             am.set(AlarmManager.RTC_WAKEUP, at, pi);
         }
+    }
+
+    /** 从别的组件直接排一个一次性提醒（免打扰压后用） */
+    public static void scheduleRaw(Context c, int id, long at, long instanceId, String title, String body, boolean last, boolean canSnooze) {
+        AlarmManager am = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
+        if (am == null || at <= System.currentTimeMillis()) return;
+        scheduleOne(am, c, id, at, instanceId, title, body, last, false, canSnooze);
     }
 
     /** 10 秒后弹一条，用来验证「闹钟 + 通知」整条链路 */

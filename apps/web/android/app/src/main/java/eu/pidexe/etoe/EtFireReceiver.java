@@ -19,6 +19,16 @@ public class EtFireReceiver extends BroadcastReceiver {
         if (!canSnooze) body = body.isEmpty() ? "推迟次数已用完" : body + " · 推迟次数已用完";
 
         int id = (int) ((instanceId * 131 + 1440) % 2_000_000_000L) + 1;
+
+        // 免打扰时段：不弹，压后到解除那一刻再响（和电脑端行为一致）
+        long nowMs = System.currentTimeMillis();
+        if (EtStore.inQuiet(context, nowMs)) {
+            long until = EtStore.quietEndMs(context, nowMs);
+            EtScheduler.scheduleRaw(context, id, until, instanceId, title,
+                (body.isEmpty() ? "" : body + " · ") + "免打扰期间压后的提醒", last, canSnooze);
+            return;
+        }
+
         EtNotify.show(context, id, instanceId, title, body, last, canSnooze);
 
         // 记一次"已提醒"，服务端据此判断今天还剩几次。
