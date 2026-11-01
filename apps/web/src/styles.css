@@ -661,6 +661,12 @@ code {
   border-radius: 5px;
   padding: 1px 5px;
 }
+.badge.ok {
+  background: #e9f1ee;
+  color: #1f6f5c;
+  margin-left: 6px;
+  font-weight: 500;
+}
 .line-side {
   font-size: 12px;
   color: #8f8b81;

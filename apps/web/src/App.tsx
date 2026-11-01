@@ -1006,8 +1006,16 @@ function ChangePassword() {
 }
 
 function SettingsView() {
-  const { state, updateSettings, reload, logout, me, notify } = useStore();
+  const { state, updateSettings, reload, logout, me, notify, settingsSavedAt } = useStore();
   const [clearScope, setClearScope] = useState<"tasks" | "archived" | null>(null);
+  // 设置是改完就自动保存的，给一个短暂的"已保存"提示，否则用户不知道生效了没
+  const [flash, setFlash] = useState("");
+  useEffect(() => {
+    if (!settingsSavedAt) return;
+    setFlash("已保存");
+    const t = window.setTimeout(() => setFlash(""), 1600);
+    return () => window.clearTimeout(t);
+  }, [settingsSavedAt]);
 
   /** 下载地址跟随当前服务器：浏览器用同源，App 里用登录时填的服务器 */
   function downloadUrl(file: string): string {
@@ -1055,7 +1063,13 @@ function SettingsView() {
     <div className="settings">
       {isNative() && <NativePanel />}
       <section>
-        <h3>提醒</h3>
+        <h3>
+          提醒
+          {flash && <em className="badge ok">{flash}</em>}
+          <span className="hint" style={{ marginLeft: 8, fontWeight: 400 }}>
+            改动会自动保存
+          </span>
+        </h3>
         <div className="setting-row">
           <div>
             <div className="setting-title">免打扰</div>

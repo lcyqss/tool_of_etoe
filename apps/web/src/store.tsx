@@ -47,6 +47,8 @@ interface StoreValue {
   me: { username: string; role: "admin" | "member" } | null;
   /** 服务端建议的同步间隔（分钟） */
   syncMinutes: number;
+  /** 设置保存成功的时刻（毫秒），0 表示还没保存过 */
+  settingsSavedAt: number;
   toast: ToastState | null;
   notify: (msg: string, action?: ToastState["action"]) => void;
   dismiss: () => void;
@@ -79,6 +81,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [toast, setToast] = useState<ToastState | null>(null);
   const [me, setMe] = useState<{ username: string; role: "admin" | "member" } | null>(null);
   const [syncMinutes, setSyncMinutes] = useState(15);
+  /** 最近一次设置保存成功的时间，用来给用户"已保存"的反馈 */
+  const [settingsSavedAt, setSettingsSavedAt] = useState(0);
   const timer = useRef<number | undefined>(undefined);
   // 页面开着过夜时，"今天"要跟着变；否则第二天醒来还显示昨天的日期
   const [dayKey, setDayKey] = useState(() => todayKey());
@@ -398,10 +402,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const updateSettings = useCallback(
     (patch: Partial<Settings>) => {
       setState((s) => ({ ...s, settings: { ...s.settings, ...patch } }));
-      api.patchSettings(patch).catch((err: Error) => {
-        notify(err.message);
-        void reload();
-      });
+      api
+        .patchSettings(patch)
+        .then(() => setSettingsSavedAt(Date.now()))
+        .catch((err: Error) => {
+          notify(err.message);
+          void reload();
+        });
     },
     [notify, reload],
   );
@@ -417,6 +424,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     rows,
     me,
     syncMinutes,
+    settingsSavedAt,
     toast,
     notify,
     dismiss,
