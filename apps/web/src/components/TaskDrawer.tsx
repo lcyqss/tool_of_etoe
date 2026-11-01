@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import type { Priority, Repeat, Task } from "../types";
 import { useStore } from "../store";
 import { nextOccurrence } from "../lib/recurrence";
-import { WEEK_CN, addDays, nowTimeLabel, relativeDay, todayKey } from "../lib/date";
+import { WEEK_CN, addDays, dateLabel, nowTimeLabel, relativeDay, todayKey } from "../lib/date";
 import { Plus, Trash, X } from "./Icons";
 import { Inbox } from "./Icons";
 import { isNative } from "../native";
@@ -70,6 +70,15 @@ export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void 
     if (leadMinutes <= 0 || leadMinutes > syncMinutes + 5) return "";
     return `手机最多要等 ${syncMinutes} 分钟才能同步到。这条距离到期只剩 ${Math.max(1, Math.round(leadMinutes))} 分钟，提醒可能来不及。`;
   }, [date, time, syncMinutes]);
+
+  // 这条任务今天的实例被顺延过吗？顺延后模板的 startDate 还是原来那天，
+  // 不说明的话会让人以为"日期已过但没标逾期"
+  const movedHint = useMemo(() => {
+    if (!task.id || task.id < 0) return "";
+    const inst = state.instances.find((i) => i.taskId === task.id && i.status === "pending");
+    if (!inst || inst.dueDate === date) return "";
+    return `今天这条已经顺延到 ${dateLabel(inst.dueDate)}（模板原定 ${dateLabel(date)}），提醒按顺延后的时间走。`;
+  }, [state.instances, task.id, date]);
 
   const repeat: Repeat = useMemo(() => {    switch (rType) {
       case "daily":
@@ -239,6 +248,7 @@ export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void 
               />
               <span className="hint">{allDay ? "全天任务在这个时刻提醒" : "到点提醒"}</span>
             </div>
+            {movedHint && <div className="hint mt6">{movedHint}</div>}
             {soonWarning && <div className="field-warn">{soonWarning}</div>}
           </div>
 
