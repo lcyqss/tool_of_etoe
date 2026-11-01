@@ -802,6 +802,13 @@ export async function registerRoutes(app: FastifyInstance) {
     if (!inst) throw new ApiError(404, "NOT_FOUND", "这条待办不存在");
     const ts = nowIso();
 
+    // 状态机守卫：已经处理过的实例不让再"跳过/推迟"，
+    // 否则 done 会被 skipped 覆盖，完成记录就丢了
+    const isPending = inst.status === "pending";
+    if ((action === "skip" || action === "snooze") && !isPending) {
+      throw new ApiError(409, "ALREADY_SETTLED", "这条已经处理过了");
+    }
+
     switch (action) {
       case "done":
         db.prepare(
@@ -809,7 +816,13 @@ export async function registerRoutes(app: FastifyInstance) {
         ).run(ts, typeof body.by === "string" ? body.by : "web", id);
         break;
       case "undone":
-        db.prepare("UPDATE task_instance SET status = 'pending', done_at = NULL, done_by = NULL WHERE id = ?").run(id);
+        // 撤销时把推迟/跳过的残留一起清掉，避免复活后还带着旧状态
+        db.prepare(
+          `UPDATE task_instance
+              SET status = 'pending', done_at = NULL, done_by = NULL,
+                  skip_reason = NULL, snooze_until = NULL, prompted_at = NULL
+            WHERE id = ?`,
+        ).run(id);
         break;
       case "skip":
         db.prepare(
@@ -841,6 +854,10 @@ export async function registerRoutes(app: FastifyInstance) {
           | { remind_max: number }
           | undefined;
         const max = task?.remind_max ?? 3;
+        // 已经完成/跳过的就别再记账了（客户端可能在另一台设备完成之后才上报）
+        if (!isPending) {
+          return { ...instanceOut(inst), remindersLeft: Math.max(0, max - inst.remind_count) };
+        }
         const next = Math.min(max, inst.remind_count + 1);
         if (next !== inst.remind_count) {
           db.prepare("UPDATE task_instance SET remind_count = ?, last_reminded_at = ? WHERE id = ?").run(
