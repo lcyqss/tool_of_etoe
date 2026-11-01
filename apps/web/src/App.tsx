@@ -633,6 +633,11 @@ function TaskList({
     // 没设具体时间的任务也显示实例时刻，避免"只有今天"看不出什么时候
     const clock = task.dueTime ?? clockOf(inst?.dueAt ?? null);
     const snoozed = !!inst?.snoozeUntil && new Date(inst.snoozeUntil).getTime() > Date.now();
+    // 这个列表是按"任务"列的，逾期实例不会单独占一行——至少要在行上标出来
+    const lateInst = state.instances.find(
+      (i) => i.taskId === task.id && i.status === "pending" && i.dueDate < today,
+    );
+    const lateDays = lateInst ? diffDays(lateInst.dueDate, today) : 0;
 
     return (
       <button key={task.id} className={`line${finished ? " is-done" : ""}`} onClick={() => onOpen(task)}>
@@ -647,7 +652,8 @@ function TaskList({
           <span className="line-meta">
             {project && <span>{project.name}</span>}
             <span>{repeatLabel(task.repeat)}</span>
-            {clock && <span className="num">{clock}</span>}
+            {clock && <span className={lateInst ? "warn" : "num"}>{clock}</span>}
+            {lateInst && <span className="warn">逾期 {lateDays} 天</span>}
             {snoozed && <span className="tag">推迟到 {clockOf(inst?.snoozeUntil ?? null)}</span>}
             {task.tags.slice(0, 3).map((t) => (
               <span key={t}>#{t}</span>
@@ -670,6 +676,8 @@ function TaskList({
             </span>
           ) : next ? (
             <span className="next">{`${relativeDay(next, today)}${clock ? " " + clock : ""}`}</span>
+          ) : lateInst ? (
+            <span className="next warn">{dateLabel(lateInst.dueDate)}</span>
           ) : (
             <span className="next muted">不出现</span>
           )}
