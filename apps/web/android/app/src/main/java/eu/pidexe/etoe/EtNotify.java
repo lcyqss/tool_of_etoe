@@ -52,14 +52,16 @@ public final class EtNotify {
 
         Intent done = new Intent(c, EtActionReceiver.class)
             .setAction(EtActionReceiver.ACTION_DONE)
-            .putExtra("instanceId", instanceId);
+            .putExtra("instanceId", instanceId)
+            .putExtra("notifyId", id);
         PendingIntent donePi = PendingIntent.getBroadcast(
             c, id * 10 + 1, done, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
 
         Intent snooze = new Intent(c, EtActionReceiver.class)
             .setAction(EtActionReceiver.ACTION_SNOOZE)
-            .putExtra("instanceId", instanceId);
+            .putExtra("instanceId", instanceId)
+            .putExtra("notifyId", id);
         PendingIntent snoozePi = PendingIntent.getBroadcast(
             c, id * 10 + 2, snooze, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );

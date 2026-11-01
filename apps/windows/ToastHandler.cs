@@ -22,6 +22,16 @@ public static class ToastHandler
         {
             if (args.TryGetValue("id", out var idText) && long.TryParse(idText, out var id))
             {
+                // 处理完把它从通知中心里抹掉，避免用户以为没生效又点一次
+                try
+                {
+                    ToastNotificationManagerCompat.History.Remove(ToastTag(id));
+                }
+                catch
+                {
+                    // 取不到就算了
+                }
+
                 if (action == "done")
                     await api.PostAsync(state.Server, state.Token, $"/instances/{id}/done", "{\"by\":\"windows\"}");
                 else if (action == "snooze")
@@ -37,6 +47,9 @@ public static class ToastHandler
             // 失败就静默，用户下次打开 App 会看到真实状态
         }
     }
+
+    /// <summary>每条提醒用实例 id 做 toast tag，方便点击后精确移除</summary>
+    public static string ToastTag(long instanceId) => $"etoe-{instanceId}";
 
     public static void OpenToday(string server)
     {

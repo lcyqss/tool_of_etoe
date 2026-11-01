@@ -1,5 +1,6 @@
 package eu.pidexe.etoe;
 
+import android.app.NotificationManager;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -14,7 +15,19 @@ public class EtActionReceiver extends BroadcastReceiver {
         final PendingResult pending = goAsync();
         final String action = intent.getAction();
         final long instanceId = intent.getLongExtra("instanceId", 0);
+        final int notifyId = intent.getIntExtra("notifyId", 0);
         final Context app = context.getApplicationContext();
+
+        // 点了按钮立刻把这条通知收掉：
+        // 否则它留在通知栏里，用户会以为没生效、反复点，同一条被操作多次
+        if (notifyId != 0) {
+            try {
+                NotificationManager nm =
+                    (NotificationManager) app.getSystemService(Context.NOTIFICATION_SERVICE);
+                if (nm != null) nm.cancel(notifyId);
+            } catch (Exception ignored) {
+            }
+        }
 
         // 先本地改状态并重绘：点下去马上能看到「已完成」，不用等网络
         if (ACTION_DONE.equals(action) && instanceId > 0) {

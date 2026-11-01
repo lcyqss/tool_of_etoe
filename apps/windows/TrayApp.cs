@@ -381,7 +381,7 @@ public sealed class TrayApp : ApplicationContext
             new[] { item.ProjectName, item.RepeatLabel }.Where(s => !string.IsNullOrWhiteSpace(s))
         );
 
-        new ToastContentBuilder()
+        var content = new ToastContentBuilder()
             .AddArgument("action", "open")
             .AddText(title)
             .AddText(body)
@@ -397,7 +397,15 @@ public sealed class TrayApp : ApplicationContext
                     .AddArgument("action", "snooze")
                     .AddArgument("id", item.InstanceId.ToString())
             )
-            .Show();
+            .GetToastContent();
+
+        // 打上 tag：点完可以从通知中心精确移除这一条
+        var toast = new Windows.UI.Notifications.ToastNotification(content.GetXml())
+        {
+            Tag = ToastHandler.ToastTag(item.InstanceId),
+            Group = "etoe",
+        };
+        ToastNotificationManagerCompat.CreateToastNotifier().Show(toast);
     }
 
     private void OnToastActivated(ToastNotificationActivatedEventArgsCompat e)
