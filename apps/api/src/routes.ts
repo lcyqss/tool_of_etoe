@@ -930,6 +930,7 @@ export async function registerRoutes(app: FastifyInstance) {
         remindCount: i.remind_count,
         status: i.status,
         snoozeUntil: i.snooze_until,
+        snoozeCount: i.snooze_count,
         isOverridden: i.is_overridden === 1,
       })),
     });

@@ -423,8 +423,8 @@ public sealed class TrayApp : ApplicationContext
             )
             .AddButton(
                 new ToastButton()
-                    .SetContent(last ? "改到明天" : "10 分钟后")
-                    .AddArgument("action", last ? "tomorrow" : "snooze")
+                    .SetContent(last || item.SnoozeCount >= 3 ? "改到明天" : "10 分钟后")
+                    .AddArgument("action", last || item.SnoozeCount >= 3 ? "tomorrow" : "snooze")
                     .AddArgument("id", item.InstanceId.ToString())
             )
             .GetToastContent();

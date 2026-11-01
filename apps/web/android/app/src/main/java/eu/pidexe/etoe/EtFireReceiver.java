@@ -12,12 +12,14 @@ public class EtFireReceiver extends BroadcastReceiver {
         String title = intent.getStringExtra("title");
         String body = intent.getStringExtra("body");
         final boolean last = intent.getBooleanExtra("last", false);
+        final boolean canSnooze = intent.getBooleanExtra("canSnooze", true);
         if (title == null || title.isEmpty()) title = "提醒";
         if (body == null) body = "";
         if (last) body = body.isEmpty() ? "今天是最后一次提醒" : body + " · 今天是最后一次提醒";
+        if (!canSnooze) body = body.isEmpty() ? "推迟次数已用完" : body + " · 推迟次数已用完";
 
         int id = (int) ((instanceId * 131 + 1440) % 2_000_000_000L) + 1;
-        EtNotify.show(context, id, instanceId, title, body, last);
+        EtNotify.show(context, id, instanceId, title, body, last, canSnooze);
 
         // 记一次"已提醒"，服务端据此判断今天还剩几次。
         // 推迟后的那次提醒是用户主动要的，不走这个额度

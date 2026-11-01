@@ -47,7 +47,16 @@ public final class EtNotify {
 
     /** last = 今天最后一次提醒：把「10 分钟后」换成「改到明天」 */
     public static void show(Context c, int id, long instanceId, String title, String body, boolean last) {
+        show(c, id, instanceId, title, body, last, true);
+    }
+
+    /**
+     * last = 今天最后一次自动提醒；canSnooze = 推迟次数还没用完。
+     * 两者任一不满足，第二个按钮都换成「改到明天」。
+     */
+    public static void show(Context c, int id, long instanceId, String title, String body, boolean last, boolean canSnooze) {
         ensureChannel(c);
+        boolean tomorrow = last || !canSnooze;
 
         Intent open = new Intent(c, MainActivity.class);
         open.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
@@ -64,7 +73,7 @@ public final class EtNotify {
         );
 
         Intent snooze = new Intent(c, EtActionReceiver.class)
-            .setAction(last ? EtActionReceiver.ACTION_TOMORROW : EtActionReceiver.ACTION_SNOOZE)
+            .setAction(tomorrow ? EtActionReceiver.ACTION_TOMORROW : EtActionReceiver.ACTION_SNOOZE)
             .putExtra("instanceId", instanceId)
             .putExtra("notifyId", id);
         PendingIntent snoozePi = PendingIntent.getBroadcast(
@@ -83,7 +92,7 @@ public final class EtNotify {
             .setAutoCancel(true)
             .setContentIntent(openPi)
             .addAction(0, "完成", donePi)
-            .addAction(0, last ? "改到明天" : "10 分钟后", snoozePi)
+            .addAction(0, tomorrow ? "改到明天" : "10 分钟后", snoozePi)
             .build();
 
         NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);

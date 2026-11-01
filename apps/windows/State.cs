@@ -34,6 +34,9 @@ public sealed class PlanItem
     [JsonPropertyName("remindCount")]
     public int RemindCount { get; set; }
 
+    [JsonPropertyName("snoozeCount")]
+    public int SnoozeCount { get; set; }
+
     [JsonPropertyName("snoozeUntil")]
     public DateTimeOffset? SnoozeUntil { get; set; }
 }
