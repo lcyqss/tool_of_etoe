@@ -26,6 +26,14 @@ public sealed class PlanItem
     [JsonPropertyName("remindOffsets")]
     public List<int> RemindOffsets { get; set; } = new();
 
+    /// <summary>每天最多响几次</summary>
+    [JsonPropertyName("remindMax")]
+    public int RemindMax { get; set; } = 3;
+
+    /// <summary>今天已经响过几次</summary>
+    [JsonPropertyName("remindCount")]
+    public int RemindCount { get; set; }
+
     [JsonPropertyName("snoozeUntil")]
     public DateTimeOffset? SnoozeUntil { get; set; }
 }

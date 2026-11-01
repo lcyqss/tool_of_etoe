@@ -147,6 +147,7 @@ type JoinedInstance = InstanceRow & {
   task_title: string;
   kind: string;
   rrule: string | null;
+  remind_max: number;
   project_id: number | null;
   project_name: string | null;
   project_color: string | null;
@@ -165,6 +166,7 @@ function instanceOut(i: JoinedInstance) {
     snoozeUntil: i.snooze_until,
     snoozeCount: i.snooze_count,
     remindCount: i.remind_count,
+    remindMax: i.remind_max,
     promptedAt: i.prompted_at,
     isOverridden: i.is_overridden === 1,
     title: i.title_snapshot || i.task_title,
@@ -178,7 +180,7 @@ function instanceOut(i: JoinedInstance) {
 function instanceById(id: number, userId: number): JoinedInstance | undefined {
   return db
     .prepare(
-      `SELECT i.*, t.title AS task_title, t.kind AS kind, t.rrule AS rrule,
+      `SELECT i.*, t.title AS task_title, t.kind AS kind, t.rrule AS rrule, t.remind_max AS remind_max,
               p.id AS project_id, p.name AS project_name, p.color AS project_color
          FROM task_instance i
          JOIN task t ON t.id = i.task_id
@@ -770,7 +772,7 @@ export async function registerRoutes(app: FastifyInstance) {
     const staleFloor = addDays(today, -365);
     const rows = db
       .prepare(
-        `SELECT i.*, t.title AS task_title, t.kind AS kind, t.rrule AS rrule,
+        `SELECT i.*, t.title AS task_title, t.kind AS kind, t.rrule AS rrule, t.remind_max AS remind_max,
                 p.id AS project_id, p.name AS project_name, p.color AS project_color
            FROM task_instance i
            JOIN task t ON t.id = i.task_id
@@ -825,6 +827,22 @@ export async function registerRoutes(app: FastifyInstance) {
           id,
         );
         break;
+      }
+      case "reminded": {
+        // 客户端响了一次就报一次，服务端才能知道今天还剩几次
+        const task = db.prepare("SELECT remind_max FROM task WHERE id = ?").get(inst.task_id) as
+          | { remind_max: number }
+          | undefined;
+        const max = task?.remind_max ?? 3;
+        const next = Math.min(max, inst.remind_count + 1);
+        if (next !== inst.remind_count) {
+          db.prepare("UPDATE task_instance SET remind_count = ?, last_reminded_at = ? WHERE id = ?").run(
+            next,
+            nowIso(),
+            id,
+          );
+        }
+        return { ...instanceOut(instanceById(id, user.id)!), remindersLeft: Math.max(0, max - next) };
       }
       default:
         throw new ApiError(404, "NOT_FOUND", "没有这个操作");
@@ -906,6 +924,7 @@ export async function registerRoutes(app: FastifyInstance) {
         repeatLabel: repeatLabel(i.kind, i.rrule),
         remindOffsets: JSON.parse(i.remind_offsets) as number[],
         remindMax: i.remind_max,
+        remindCount: i.remind_count,
         status: i.status,
         snoozeUntil: i.snooze_until,
         isOverridden: i.is_overridden === 1,

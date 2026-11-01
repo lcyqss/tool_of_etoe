@@ -56,8 +56,15 @@ public sealed class Api
     }
 
     public async Task PostAsync(string server, string token, string path, string json, CancellationToken ct = default)
+        => await SendAsync(HttpMethod.Post, server, token, path, json, ct);
+
+    public async Task PatchAsync(string server, string token, string path, string json, CancellationToken ct = default)
+        => await SendAsync(HttpMethod.Patch, server, token, path, json, ct);
+
+    private async Task SendAsync(
+        HttpMethod method, string server, string token, string path, string json, CancellationToken ct)
     {
-        using var req = new HttpRequestMessage(HttpMethod.Post, server.TrimEnd('/') + "/api/v1" + path);
+        using var req = new HttpRequestMessage(method, server.TrimEnd('/') + "/api/v1" + path);
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         req.Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json");
         var resp = await _http.SendAsync(req, ct);

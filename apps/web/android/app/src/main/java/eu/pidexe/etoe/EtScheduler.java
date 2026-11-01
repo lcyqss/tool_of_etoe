@@ -62,7 +62,7 @@ public final class EtScheduler {
         if (am == null) return;
         for (String s : EtStore.alarmIds(c)) {
             try {
-                am.cancel(fireIntent(c, Integer.parseInt(s), 0, "", ""));
+                am.cancel(fireIntent(c, Integer.parseInt(s), 0, "", "", false));
             } catch (Exception ignored) {}
         }
         EtStore.saveAlarmIds(c, new HashSet<String>());
@@ -109,7 +109,7 @@ public final class EtScheduler {
                 if (until > now + 5_000 && until <= horizon) {
                     int id = notificationId(instanceId, 0);
                     ids.add(String.valueOf(id));
-                    scheduleOne(am, c, id, until, instanceId, title, body.isEmpty() ? "推迟后的提醒" : body);
+                    scheduleOne(am, c, id, until, instanceId, title, body.isEmpty() ? "推迟后的提醒" : body, false);
                     count++;
                 }
                 continue;
@@ -119,15 +119,24 @@ public final class EtScheduler {
             JSONArray offsets = item.optJSONArray("remindOffsets");
             if (offsets == null) continue;
 
-            for (int j = 0; j < offsets.length(); j++) {
-                int offset = offsets.optInt(j, 0);
+            // 「每天最多响 N 次」在这里生效：已经响过几次就少排几个，
+            // 否则这个设置只是个摆设
+            int remindMax = item.optInt("remindMax", 3);
+            int remindCount = item.optInt("remindCount", 0);
+            int remaining = Math.max(0, remindMax - remindCount);
+            java.util.List<Integer> sorted = new java.util.ArrayList<>();
+            for (int j = 0; j < offsets.length(); j++) sorted.add(offsets.optInt(j, 0));
+            java.util.Collections.sort(sorted);
+
+            for (int j = 0; j < sorted.size() && j < remaining; j++) {
+                int offset = sorted.get(j);
                 long at = due + offset * 60_000L;
                 if (at <= now + 5_000 || at > horizon) continue;
 
                 int id = notificationId(instanceId, offset);
                 String text = offset == 0 ? title : (-offset) + " 分钟后：" + title;
                 ids.add(String.valueOf(id));
-                scheduleOne(am, c, id, at, instanceId, text, body);
+                scheduleOne(am, c, id, at, instanceId, text, body, j == remaining - 1);
                 count++;
             }
         }
@@ -137,9 +146,9 @@ public final class EtScheduler {
     }
 
     private static void scheduleOne(
-        AlarmManager am, Context c, int id, long at, long instanceId, String title, String body
+        AlarmManager am, Context c, int id, long at, long instanceId, String title, String body, boolean last
     ) {
-        PendingIntent pi = fireIntent(c, id, instanceId, title, body);
+        PendingIntent pi = fireIntent(c, id, instanceId, title, body, last);
         Intent showIntent = new Intent(c, MainActivity.class);
         PendingIntent showPi = PendingIntent.getActivity(
             c, id, showIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
@@ -170,7 +179,7 @@ public final class EtScheduler {
         AlarmManager am = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
         if (am == null) return;
         long at = System.currentTimeMillis() + seconds * 1000L;
-        PendingIntent pi = fireIntent(c, 990001, 0, "提醒测试成功", "这条能弹，说明闹钟和通知都通");
+        PendingIntent pi = fireIntent(c, 990001, 0, "提醒测试成功", "这条能弹，说明闹钟和通知都通", false);
         try {
             am.setAlarmClock(new AlarmManager.AlarmClockInfo(at, null), pi);
         } catch (SecurityException e) {
@@ -178,11 +187,12 @@ public final class EtScheduler {
         }
     }
 
-    private static PendingIntent fireIntent(Context c, int id, long instanceId, String title, String body) {
+    private static PendingIntent fireIntent(Context c, int id, long instanceId, String title, String body, boolean last) {
         Intent i = new Intent(c, EtFireReceiver.class).setAction(ACTION_FIRE);
         i.putExtra("instanceId", instanceId);
         i.putExtra("title", title);
         i.putExtra("body", body);
+        i.putExtra("last", last);
         return PendingIntent.getBroadcast(
             c, id, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );

@@ -9,6 +9,8 @@ import android.content.Intent;
 public class EtActionReceiver extends BroadcastReceiver {
     public static final String ACTION_DONE = "eu.pidexe.etoe.action.DONE";
     public static final String ACTION_SNOOZE = "eu.pidexe.etoe.action.SNOOZE";
+    /** 今天最后一次提醒后，第二个按钮变成「改到明天」 */
+    public static final String ACTION_TOMORROW = "eu.pidexe.etoe.action.TOMORROW";
 
     @Override
     public void onReceive(Context context, Intent intent) {
@@ -43,6 +45,11 @@ public class EtActionReceiver extends BroadcastReceiver {
                             EtApi.post(app, "/instances/" + instanceId + "/done", "{\"by\":\"android\"}");
                         } else if (ACTION_SNOOZE.equals(action)) {
                             EtApi.post(app, "/instances/" + instanceId + "/snooze", "{\"minutes\":10}");
+                        } else if (ACTION_TOMORROW.equals(action)) {
+                            java.util.Calendar cal = java.util.Calendar.getInstance();
+                            cal.add(java.util.Calendar.DAY_OF_MONTH, 1);
+                            String next = new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(cal.getTime());
+                            EtApi.patch(app, "/instances/" + instanceId, "{\"dueDate\":\"" + next + "\"}");
                         }
                     }
                     EtScheduler.sync(app);

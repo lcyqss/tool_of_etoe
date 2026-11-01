@@ -4,15 +4,33 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 
-/** 闹钟到点：弹通知 */
+/** 闹钟到点：弹通知，并把这个「已响过一次」告诉服务端 */
 public class EtFireReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context context, Intent intent) {
-        long instanceId = intent.getLongExtra("instanceId", 0);
+        final long instanceId = intent.getLongExtra("instanceId", 0);
         String title = intent.getStringExtra("title");
         String body = intent.getStringExtra("body");
+        final boolean last = intent.getBooleanExtra("last", false);
         if (title == null || title.isEmpty()) title = "提醒";
+        if (body == null) body = "";
+        if (last) body = body.isEmpty() ? "今天是最后一次提醒" : body + " · 今天是最后一次提醒";
+
         int id = (int) ((instanceId * 131 + 1440) % 2_000_000_000L) + 1;
-        EtNotify.show(context, id, instanceId, title, body == null ? "" : body);
+        EtNotify.show(context, id, instanceId, title, body, last);
+
+        // 记一次"已提醒"，服务端据此判断今天还剩几次
+        if (instanceId > 0) {
+            final Context app = context.getApplicationContext();
+            new Thread(
+                () -> {
+                    try {
+                        EtApi.post(app, "/instances/" + instanceId + "/reminded", "{}");
+                    } catch (Exception ignored) {
+                        // 记不上也没关系，下次同步会重新对齐
+                    }
+                }
+            ).start();
+        }
     }
 }

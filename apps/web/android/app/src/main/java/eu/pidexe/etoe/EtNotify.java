@@ -42,6 +42,11 @@ public final class EtNotify {
     }
 
     public static void show(Context c, int id, long instanceId, String title, String body) {
+        show(c, id, instanceId, title, body, false);
+    }
+
+    /** last = 今天最后一次提醒：把「10 分钟后」换成「改到明天」 */
+    public static void show(Context c, int id, long instanceId, String title, String body, boolean last) {
         ensureChannel(c);
 
         Intent open = new Intent(c, MainActivity.class);
@@ -59,7 +64,7 @@ public final class EtNotify {
         );
 
         Intent snooze = new Intent(c, EtActionReceiver.class)
-            .setAction(EtActionReceiver.ACTION_SNOOZE)
+            .setAction(last ? EtActionReceiver.ACTION_TOMORROW : EtActionReceiver.ACTION_SNOOZE)
             .putExtra("instanceId", instanceId)
             .putExtra("notifyId", id);
         PendingIntent snoozePi = PendingIntent.getBroadcast(
@@ -78,7 +83,7 @@ public final class EtNotify {
             .setAutoCancel(true)
             .setContentIntent(openPi)
             .addAction(0, "完成", donePi)
-            .addAction(0, "10 分钟后", snoozePi)
+            .addAction(0, last ? "改到明天" : "10 分钟后", snoozePi)
             .build();
 
         NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);

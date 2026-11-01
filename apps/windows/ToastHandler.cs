@@ -36,6 +36,12 @@ public static class ToastHandler
                     await api.PostAsync(state.Server, state.Token, $"/instances/{id}/done", "{\"by\":\"windows\"}");
                 else if (action == "snooze")
                     await api.PostAsync(state.Server, state.Token, $"/instances/{id}/snooze", "{\"minutes\":10}");
+                else if (action == "tomorrow")
+                {
+                    // 最后一次提醒后不再提供"10 分钟后"，直接顺延到明天
+                    var tomorrow = DateTime.Today.AddDays(1).ToString("yyyy-MM-dd");
+                    await api.PatchAsync(state.Server, state.Token, $"/instances/{id}", $"{{\"dueDate\":\"{tomorrow}\"}}");
+                }
             }
             else if (action == "open")
             {

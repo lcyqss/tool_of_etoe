@@ -319,13 +319,29 @@ public sealed class TrayApp : ApplicationContext
         _tray.Text = $"eToe · {PendingToday()} 件待办";
     }
 
+    /// <summary>告诉服务端"刚响了一次"，否则它不知道今天还剩几次</summary>
+    private async Task ReportRemindedAsync(long instanceId)
+    {
+        if (string.IsNullOrEmpty(_state.Token)) return;
+        try
+        {
+            await _api.PostAsync(_state.Server, _state.Token, $"/instances/{instanceId}/reminded", "{}");
+            var item = _state.Items.FirstOrDefault(i => i.InstanceId == instanceId);
+            if (item != null) item.RemindCount = Math.Min(item.RemindMax, item.RemindCount + 1);
+        }
+        catch
+        {
+            // 记不上不影响本次提醒
+        }
+    }
+
     private void CheckDue()    {
         if (string.IsNullOrEmpty(_state.Token)) return;
         if (!_state.Notify) return;
         if (InQuiet(DateTimeOffset.Now)) return;
 
         var now = DateTimeOffset.Now;
-        var due = new List<(PlanItem item, int offset)>();
+        var due = new List<(PlanItem item, int offset, bool last)>();
 
         foreach (var item in _state.Items)
         {
@@ -338,18 +354,23 @@ public sealed class TrayApp : ApplicationContext
                 var snoozeKey = $"snooze:{item.InstanceId}:{until:yyyyMMddHHmm}";
                 if (_state.Fired.Contains(snoozeKey)) continue;
                 _state.Fired.Add(snoozeKey);
-                due.Add((item, 0));
+                due.Add((item, 0, false));
                 continue;
             }
-            foreach (var offset in item.RemindOffsets)
+            // 「每天最多响 N 次」在这里生效：只取前 N 个提前量，且已经响过的要扣掉
+            var remaining = Math.Max(0, item.RemindMax - item.RemindCount);
+            var offsets = item.RemindOffsets.OrderBy(o => o).Take(remaining).ToList();
+            for (var idx = 0; idx < offsets.Count; idx++)
             {
+                var offset = offsets[idx];
                 var at = item.DueAt.AddMinutes(offset);
                 if (at > now) continue;
                 if (at < now.AddHours(-6)) continue; // 太旧的不补发
                 var key = $"{item.InstanceId}:{offset}:{at:yyyyMMddHHmm}";
                 if (_state.Fired.Contains(key)) continue;
                 _state.Fired.Add(key);
-                due.Add((item, offset));
+                due.Add((item, offset, idx == offsets.Count - 1));
+                _ = ReportRemindedAsync(item.InstanceId);
             }
         }
 
@@ -358,7 +379,7 @@ public sealed class TrayApp : ApplicationContext
 
         if (due.Count == 1)
         {
-            ShowToast(due[0].item, due[0].offset);
+            ShowToast(due[0].item, due[0].offset, due[0].last);
         }
         else
         {
@@ -373,13 +394,17 @@ public sealed class TrayApp : ApplicationContext
         }
     }
 
-    private void ShowToast(PlanItem item, int offset)
+    private void ShowToast(PlanItem item, int offset, bool last)
     {
         var title = offset == 0 ? item.Title : $"{Math.Abs(offset)} 分钟后：{item.Title}";
         var body = string.Join(
             " · ",
             new[] { item.ProjectName, item.RepeatLabel }.Where(s => !string.IsNullOrWhiteSpace(s))
         );
+        if (last)
+        {
+            body = string.IsNullOrWhiteSpace(body) ? "今天是最后一次提醒" : body + " · 今天是最后一次提醒";
+        }
 
         var content = new ToastContentBuilder()
             .AddArgument("action", "open")
@@ -393,8 +418,8 @@ public sealed class TrayApp : ApplicationContext
             )
             .AddButton(
                 new ToastButton()
-                    .SetContent("10 分钟后")
-                    .AddArgument("action", "snooze")
+                    .SetContent(last ? "改到明天" : "10 分钟后")
+                    .AddArgument("action", last ? "tomorrow" : "snooze")
                     .AddArgument("id", item.InstanceId.ToString())
             )
             .GetToastContent();

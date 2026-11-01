@@ -40,7 +40,15 @@ public final class EtApi {
     }
 
     public static void post(Context c, String path, String json) throws Exception {
-        HttpURLConnection conn = open(c, path, "POST");
+        send(c, path, "POST", json);
+    }
+
+    public static void patch(Context c, String path, String json) throws Exception {
+        send(c, path, "PATCH", json);
+    }
+
+    private static void send(Context c, String path, String method, String json) throws Exception {
+        HttpURLConnection conn = open(c, path, method);
         conn.setDoOutput(true);
         conn.setRequestProperty("Content-Type", "application/json");
         try {

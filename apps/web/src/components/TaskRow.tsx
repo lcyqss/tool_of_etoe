@@ -22,6 +22,7 @@ export function TaskRow({ row, onOpen, compact }: { row: Row; onOpen: () => void
   const skipped = inst.status === "skipped";
   const overdue = isOverdue(row);
   const checklistDone = task.checklist.filter((c) => c.done).length;
+  const remindersLeft = Math.max(0, task.remindMax - inst.remindCount);
 
   return (
     <div className={`row${done ? " is-done" : ""}${skipped ? " is-skipped" : ""}${overdue ? " is-overdue" : ""}`}>
@@ -63,6 +64,14 @@ export function TaskRow({ row, onOpen, compact }: { row: Row; onOpen: () => void
             </span>
           )}
           {skipped && <span>已跳过</span>}
+          {remindersLeft === 0 && !done && !skipped && (
+            <span className="warn">提醒已达上限</span>
+          )}
+          {remindersLeft > 0 && inst.remindCount > 0 && (
+            <span className="num">
+              已提醒 {inst.remindCount}/{task.remindMax}
+            </span>
+          )}
         </div>
       </button>
 
