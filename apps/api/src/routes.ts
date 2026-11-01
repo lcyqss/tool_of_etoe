@@ -911,7 +911,9 @@ export async function registerRoutes(app: FastifyInstance) {
               moved_from = CASE
                 WHEN moved_from IS NULL OR moved_from = '' THEN ?
                 ELSE moved_from || ',' || ?
-              END
+              END,
+              remind_count = 0, last_reminded_at = NULL,
+              snooze_until = NULL, snooze_count = 0
         WHERE id = ?`,
     ).run(dueDate, dueAt, nowIso(), inst.due_date, inst.due_date, id);
     bumpPlan();

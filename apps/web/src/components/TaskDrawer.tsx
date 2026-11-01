@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import type { Priority, Repeat, Task } from "../types";
 import { useStore } from "../store";
 import { nextOccurrence } from "../lib/recurrence";
-import { WEEK_CN, addDays, dateLabel, nowTimeLabel, relativeDay, todayKey } from "../lib/date";
+import { WEEK_CN, addDays, clockOf, dateLabel, nowTimeLabel, relativeDay, todayKey } from "../lib/date";
 import { Plus, Trash, X } from "./Icons";
 import { Inbox } from "./Icons";
 import { isNative } from "../native";
@@ -73,12 +73,16 @@ export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void 
 
   // 这条任务今天的实例被顺延过吗？顺延后模板的 startDate 还是原来那天，
   // 不说明的话会让人以为"日期已过但没标逾期"
-  const movedHint = useMemo(() => {
-    if (!task.id || task.id < 0) return "";
-    const inst = state.instances.find((i) => i.taskId === task.id && i.status === "pending");
-    if (!inst || inst.dueDate === date) return "";
-    return `今天这条已经顺延到 ${dateLabel(inst.dueDate)}（模板原定 ${dateLabel(date)}），提醒按顺延后的时间走。`;
+  const movedInst = useMemo(() => {
+    if (!task.id || task.id < 0) return undefined;
+    return state.instances.find(
+      (i) => i.taskId === task.id && i.status === "pending" && i.dueDate !== date,
+    );
   }, [state.instances, task.id, date]);
+
+  const movedHint = movedInst
+    ? `今天这条已经顺延到 ${dateLabel(movedInst.dueDate)}（模板原定 ${dateLabel(date)}），提醒按顺延后的时间走。`
+    : "";
 
   const repeat: Repeat = useMemo(() => {    switch (rType) {
       case "daily":
@@ -102,13 +106,19 @@ export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void 
       dueTime: allDay ? null : time,
       effectiveFrom: fromToday ? today : addDays(today, 1),
     };
+    // 实例被顺延过：以实例的实际日期为准，别再用模板日期算
+    if (movedInst) {
+      const clockText = clockOf(movedInst.dueAt);
+      const late = movedInst.dueDate === today && clockText < nowTimeLabel();
+      return `${relativeDay(movedInst.dueDate, today)} ${clockText}${late ? "（已过）" : ""}`;
+    }
     if (repeat.kind === "once" && date < today) return "日期已过";
     const next = nextOccurrence(probe, today);
     if (!next) return "不会再出现";
     const clock = probe.dueTime ?? probe.remindAt;
     const passed = next === today && clock < nowTimeLabel();
     return `${relativeDay(next, today)} ${clock}${passed ? "（已过）" : ""}`;
-  }, [task, repeat, date, allDay, time, fromToday, today]);
+  }, [task, repeat, date, allDay, time, fromToday, today, movedInst]);
 
   function addTagValue(v: string) {
     const tag = v.trim().replace(/^#/, "");
