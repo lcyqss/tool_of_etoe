@@ -84,6 +84,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   /** 最近一次设置保存成功的时间，用来给用户"已保存"的反馈 */
   const [settingsSavedAt, setSettingsSavedAt] = useState(0);
   const timer = useRef<number | undefined>(undefined);
+  const syncTimer = useRef<number | undefined>(undefined);
   // 页面开着过夜时，"今天"要跟着变；否则第二天醒来还显示昨天的日期
   const [dayKey, setDayKey] = useState(() => todayKey());
   const today = dayKey;
@@ -136,8 +137,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setSyncMinutes(me.client?.syncMinutes ?? 15);
     // 让桌面小部件立刻反映刚拉到的数据
     void pushToday(instances);
-    // 任何改动都可能影响闹钟：手机端顺手重排一次，别等下一个 15 分钟
-    if (isNative()) void syncPlan().catch(() => undefined);
+    // 任何改动都可能影响闹钟：手机端顺手重排一次，别等下一个 15 分钟。
+    // 用 800ms 防抖：连续勾几条任务只会触发一次同步 + 一次闹钟重排
+    if (isNative()) {
+      if (syncTimer.current) window.clearTimeout(syncTimer.current);
+      syncTimer.current = window.setTimeout(() => {
+        void syncPlan().catch(() => undefined);
+      }, 800);
+    }
   }, []);
 
   const boot = useCallback(async () => {

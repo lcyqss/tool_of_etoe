@@ -420,7 +420,9 @@ function TodayView({
   const match = (r: Row) =>
     !query ||
     r.task.title.toLowerCase().includes(query.toLowerCase()) ||
-    r.task.tags.some((t) => t.toLowerCase().includes(query.toLowerCase()));
+    r.task.tags.some((t) => t.toLowerCase().includes(query.toLowerCase())) ||
+    // 搜项目名也能命中（比如搜「工作」）
+    (r.project?.name ?? "").toLowerCase().includes(query.toLowerCase());
 
   const overdue = buckets.overdue.filter(match);
   const pending = buckets.today.filter(match);
@@ -576,12 +578,15 @@ function TaskList({
 
   const { pending, done } = useMemo(() => {
     const q = query.toLowerCase();
+    const projectName = (id: number | null) =>
+      (id === null ? "" : (state.projects.find((p) => p.id === id)?.name ?? "")).toLowerCase();
     const filtered = tasks.filter(
       (t) =>
         !q ||
         t.title.toLowerCase().includes(q) ||
         t.tags.some((tag) => tag.toLowerCase().includes(q)) ||
-        (t.notes ?? "").toLowerCase().includes(q),
+        (t.notes ?? "").toLowerCase().includes(q) ||
+        projectName(t.projectId).includes(q),
     );
 
     const pend: { task: Task; next: string | null; inst?: Instance }[] = [];
@@ -620,7 +625,7 @@ function TaskList({
     fin.sort((a, b) => ((a.inst.doneAt ?? "") < (b.inst.doneAt ?? "") ? 1 : -1));
 
     return { pending: pend, done: fin };
-  }, [tasks, query, today, state.instances, sortKey, desc]);
+  }, [tasks, query, today, state.instances, state.projects, sortKey, desc]);
 
   if (pending.length === 0 && done.length === 0) return <div className="empty">{empty}</div>;
 
