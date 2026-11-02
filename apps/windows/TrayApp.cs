@@ -38,7 +38,8 @@ public sealed class TrayApp : ApplicationContext
         // 实时通道：别的设备改了就立刻同步，不用等下一个定时周期
         _realtime = new Realtime(() =>
         {
-            if (_syncDebounce is { IsCompleted: false } || _syncDebounce is null) return;
+            // null = 还没有正在跑的同步，直接放行；只有"正在跑"才跳过
+            if (_syncDebounce is { IsCompleted: false }) return;
             _syncDebounce = Task.Run(async () =>
             {
                 await Task.Delay(300);
