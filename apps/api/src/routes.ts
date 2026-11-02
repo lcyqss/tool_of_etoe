@@ -74,6 +74,9 @@ const DEFAULT_SETTINGS = {
   muteUntil: null as string | null,
   snoozeOptions: [10, 30, 60],
   overduePromptDays: 7,
+  // 逾期催促：过点没做就再追两次（+30 / +90 分钟），
+  // 不占用"每天最多响几次"的额度，23:00 之后不再催
+  overdueNudge: { enabled: true, offsets: [30, 90] },
 };
 
 type Settings = typeof DEFAULT_SETTINGS;
@@ -1202,6 +1205,8 @@ export async function registerRoutes(app: FastifyInstance) {
         quietHours: getSettings(user.id).quietHours,
         // 通知上「N 分钟后」用哪一档：取用户设置里的第一个
         snoozeMinutes: snoozeMinutesFor(user.id),
+        // 逾期催促的规则（客户端据此排闹钟）：[30, 90] 分钟，到 23:00 为止
+        overdueNudge: getSettings(user.id).overdueNudge ?? { enabled: true, offsets: [30, 90] },
       },
       serverTime: nowIso(),
       generatedAt: nowIso(),

@@ -66,6 +66,8 @@ export interface Settings {
   /** 通知上「N 分钟后」可选的档位，第一个是默认 */
   snoozeOptions: number[];
   overduePromptDays: number;
+  /** 逾期催促：过点没做再追两次（默认 +30 / +90 分钟，23:00 后不催） */
+  overdueNudge: { enabled: boolean; offsets: number[] };
 }
 
 export interface Device {

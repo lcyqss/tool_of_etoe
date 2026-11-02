@@ -26,6 +26,7 @@ const EMPTY_STATE: AppState = {
     muteUntil: null,
     snoozeOptions: [10, 30, 60],
     overduePromptDays: 7,
+    overdueNudge: { enabled: true, offsets: [30, 90] },
   },
   devices: [],
   planVersion: 0,

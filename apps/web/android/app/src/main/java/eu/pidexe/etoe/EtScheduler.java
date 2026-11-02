@@ -110,6 +110,26 @@ public final class EtScheduler {
         JSONArray items = new JSONObject(json).optJSONArray("items");
         if (items == null) items = new JSONArray();
 
+        // 逾期催促的规则由服务端下发（默认开启，+30 / +90 分钟）
+        boolean nudgeEnabled = true;
+        java.util.List<Integer> nudgeOffsets = new java.util.ArrayList<>();
+        nudgeOffsets.add(30);
+        nudgeOffsets.add(90);
+        try {
+            JSONObject nudge = new JSONObject(json).optJSONObject("client");
+            JSONObject rule = nudge == null ? null : nudge.optJSONObject("overdueNudge");
+            if (rule != null) {
+                nudgeEnabled = rule.optBoolean("enabled", true);
+                JSONArray arr = rule.optJSONArray("offsets");
+                if (arr != null && arr.length() > 0) {
+                    nudgeOffsets.clear();
+                    for (int k = 0; k < arr.length() && k < 3; k++) nudgeOffsets.add(arr.optInt(k, 30));
+                }
+            }
+        } catch (Exception ignored) {
+            // 解析失败就用默认
+        }
+
         for (int i = 0; i < items.length(); i++) {
             JSONObject item = items.getJSONObject(i);
             long due = parseIso(item.optString("dueAt", ""));
@@ -166,12 +186,42 @@ public final class EtScheduler {
                 scheduleOne(am, c, id, at, instanceId, text, body, isLast, true, canSnooze);
                 count++;
             }
+
+            // 逾期催促：过点没做再追两次（默认 +30 / +90 分钟）。
+            // 不占每日提醒额度，23:00 之后不再催
+            if (nudgeEnabled) {
+                long cutoff = endOfDayCutoff(c, 23, 0);
+                for (int k = 0; k < nudgeOffsets.size(); k++) {
+                    long at = due + nudgeOffsets.get(k) * 60_000L;
+                    if (at <= now + 5_000 || at > horizon) continue;
+                    if (cutoff > 0 && at >= cutoff) continue;
+                    if (snoozeAt > 0 && at <= snoozeAt) continue;
+                    int id = notificationId(instanceId, 8000 + k);
+                    ids.add(String.valueOf(id));
+                    scheduleOne(
+                        am, c, id, at, instanceId,
+                        "还没完成：" + title,
+                        body.isEmpty() ? "已经过了 " + nudgeOffsets.get(k) + " 分钟" : body,
+                        false, false, canSnooze
+                    );
+                    count++;
+                }
+            }
         }
 
         EtStore.saveAlarmIds(c, ids);
         return count;
     }
 
+    /** 本地当天某个时刻的时间戳（用于"23:00 之后不再催促"） */
+    private static long endOfDayCutoff(android.content.Context c, int hour, int minute) {
+        java.util.Calendar cal = java.util.Calendar.getInstance();
+        cal.set(java.util.Calendar.HOUR_OF_DAY, hour);
+        cal.set(java.util.Calendar.MINUTE, minute);
+        cal.set(java.util.Calendar.SECOND, 0);
+        cal.set(java.util.Calendar.MILLISECOND, 0);
+        return cal.getTimeInMillis();
+    }
     private static void scheduleOne(
         AlarmManager am, Context c, int id, long at, long instanceId, String title, String body, boolean last
     ) {

@@ -1199,6 +1199,25 @@ function SettingsView() {
 
         <div className="setting-row">
           <div>
+            <div className="setting-title">逾期催促</div>
+            <div className="hint">过了点还没做，30 分钟和 90 分钟各再提醒一次；不占每日提醒次数，23:00 之后不催</div>
+          </div>
+          <label className="switch">
+            <input
+              type="checkbox"
+              checked={state.settings.overdueNudge?.enabled ?? true}
+              onChange={(e) =>
+                updateSettings({
+                  overdueNudge: { ...(state.settings.overdueNudge ?? { offsets: [30, 90] }), enabled: e.target.checked },
+                })
+              }
+            />
+            <span>开启</span>
+          </label>
+        </div>
+
+        <div className="setting-row">
+          <div>
             <div className="setting-title">早间汇总</div>
             <div className="hint">今天有几件事，客户端本地生成，断网也发</div>
           </div>

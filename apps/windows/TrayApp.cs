@@ -20,6 +20,10 @@ public sealed class TrayApp : ApplicationContext
     private readonly AppState _state;
     private readonly Realtime _realtime;
     private Task? _syncDebounce;
+    // 逾期催促规则（服务端下发，默认 +30 / +90 分钟，23:00 后不催）
+    private NudgeRule _nudgeRule = new();
+    /// <summary>提醒队列里 offset >= NudgeBase 表示「逾期催促」，不是正常提前量</summary>
+    private const int NudgeBase = 8000;
     private readonly TaskPanel _panel;
     private bool _syncing;
     private int _ticks;
@@ -185,6 +189,8 @@ public sealed class TrayApp : ApplicationContext
             {
                 _state.SnoozeMinutes = plan.Client.SnoozeMinutes;
             }
+            // 逾期催促规则：服务端说了算
+            _nudgeRule = plan.Client?.OverdueNudge ?? new NudgeRule();
             // 网页端设的免打扰是"用户设置"，默认以它为准；本地勾了自定义才不管
             if (_state.UseServerQuiet && plan.Client?.QuietHours is { } quiet)
             {
@@ -433,6 +439,26 @@ public sealed class TrayApp : ApplicationContext
                 due.Add((item, offset, isLastAllowed));
                 _ = ReportRemindedAsync(item.InstanceId);
             }
+
+            // 逾期催促：过点没做再追两次（默认 +30 / +90 分钟）。
+            // 不占每日提醒额度，23:00 之后不再催
+            if (_nudgeRule.Enabled)
+            {
+                var cutoff = DateTime.Today.AddHours(23);
+                for (var k = 0; k < _nudgeRule.Offsets.Count; k++)
+                {
+                    var minutes = _nudgeRule.Offsets[k];
+                    var at = item.DueAt.AddMinutes(minutes);
+                    if (at > now) continue;
+                    if (at < now.AddHours(-CatchupHours())) continue;
+                    if (at >= cutoff) continue;
+                    if (snoozeAt != DateTimeOffset.MinValue && at <= snoozeAt) continue;
+                    var key = $"nudge:{item.InstanceId}:{minutes}:{at:yyyyMMddHHmm}";
+                    if (_state.Fired.Contains(key)) continue;
+                    _state.Fired.Add(key);
+                    due.Add((item, NudgeBase + k, false));
+                }
+            }
         }
 
         if (due.Count == 0) return;
@@ -464,11 +490,21 @@ public sealed class TrayApp : ApplicationContext
             // 调用方已经记过 Fired，这里直接跳过即可
             return;
         }
-        var title = offset == 0 ? item.Title : $"{Math.Abs(offset)} 分钟后：{item.Title}";
+        var isNudge = offset >= NudgeBase;
+        var nudgeMinutes = isNudge ? _nudgeRule.Offsets.ElementAtOrDefault(offset - NudgeBase) : 0;
+        var title = isNudge
+            ? $"还没完成：{item.Title}"
+            : offset == 0
+                ? item.Title
+                : $"{Math.Abs(offset)} 分钟后：{item.Title}";
         var body = string.Join(
             " · ",
             new[] { item.ProjectName, item.RepeatLabel }.Where(s => !string.IsNullOrWhiteSpace(s))
         );
+        if (isNudge)
+        {
+            body = $"已经过了 {nudgeMinutes} 分钟" + (string.IsNullOrWhiteSpace(body) ? "" : " · " + body);
+        }
         if (last)
         {
             body = string.IsNullOrWhiteSpace(body) ? "今天是最后一次提醒" : body + " · 今天是最后一次提醒";

@@ -67,9 +67,23 @@ public sealed class PlanClient
     [JsonPropertyName("snoozeMinutes")]
     public int SnoozeMinutes { get; set; }
 
+    /// <summary>逾期催促规则（服务端下发）：默认开启，+30 / +90 分钟</summary>
+    [JsonPropertyName("overdueNudge")]
+    public NudgeRule? OverdueNudge { get; set; }
+
     /// <summary>服务端（网页设置里）的免打扰时段</summary>
     [JsonPropertyName("quietHours")]
     public QuietHours? QuietHours { get; set; }
+}
+
+public sealed class NudgeRule
+{
+    [JsonPropertyName("enabled")]
+    public bool Enabled { get; set; } = true;
+
+    /// <summary>过点后再追几次，默认 [30, 90] 分钟</summary>
+    [JsonPropertyName("offsets")]
+    public List<int> Offsets { get; set; } = new() { 30, 90 };
 }
 
 public sealed class QuietHours
