@@ -61,6 +61,8 @@ interface StoreValue {
   skip: (id: number) => void;
   snooze: (id: number, minutes: number) => void;
   postpone: (id: number) => void;
+  /** 批量：一次处理多条 */
+  bulkAction: (ids: number[], action: "done" | "skip" | "postpone") => void;
   abandon: (id: number) => void;
   saveTask: (task: Task, opts?: { effectiveFrom?: "today" | "tomorrow" }) => Promise<void>;
   archiveTask: (id: number) => Promise<void>;
@@ -109,14 +111,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const loadAll = useCallback(async () => {
-    const [projects, active, archived, instances, me, devices] = await Promise.all([
-      api.projects(),
-      api.tasks("active"),
-      api.tasks("archived"),
-      api.instances(),
-      api.me(),
-      api.devices().catch(() => []),
-    ]);
+    // 首屏一次请求拿全（到美西 RTT 大，6 个请求串起来很慢）
+    const boot = await api.bootstrap();
+    const projects = boot.projects;
+    const active = boot.tasks.filter((t) => t.status !== "archived");
+    const archived = boot.tasks.filter((t) => t.status === "archived");
+    const instances = boot.instances;
+    const me = { user: boot.user, settings: boot.settings, client: boot.client };
+    const devices = boot.devices;
     setState({
       projects: projects.map((p) => ({ id: p.id, name: p.name, color: p.color, icon: p.icon ?? undefined })),
       tasks: [...active, ...archived].map(taskFromApi),
@@ -286,6 +288,21 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [patchLocal, notify],
   );
 
+  const bulkAction = useCallback(
+    (ids: number[], action: "done" | "skip" | "postpone") => {
+      if (!ids.length) return;
+      api
+        .bulkInstances(ids, action)
+        .then((r) => {
+          const label = action === "done" ? "完成" : action === "skip" ? "放弃" : "顺延";
+          notify(`已${label} ${r.affected} 条`);
+          return reload();
+        })
+        .catch((err: Error) => notify(err.message));
+    },
+    [notify, reload],
+  );
+
   const postpone = useCallback(
     (id: number) => {
       api
@@ -429,6 +446,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     state,
     today,
     rows,
+    bulkAction,
     me,
     syncMinutes,
     settingsSavedAt,

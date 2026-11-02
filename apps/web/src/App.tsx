@@ -413,8 +413,12 @@ function TodayView({
   query: string;
   compact?: boolean;
 }) {
-  const { rows, today } = useStore();
+  const { rows, today, bulkAction } = useStore();
   const [showDone, setShowDone] = useState(!compact);
+  // 批量处理：选中的实例 id
+  const demoBulk = new URLSearchParams(window.location.search).get("demo") === "bulk";
+  const [selecting, setSelecting] = useState(demoBulk);
+  const [selected, setSelected] = useState<Set<number>>(new Set());
   const buckets = useMemo(() => bucketToday(rows, today), [rows, today]);
 
   const match = (r: Row) =>
@@ -429,6 +433,37 @@ function TodayView({
   const done = buckets.done.filter(match);
   const todayTotal = pending.length + overdue.filter((r) => r.inst.dueDate === today).length + done.length;
   const doneToday = done.filter((r) => r.inst.dueDate === today).length;
+
+  const toggleSel = (id: number) =>
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  const stopSelecting = () => {
+    setSelecting(false);
+    setSelected(new Set());
+  };
+  const runBulk = (action: "done" | "skip" | "postpone") => {
+    bulkAction([...selected], action);
+    stopSelecting();
+  };
+  const rowFor = (r: Row) => (
+    <TaskRow
+      key={r.inst.id}
+      row={r}
+      selected={selecting ? selected.has(r.inst.id) : undefined}
+      onOpen={() => (selecting ? toggleSel(r.inst.id) : onOpen(r.task))}
+    />
+  );
+
+  // 截图/演示用：?demo=bulk 时自动勾上前两条
+  useEffect(() => {
+    if (!demoBulk || selected.size > 0) return;
+    const pick = [...buckets.overdue, ...buckets.today].slice(0, 2).map((r) => r.inst.id);
+    if (pick.length) setSelected(new Set(pick));
+  }, [demoBulk, buckets.overdue, buckets.today, selected.size]);
 
   if (compact) {
     return (
@@ -471,6 +506,14 @@ function TodayView({
             今天 {todayTotal} 件 · 逾期 {overdue.length} 件 · 已完成 {doneToday}/{todayTotal}
           </div>
         </div>
+        {overdue.length + pending.length > 1 && (
+          <button
+            className="ghost sm"
+            onClick={() => (selecting ? stopSelecting() : setSelecting(true))}
+          >
+            {selecting ? "退出选择" : "批量处理"}
+          </button>
+        )}
       </div>
 
       {buckets.prompt.length > 0 && <PromptCard rows={buckets.prompt} />}
@@ -481,9 +524,7 @@ function TodayView({
             <span className="section-title warn">逾期</span>
             <span className="section-count">{overdue.length}</span>
           </div>
-          {overdue.slice(0, 7).map((r) => (
-            <TaskRow key={r.inst.id} row={r} onOpen={() => onOpen(r.task)} />
-          ))}
+          {overdue.slice(0, selecting ? overdue.length : 7).map(rowFor)}
           {overdue.length > 7 && <div className="more">还有 {overdue.length - 7} 条逾期</div>}
         </section>
       )}
@@ -493,9 +534,7 @@ function TodayView({
           <span className="section-title">今天</span>
           <span className="section-count">{pending.length}</span>
         </div>
-        {pending.map((r) => (
-          <TaskRow key={r.inst.id} row={r} onOpen={() => onOpen(r.task)} />
-        ))}
+        {pending.map(rowFor)}
         {pending.length === 0 && (
           <div className={`empty${overdue.length > 0 ? " sm" : ""}`}>
             {overdue.length > 0 ? (
@@ -523,6 +562,27 @@ function TodayView({
       <div className="tip">
         提示：<kbd>Ctrl</kbd> + <kbd>K</kbd> 快速添加，<kbd>N</kbd> 新建任务。
       </div>
+
+      {selecting && <div style={{ height: 64 }} />}
+      {selecting && (
+        <div className="bulkbar">
+          <span className="bulk-count">已选 {selected.size} 条</span>          <button className="ghost sm" onClick={() => setSelected(new Set([...overdue, ...pending].map((r) => r.inst.id)))}>
+            全选
+          </button>
+          <button className="primary sm" disabled={!selected.size} onClick={() => runBulk("done")}>
+            完成
+          </button>
+          <button className="ghost sm" disabled={!selected.size} onClick={() => runBulk("postpone")}>
+            顺延到今天
+          </button>
+          <button className="ghost sm" disabled={!selected.size} onClick={() => runBulk("skip")}>
+            放弃
+          </button>
+          <button className="ghost sm" onClick={stopSelecting}>
+            取消
+          </button>
+        </div>
+      )}
     </>
   );
 }

@@ -283,6 +283,20 @@ export function toPayload(task: Task): TaskPayload {
 export const api = {
   health: () => request<ApiHealth>("/health"),
 
+  /** 首屏聚合：项目 + 任务 + 实例 + 账号 + 设备，一次拿全 */
+  bootstrap: () =>
+    request<{
+      today: string;
+      planVersion: number;
+      user: ApiUser;
+      client?: { syncMinutes: number };
+      settings: Settings;
+      projects: ApiProject[];
+      tasks: ApiTask[];
+      instances: { today: string; planVersion: number; items: ApiInstance[] };
+      devices: ApiDevice[];
+    }>("/bootstrap"),
+
   me: () =>
     request<{
       user: ApiUser;
@@ -345,8 +359,14 @@ export const api = {
   deleteTask: (id: number) => request<{ ok: true }>(`/tasks/${id}`, { method: "DELETE" }),
   restoreTask: (id: number) => request<{ ok: true }>(`/tasks/${id}/restore`, { method: "POST", body: "{}" }),
 
-  instances: () =>
-    request<{ today: string; planVersion: number; items: ApiInstance[] }>("/instances"),
+  instances: () => request<{ today: string; planVersion: number; items: ApiInstance[] }>("/instances"),
+
+  /** 批量处理：一次请求处理多条，避免几十个来回 */
+  bulkInstances: (ids: number[], action: "done" | "skip" | "postpone") =>
+    request<{ ok: true; affected: number }>("/instances/bulk", {
+      method: "POST",
+      body: JSON.stringify({ ids, action, by: "web" }),
+    }),
 
   instanceAction: (id: number, action: "done" | "undone" | "skip" | "snooze", body: Record<string, unknown> = {}) =>
     request<ApiInstance>(`/instances/${id}/${action}`, { method: "POST", body: JSON.stringify(body) }),

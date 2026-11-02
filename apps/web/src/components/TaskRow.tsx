@@ -15,7 +15,17 @@ function overdueText(row: Row): string {
   return "逾期";
 }
 
-export function TaskRow({ row, onOpen, compact }: { row: Row; onOpen: () => void; compact?: boolean }) {
+export function TaskRow({
+  row,
+  onOpen,
+  compact,
+  selected,
+}: {
+  row: Row;
+  onOpen: () => void;
+  compact?: boolean;
+  selected?: boolean;
+}) {
   const { toggle, today } = useStore();
   const { inst, task, project } = row;
   const done = inst.status === "done";
@@ -30,7 +40,12 @@ export function TaskRow({ row, onOpen, compact }: { row: Row; onOpen: () => void
   const snoozed = snoozeUntil !== null && snoozeUntil.getTime() > Date.now();
 
   return (
-    <div className={`row${done ? " is-done" : ""}${skipped ? " is-skipped" : ""}${overdue ? " is-overdue" : ""}`}>
+    <div className={`row${done ? " is-done" : ""}${skipped ? " is-skipped" : ""}${overdue ? " is-overdue" : ""}${selected ? " is-selected" : ""}${selected !== undefined ? " is-picking" : ""}`}>
+      {selected !== undefined && (
+        <span className={`pickbox${selected ? " on" : ""}`} aria-hidden>
+          {selected && <Check size={11} />}
+        </span>
+      )}
       <button
         className={`circle${done ? " on" : ""}${skipped ? " skip" : ""}`}
         onClick={(e) => {

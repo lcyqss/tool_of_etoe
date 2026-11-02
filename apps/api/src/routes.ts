@@ -77,6 +77,30 @@ const DEFAULT_SETTINGS = {
 
 type Settings = typeof DEFAULT_SETTINGS;
 
+function projectOut(p: Record<string, unknown> & { task_count?: number }) {
+  return {
+    id: p.id as number,
+    name: p.name as string,
+    color: p.color as string,
+    icon: (p.icon as string) ?? null,
+    sort: p.sort as number,
+    taskCount: p.task_count ?? 0,
+  };
+}
+
+function deviceOut(d: Record<string, unknown>) {
+  return {
+    id: d.id,
+    name: d.name,
+    platform: d.platform,
+    appVersion: d.app_version,
+    lastSeenAt: d.last_seen_at,
+    muteUntil: d.mute_until,
+    createdAt: d.created_at,
+    expiresAt: d.expires_at,
+  };
+}
+
 function getSettings(userId: number): Settings {
   const rows = db.prepare("SELECT key, value FROM setting WHERE user_id = ?").all(userId) as unknown as {
     key: string;
@@ -391,16 +415,8 @@ export async function registerRoutes(app: FastifyInstance) {
         "SELECT id, name, platform, app_version, last_seen_at, mute_until, created_at, expires_at, revoked_at FROM device WHERE user_id = ? AND revoked_at IS NULL ORDER BY id",
       )
       .all(user.id) as unknown as Record<string, unknown>[];
-    return rows.map((d) => ({
-      id: d.id,
-      name: d.name,
-      platform: d.platform,
-      appVersion: d.app_version,
-      lastSeenAt: d.last_seen_at,
-      muteUntil: d.mute_until,
-      createdAt: d.created_at,
-      expiresAt: d.expires_at,
-    }));
+    return rows.map(deviceOut);
+
   });
 
   app.delete("/api/v1/devices/:id", async (req) => {
@@ -442,6 +458,65 @@ export async function registerRoutes(app: FastifyInstance) {
     };
   });
 
+  // ---------- 首屏聚合 ----------
+  // 网页打开时本来要发 6 个请求（projects/tasks×2/instances/me/devices），
+  // 到美西 RTT 200ms 左右，串起来的感知很明显。这里合成一次返回。
+  app.get("/api/v1/bootstrap", async (req) => {
+    const user = requireUser(req);
+    const q = req.query as Record<string, string | undefined>;
+    const today = localDate(user.timezone);
+    const from = q.from ?? addDays(today, -10);
+    const to = q.to ?? addDays(today, 14);
+    materialize(user);
+
+    const projects = db
+      .prepare(
+        `SELECT p.*,
+                (SELECT COUNT(*) FROM task t WHERE t.project_id = p.id AND t.status = 'active' AND t.deleted_at IS NULL) AS task_count
+           FROM project p
+          WHERE p.user_id = ? AND p.deleted_at IS NULL
+          ORDER BY p.sort, p.id`,
+      )
+      .all(user.id) as unknown as (Record<string, unknown> & { task_count: number })[];
+
+    const taskRows = db
+      .prepare("SELECT * FROM task WHERE user_id = ? ORDER BY sort, id")
+      .all(user.id) as unknown as TaskRow[];
+
+    const instanceRows = db
+      .prepare(
+        `SELECT i.*, t.title AS task_title, t.kind AS kind, t.rrule AS rrule, t.remind_max AS remind_max,
+                p.id AS project_id, p.name AS project_name, p.color AS project_color
+           FROM task_instance i
+           JOIN task t ON t.id = i.task_id
+           LEFT JOIN project p ON p.id = t.project_id
+          WHERE i.user_id = ?
+            AND (i.due_date BETWEEN ? AND ?
+                 OR (i.status = 'pending' AND i.due_date < ? AND i.due_date >= ?))
+          ORDER BY i.due_date, i.due_at`,
+      )
+      .all(user.id, from, to, from, addDays(today, -365)) as unknown as JoinedInstance[];
+
+    const devices = db
+      .prepare(
+        "SELECT id, name, platform, app_version, last_seen_at, mute_until, created_at, expires_at, revoked_at FROM device WHERE user_id = ? AND revoked_at IS NULL ORDER BY id",
+      )
+      .all(user.id) as unknown as Record<string, unknown>[];
+
+    return {
+      today,
+      planVersion: planVersion(),
+      serverTime: nowIso(),
+      user: { id: user.id, username: user.username, timezone: user.timezone, role: user.role },
+      client: { syncMinutes: syncMinutes() },
+      settings: getSettings(user.id),
+      projects: projects.map(projectOut),
+      tasks: taskRows.map(taskOut),
+      instances: { today, planVersion: planVersion(), items: instanceRows.map(instanceOut) },
+      devices: devices.map(deviceOut),
+    };
+  });
+
   // ---------- 项目 ----------
   app.get("/api/v1/projects", async (req) => {
     const user = requireUser(req);
@@ -454,14 +529,7 @@ export async function registerRoutes(app: FastifyInstance) {
           ORDER BY p.sort, p.id`,
       )
       .all(user.id) as unknown as (Record<string, unknown> & { task_count: number })[];
-    return rows.map((p) => ({
-      id: p.id as number,
-      name: p.name as string,
-      color: p.color as string,
-      icon: (p.icon as string) ?? null,
-      sort: p.sort as number,
-      taskCount: p.task_count,
-    }));
+    return rows.map(projectOut);
   });
 
   app.post("/api/v1/projects", async (req, reply) => {
@@ -791,6 +859,82 @@ export async function registerRoutes(app: FastifyInstance) {
       )
       .all(user.id, from, to, from, staleFloor) as unknown as JoinedInstance[];
     return { today, planVersion: planVersion(), items: rows.map(instanceOut) };
+  });
+
+  // 批量处理：逾期堆了一屏时，一条条点要发几十个请求
+  app.post("/api/v1/instances/bulk", async (req) => {
+    const user = requireUser(req);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const action = String(body.action ?? "");
+    const raw = Array.isArray(body.ids) ? body.ids : [];
+    const ids = raw.map((x) => Number(x)).filter((n) => Number.isFinite(n) && n > 0).slice(0, 200);
+    if (!ids.length) throw new ApiError(400, "EMPTY", "没有选中任何待办");
+    if (!["done", "skip", "postpone", "undone"].includes(action)) {
+      throw new ApiError(400, "BAD_ACTION", "不支持的操作");
+    }
+
+    const ts = nowIso();
+    const today = localDate(user.timezone);
+    let affected = 0;
+
+    for (const id of ids) {
+      const inst = instanceById(id, user.id);
+      if (!inst) continue;
+
+      if (action === "undone") {
+        db.prepare(
+          `UPDATE task_instance
+              SET status = 'pending', done_at = NULL, done_by = NULL,
+                  skip_reason = NULL, snooze_until = NULL, prompted_at = NULL
+            WHERE id = ?`,
+        ).run(id);
+        affected += 1;
+        continue;
+      }
+
+      // 已经处理过的不再覆盖（和单条接口保持一致）
+      if (inst.status !== "pending") continue;
+
+      if (action === "done") {
+        db.prepare(
+          "UPDATE task_instance SET status = 'done', done_at = ?, done_by = ? WHERE id = ?",
+        ).run(ts, typeof body.by === "string" ? body.by : "web", id);
+        affected += 1;
+      } else if (action === "skip") {
+        db.prepare("UPDATE task_instance SET status = 'skipped', skip_reason = 'user' WHERE id = ?").run(id);
+        affected += 1;
+      } else if (action === "postpone") {
+        if (inst.due_date === today) continue;
+        const clash = db
+          .prepare("SELECT id FROM task_instance WHERE task_id = ? AND due_date = ?")
+          .get(inst.task_id, today) as { id: number } | undefined;
+        if (clash) {
+          // 今天已经有一条了：把旧的合并掉，不报错
+          db.prepare(
+            "UPDATE task_instance SET status = 'skipped', skip_reason = 'merged', prompted_at = ? WHERE id = ?",
+          ).run(ts, id);
+          affected += 1;
+          continue;
+        }
+        const task = db.prepare("SELECT * FROM task WHERE id = ?").get(inst.task_id) as unknown as TaskRow;
+        const clock = task.due_time ?? task.remind_at ?? user.all_day_remind_at;
+        db.prepare(
+          `UPDATE task_instance
+              SET due_date = ?, due_at = ?, is_overridden = 1, prompted_at = ?,
+                  moved_from = CASE
+                    WHEN moved_from IS NULL OR moved_from = '' THEN ?
+                    ELSE moved_from || ',' || ?
+                  END,
+                  remind_count = 0, last_reminded_at = NULL,
+                  snooze_until = NULL, snooze_count = 0
+            WHERE id = ?`,
+        ).run(today, zonedToUtc(today, clock, user.timezone), ts, inst.due_date, inst.due_date, id);
+        affected += 1;
+      }
+    }
+
+    bumpPlan();
+    return { ok: true, affected };
   });
 
   app.post("/api/v1/instances/:id/:action", async (req) => {
