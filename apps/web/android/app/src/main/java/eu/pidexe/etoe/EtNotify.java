@@ -81,6 +81,14 @@ public final class EtNotify {
             c, id * 10 + 2, snooze, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
 
+        Intent mute = new Intent(c, EtActionReceiver.class)
+            .setAction(EtActionReceiver.ACTION_MUTE)
+            .putExtra("instanceId", instanceId)
+            .putExtra("notifyId", id);
+        PendingIntent mutePi = PendingIntent.getBroadcast(
+            c, id * 10 + 3, mute, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        );
+
         Notification n = new NotificationCompat.Builder(c, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_etoe)
             .setContentTitle(title)
@@ -93,7 +101,8 @@ public final class EtNotify {
             .setAutoCancel(true)
             .setContentIntent(openPi)
             .addAction(0, "完成", donePi)
-            .addAction(0, tomorrow ? "改到明天" : "10 分钟后", snoozePi)
+            .addAction(0, tomorrow ? "改到明天" : EtStore.snoozeMinutes(c) + " 分钟后", snoozePi)
+            .addAction(0, "今天不再", mutePi)
             .build();
 
         NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);

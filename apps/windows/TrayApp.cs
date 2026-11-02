@@ -168,6 +168,10 @@ public sealed class TrayApp : ApplicationContext
             {
                 _state.ServerSyncMinutes = plan.Client.SyncMinutes;
             }
+            if (plan.Client is { SnoozeMinutes: > 0 })
+            {
+                _state.SnoozeMinutes = plan.Client.SnoozeMinutes;
+            }
             // 网页端设的免打扰是"用户设置"，默认以它为准；本地勾了自定义才不管
             if (_state.UseServerQuiet && plan.Client?.QuietHours is { } quiet)
             {
@@ -377,6 +381,8 @@ public sealed class TrayApp : ApplicationContext
 
         foreach (var item in _state.Items)
         {
+            // 今天不再提醒：这条今天不弹
+            if (item.MuteUntil is DateTimeOffset mute && mute > now) continue;
             // 被推迟过的：推迟时刻再响一次（用户主动要的，不占提醒额度）
             var snoozeAt = DateTimeOffset.MinValue;
             if (item.SnoozeUntil is DateTimeOffset until)
@@ -459,8 +465,14 @@ public sealed class TrayApp : ApplicationContext
                 new ToastButton()
                     // 只有推迟次数用完了才换成「改到明天」；
                     // "今天最后一次自动提醒"不该影响这个按钮
-                    .SetContent(item.SnoozeCount >= 3 ? "改到明天" : "10 分钟后")
+                    .SetContent(item.SnoozeCount >= 3 ? "改到明天" : $"{_state.SnoozeMinutes} 分钟后")
                     .AddArgument("action", item.SnoozeCount >= 3 ? "tomorrow" : "snooze")
+                    .AddArgument("id", item.InstanceId.ToString())
+            )
+            .AddButton(
+                new ToastButton()
+                    .SetContent("今天不再")
+                    .AddArgument("action", "mute")
                     .AddArgument("id", item.InstanceId.ToString())
             )
             .GetToastContent();

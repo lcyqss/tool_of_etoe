@@ -115,6 +115,15 @@ public final class EtStore {
         prefs(c).edit().putInt("sync_minutes", minutes).apply();
     }
 
+    /** 通知上「N 分钟后」的 N，由服务端 snoozeOptions 的第一项决定 */
+    public static int snoozeMinutes(Context c) {
+        return prefs(c).getInt("snooze_minutes", 10);
+    }
+
+    public static void saveSnoozeMinutes(Context c, int minutes) {
+        if (minutes >= 1 && minutes <= 1440) prefs(c).edit().putInt("snooze_minutes", minutes).apply();
+    }
+
     /** 免打扰：存成 "1|23:00|07:30"（启用|开始|结束），和网页设置同源 */
     public static void saveQuiet(Context c, boolean enabled, String from, String to) {
         prefs(c).edit().putString("quiet", (enabled ? "1" : "0") + "|" + from + "|" + to).apply();

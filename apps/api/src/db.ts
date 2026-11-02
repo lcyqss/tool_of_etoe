@@ -37,6 +37,10 @@ function migrate(): void {
   if (!instCols.some((c) => c.name === "moved_from")) {
     db.exec("ALTER TABLE task_instance ADD COLUMN moved_from TEXT");
   }
+  // 实例级"今天不再提醒"：任务仍然待办，只是今天不再弹
+  if (!instCols.some((c) => c.name === "mute_until")) {
+    db.exec("ALTER TABLE task_instance ADD COLUMN mute_until TEXT");
+  }
 }
 
 migrate();
@@ -94,6 +98,7 @@ export interface InstanceRow {
   skip_reason: string | null;
   snooze_until: string | null;
   snooze_count: number;
+  mute_until: string | null;
   remind_count: number;
   last_reminded_at: string | null;
   prompted_at: string | null;

@@ -5,12 +5,14 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 
-/** 通知上的「完成 / 10 分钟后」，直接打接口再重排，不需要打开 App */
+/** 通知上的「完成 / N 分钟后 / 今天不再」，直接打接口再重排，不需要打开 App */
 public class EtActionReceiver extends BroadcastReceiver {
     public static final String ACTION_DONE = "eu.pidexe.etoe.action.DONE";
     public static final String ACTION_SNOOZE = "eu.pidexe.etoe.action.SNOOZE";
     /** 今天最后一次提醒后，第二个按钮变成「改到明天」 */
     public static final String ACTION_TOMORROW = "eu.pidexe.etoe.action.TOMORROW";
+    /** 今天不再提醒：任务还是待办，只是今天不再弹 */
+    public static final String ACTION_MUTE = "eu.pidexe.etoe.action.MUTE";
 
     @Override
     public void onReceive(Context context, Intent intent) {
@@ -44,7 +46,10 @@ public class EtActionReceiver extends BroadcastReceiver {
                         if (ACTION_DONE.equals(action)) {
                             EtApi.post(app, "/instances/" + instanceId + "/done", "{\"by\":\"android\"}");
                         } else if (ACTION_SNOOZE.equals(action)) {
-                            EtApi.post(app, "/instances/" + instanceId + "/snooze", "{\"minutes\":10}");
+                            int minutes = EtStore.snoozeMinutes(app);
+                            EtApi.post(app, "/instances/" + instanceId + "/snooze", "{\"minutes\":" + minutes + "}");
+                        } else if (ACTION_MUTE.equals(action)) {
+                            EtApi.post(app, "/instances/" + instanceId + "/mute", "{}");
                         } else if (ACTION_TOMORROW.equals(action)) {
                             java.util.Calendar cal = java.util.Calendar.getInstance();
                             cal.add(java.util.Calendar.DAY_OF_MONTH, 1);

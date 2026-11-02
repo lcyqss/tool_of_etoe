@@ -26,7 +26,7 @@ export function TaskRow({
   compact?: boolean;
   selected?: boolean;
 }) {
-  const { toggle, today } = useStore();
+  const { toggle, today, mute } = useStore();
   const { inst, task, project } = row;
   const done = inst.status === "done";
   const skipped = inst.status === "skipped";
@@ -39,6 +39,9 @@ export function TaskRow({
   const clock = task.dueTime ?? (inst ? clockOf(inst.dueAt) : task.remindAt);
   const snoozeUntil = inst.snoozeUntil ? new Date(inst.snoozeUntil) : null;
   const snoozed = snoozeUntil !== null && snoozeUntil.getTime() > Date.now();
+  // 今天不再提醒（实例级静音）
+  const muteUntil = inst.muteUntil ? new Date(inst.muteUntil) : null;
+  const muted = muteUntil !== null && muteUntil.getTime() > Date.now();
 
   return (
     <div className={`row${done ? " is-done" : ""}${skipped ? " is-skipped" : ""}${overdue ? " is-overdue" : ""}${selected ? " is-selected" : ""}${selected !== undefined ? " is-picking" : ""}`}>
@@ -79,6 +82,7 @@ export function TaskRow({
           {snoozed && clock !== "" && (
             <span className="tag">推迟到 {clockOf(snoozeUntil!.toISOString())}</span>
           )}
+          {muted && <span className="tag">今天不再提醒</span>}
           {task.repeat.kind !== "once" && <span>{repeatLabel(task.repeat)}</span>}
           {task.tags.slice(0, 2).map((t) => (
             <span key={t} className="tag">
@@ -104,7 +108,19 @@ export function TaskRow({
 
       <div className="row-side">
         {overdue && !compact && <span className="overdue-pill">{overdueText(row)}</span>}
-        {task.remindOffsets.length > 0 && <Bell size={14} className="bell" />}
+        {task.remindOffsets.length > 0 && (
+          <button
+            className={`icon-btn bellbtn${muted ? " off" : ""}`}
+            title={muted ? "恢复今天的提醒" : "今天不再提醒"}
+            aria-label={muted ? "恢复今天的提醒" : "今天不再提醒"}
+            onClick={(e) => {
+              e.stopPropagation();
+              mute(inst.id, !muted);
+            }}
+          >
+            <Bell size={14} className="bell" />
+          </button>
+        )}
         <button className="icon-btn" onClick={onOpen} aria-label="更多">
           <Dots size={16} />
         </button>

@@ -58,10 +58,15 @@ public final class EtScheduler {
                 );
             }
             int minutes = client.optInt("syncMinutes", 0);
-            if (minutes <= 0) return;
-            if (minutes == EtStore.syncMinutes(c)) return;
-            EtStore.saveSyncMinutes(c, minutes);
-            EtSyncWorker.schedule(c, minutes);
+            if (minutes > 0) {
+                if (minutes != EtStore.syncMinutes(c)) {
+                    EtStore.saveSyncMinutes(c, minutes);
+                    EtSyncWorker.schedule(c, minutes);
+                }
+            }
+            // 通知上「N 分钟后」的 N，跟着服务端设置走
+            int snooze = client.optInt("snoozeMinutes", 0);
+            if (snooze > 0) EtStore.saveSnoozeMinutes(c, snooze);
         } catch (Exception ignored) {
             // 解析失败就保持原样
         }
@@ -113,6 +118,10 @@ public final class EtScheduler {
             String project = item.optString("projectName", "");
             String repeat = item.optString("repeatLabel", "");
             String body = project.isEmpty() ? repeat : (repeat.isEmpty() ? project : project + " · " + repeat);
+
+            // 今天不再提醒：这条今天不排任何闹钟
+            String muteRaw = item.optString("muteUntil", "");
+            if (!muteRaw.isEmpty() && parseIso(muteRaw) > System.currentTimeMillis()) continue;
 
             // 被推迟过的条目：推迟时刻再响一次
             boolean canSnooze = item.optInt("snoozeCount", 0) < 3;

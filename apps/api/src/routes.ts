@@ -101,8 +101,14 @@ function deviceOut(d: Record<string, unknown>) {
   };
 }
 
-function getSettings(userId: number): Settings {
-  const rows = db.prepare("SELECT key, value FROM setting WHERE user_id = ?").all(userId) as unknown as {
+/** 通知上「N 分钟后」用哪一档：取用户设置 snoozeOptions 的第一个（默认 10） */
+function snoozeMinutesFor(userId: number): number {
+  const list = getSettings(userId).snoozeOptions;
+  const first = Array.isArray(list) ? Number(list[0]) : NaN;
+  return Number.isFinite(first) && first >= 1 && first <= 1440 ? first : 10;
+}
+
+function getSettings(userId: number): Settings {  const rows = db.prepare("SELECT key, value FROM setting WHERE user_id = ?").all(userId) as unknown as {
     key: string;
     value: string;
   }[];
@@ -189,6 +195,7 @@ function instanceOut(i: JoinedInstance) {
     skipReason: i.skip_reason,
     snoozeUntil: i.snooze_until,
     snoozeCount: i.snooze_count,
+    muteUntil: i.mute_until,
     remindCount: i.remind_count,
     remindMax: i.remind_max,
     promptedAt: i.prompted_at,
@@ -975,8 +982,24 @@ export async function registerRoutes(app: FastifyInstance) {
           "UPDATE task_instance SET status = 'skipped', skip_reason = ? WHERE id = ?",
         ).run(typeof body.reason === "string" ? body.reason : "user", id);
         break;
+      case "mute": {
+        // 今天不再提醒：任务还是待办，只是今天不再弹。
+        // 默认到本地当天 23:59:59，也可以传 minutes 精确控制
+        const minutes = body.minutes === undefined ? null : intIn(body.minutes, "minutes", 1, 1440, 60);
+        const until =
+          minutes === null
+            ? new Date(zonedToUtc(localDate(user.timezone), "23:59", user.timezone)).toISOString()
+            : new Date(Date.now() + minutes * 60_000).toISOString();
+        db.prepare("UPDATE task_instance SET mute_until = ?, snooze_until = NULL WHERE id = ?").run(until, id);
+        bumpPlan();
+        return { ...instanceOut(instanceById(id, user.id)!), mutedUntil: until };
+      }
+      case "unmute":
+        db.prepare("UPDATE task_instance SET mute_until = NULL WHERE id = ?").run(id);
+        bumpPlan();
+        return instanceOut(instanceById(id, user.id)!);
       case "snooze": {
-        const minutes = intIn(body.minutes, "minutes", 1, 1440, 10);
+        const minutes = intIn(body.minutes, "minutes", 1, 1440, snoozeMinutesFor(user.id));
         const nowMs = Date.now();
         const activeUntil = inst.snooze_until ? new Date(inst.snooze_until).getTime() : 0;
         // 已经推迟过、且还没到点：多半是在另一台设备上又点了一次，
@@ -1097,7 +1120,12 @@ export async function registerRoutes(app: FastifyInstance) {
 
     return reply.header("ETag", etag).send({
       planVersion: version,
-      client: { syncMinutes: syncMinutes(), quietHours: getSettings(user.id).quietHours },
+      client: {
+        syncMinutes: syncMinutes(),
+        quietHours: getSettings(user.id).quietHours,
+        // 通知上「N 分钟后」用哪一档：取用户设置里的第一个
+        snoozeMinutes: snoozeMinutesFor(user.id),
+      },
       serverTime: nowIso(),
       generatedAt: nowIso(),
       items: rows.map((i) => ({
@@ -1114,6 +1142,7 @@ export async function registerRoutes(app: FastifyInstance) {
         status: i.status,
         snoozeUntil: i.snooze_until,
         snoozeCount: i.snooze_count,
+        muteUntil: i.mute_until,
         isOverridden: i.is_overridden === 1,
       })),
     });

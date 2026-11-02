@@ -51,6 +51,7 @@ export interface Instance {
   skipReason?: string;
   snoozeUntil?: string | null;
   snoozeCount?: number;
+  muteUntil?: string | null;
   remindCount: number;
   promptedAt?: string | null;
   isOverridden?: boolean;
@@ -62,6 +63,9 @@ export interface Settings {
   digestEvening: { enabled: boolean; time: string };
   allDayRemindAt: string;
   muteUntil: string | null;
+  /** 通知上「N 分钟后」可选的档位，第一个是默认 */
+  snoozeOptions: number[];
+  overduePromptDays: number;
 }
 
 export interface Device {

@@ -162,6 +162,7 @@ export interface ApiInstance {
   skipReason: string | null;
   snoozeUntil: string | null;
   snoozeCount: number;
+  muteUntil: string | null;
   remindCount: number;
   promptedAt: string | null;
   isOverridden: boolean;
@@ -238,6 +239,7 @@ export function instanceFromApi(i: ApiInstance): Instance {
     skipReason: i.skipReason ?? undefined,
     snoozeUntil: i.snoozeUntil,
     snoozeCount: i.snoozeCount,
+    muteUntil: i.muteUntil,
     remindCount: i.remindCount,
     promptedAt: i.promptedAt,
     isOverridden: i.isOverridden,
@@ -368,8 +370,11 @@ export const api = {
       body: JSON.stringify({ ids, action, by: "web" }),
     }),
 
-  instanceAction: (id: number, action: "done" | "undone" | "skip" | "snooze", body: Record<string, unknown> = {}) =>
-    request<ApiInstance>(`/instances/${id}/${action}`, { method: "POST", body: JSON.stringify(body) }),
+  instanceAction: (
+    id: number,
+    action: "done" | "undone" | "skip" | "snooze" | "mute" | "unmute",
+    body: Record<string, unknown> = {},
+  ) => request<ApiInstance>(`/instances/${id}/${action}`, { method: "POST", body: JSON.stringify(body) }),
   patchInstance: (id: number, body: { dueDate?: string; dueAt?: string }) =>
     request<ApiInstance>(`/instances/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
 

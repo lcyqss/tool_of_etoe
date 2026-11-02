@@ -39,6 +39,10 @@ public sealed class PlanItem
 
     [JsonPropertyName("snoozeUntil")]
     public DateTimeOffset? SnoozeUntil { get; set; }
+
+    /// <summary>今天不再提醒的截止时刻（实例级静音）</summary>
+    [JsonPropertyName("muteUntil")]
+    public DateTimeOffset? MuteUntil { get; set; }
 }
 
 public sealed class PlanResponse
@@ -58,6 +62,10 @@ public sealed class PlanClient
 {
     [JsonPropertyName("syncMinutes")]
     public int SyncMinutes { get; set; } = 15;
+
+    /// <summary>通知上「N 分钟后」的 N，由服务端 snoozeOptions 第一项决定</summary>
+    [JsonPropertyName("snoozeMinutes")]
+    public int SnoozeMinutes { get; set; }
 
     /// <summary>服务端（网页设置里）的免打扰时段</summary>
     [JsonPropertyName("quietHours")]
@@ -97,6 +105,9 @@ public sealed class AppState
 
     /// <summary>服务端最近一次下发的间隔，仅用于显示</summary>
     public int ServerSyncMinutes { get; set; } = 15;
+
+    /// <summary>通知上「N 分钟后」的 N（服务端设置 snoozeOptions 第一项）</summary>
+    public int SnoozeMinutes { get; set; } = 10;
 
     /// <summary>是否弹 Toast</summary>
     public bool Notify { get; set; } = true;

@@ -35,7 +35,11 @@ public static class ToastHandler
                 if (action == "done")
                     await api.PostAsync(state.Server, state.Token, $"/instances/{id}/done", "{\"by\":\"windows\"}");
                 else if (action == "snooze")
-                    await api.PostAsync(state.Server, state.Token, $"/instances/{id}/snooze", "{\"minutes\":10}");
+                    await api.PostAsync(state.Server, state.Token, $"/instances/{id}/snooze",
+                        $"{{\"minutes\":{Math.Max(1, state.SnoozeMinutes)}}}");
+                else if (action == "mute")
+                    // 今天不再提醒：任务还在，只是今天不弹
+                    await api.PostAsync(state.Server, state.Token, $"/instances/{id}/mute", "{}");
                 else if (action == "tomorrow")
                 {
                     // 最后一次提醒后不再提供"10 分钟后"，直接顺延到明天

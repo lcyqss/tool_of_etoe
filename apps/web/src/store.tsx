@@ -24,6 +24,8 @@ const EMPTY_STATE: AppState = {
     digestEvening: { enabled: true, time: "21:30" },
     allDayRemindAt: "09:00",
     muteUntil: null,
+    snoozeOptions: [10, 30, 60],
+    overduePromptDays: 7,
   },
   devices: [],
   planVersion: 0,
@@ -63,6 +65,8 @@ interface StoreValue {
   postpone: (id: number) => void;
   /** 批量：一次处理多条 */
   bulkAction: (ids: number[], action: "done" | "skip" | "postpone") => void;
+  /** 实例级「今天不再提醒」 */
+  mute: (id: number, muted: boolean) => void;
   abandon: (id: number) => void;
   saveTask: (task: Task, opts?: { effectiveFrom?: "today" | "tomorrow" }) => Promise<void>;
   archiveTask: (id: number) => Promise<void>;
@@ -288,8 +292,21 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [patchLocal, notify],
   );
 
-  const bulkAction = useCallback(
-    (ids: number[], action: "done" | "skip" | "postpone") => {
+  /** 实例级「今天不再提醒」 */
+  const mute = useCallback(
+    (id: number, muted: boolean) => {
+      api
+        .instanceAction(id, muted ? "mute" : "unmute")
+        .then(() => {
+          notify(muted ? "今天不再提醒这条" : "已恢复提醒");
+          return reload();
+        })
+        .catch((err: Error) => notify(err.message));
+    },
+    [notify, reload],
+  );
+
+  const bulkAction = useCallback(    (ids: number[], action: "done" | "skip" | "postpone") => {
       if (!ids.length) return;
       api
         .bulkInstances(ids, action)
@@ -446,6 +463,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     state,
     today,
     rows,
+    mute,
     bulkAction,
     me,
     syncMinutes,

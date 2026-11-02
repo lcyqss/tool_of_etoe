@@ -2042,3 +2042,20 @@ textarea.control {
 .pickbox {
   margin-right: 0;
 }
+
+/* 行上的「今天不再提醒」开关 */
+.bellbtn {
+  background: none;
+  border: 0;
+  padding: 0 2px;
+  cursor: pointer;
+  color: inherit;
+  display: inline-flex;
+  align-items: center;
+}
+.bellbtn.off {
+  opacity: 0.35;
+}
+.bellbtn.off .bell {
+  text-decoration: line-through;
+}
