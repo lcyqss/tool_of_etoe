@@ -55,6 +55,15 @@
             </intent-filter>
         </receiver>
 
+        <!-- 解锁屏幕时顺手同步一次：小部件不用等满 15 分钟 -->
+        <receiver
+            android:name=".EtWakeReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.USER_PRESENT" />
+            </intent-filter>
+        </receiver>
+
         <!-- 小部件翻页 -->
         <receiver
             android:name=".EtPageReceiver"

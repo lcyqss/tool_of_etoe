@@ -42,7 +42,8 @@ public sealed class TrayApp : ApplicationContext
             _syncDebounce = Task.Run(async () =>
             {
                 await Task.Delay(300);
-                await SyncAsync();
+                // 面板如果正开着，同步完要立刻重画，否则看到的还是旧数据
+                await SyncThenRefreshPanelAsync();
             });
         });
 

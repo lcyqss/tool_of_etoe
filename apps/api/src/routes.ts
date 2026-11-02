@@ -337,18 +337,24 @@ export async function registerRoutes(app: FastifyInstance) {
    */
   app.get("/api/v1/ws", { websocket: true }, (socket, req) => {
     const q = (req.query ?? {}) as Record<string, string | undefined>;
+    // 三种认证都要认：
+    // - 浏览器：Cookie（同源握手自动带）
+    // - Android：?token=（WebView 拿不到自定义头）
+    // - Windows：Authorization 头（ClientWebSocket 可以设头，之前漏了导致它一直 4401）
+    const auth = req.headers.authorization;
+    const headerToken = auth && auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
     const queryToken = q.token ?? "";
-    // 不能直接用 currentUser：它读 req.headers，而 WebSocket 握手拿不到自定义头，
-    // 所以这里手动查一次（设备令牌走 query，浏览器走 Cookie）
+
     let user: UserRow | null = null;
-    if (queryToken) {
+    for (const token of [headerToken, queryToken]) {
+      if (!token || user) continue;
       user =
         (db
           .prepare(
             `SELECT u.* FROM device d JOIN user u ON u.id = d.user_id
               WHERE d.token_hash = ? AND d.revoked_at IS NULL AND d.expires_at > ?`,
           )
-          .get(hashToken(queryToken), nowIso()) as unknown as UserRow | undefined) ?? null;
+          .get(hashToken(token), nowIso()) as unknown as UserRow | undefined) ?? null;
     }
     if (!user) {
       const sid = (req.cookies as Record<string, string | undefined> | undefined)?.sid;
