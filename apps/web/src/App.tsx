@@ -1174,21 +1174,21 @@ function SettingsView() {
 
         <div className="setting-row">
           <div>
-            <div className="setting-title">推迟档位</div>
-            <div className="hint">通知上「N 分钟后」用的是第一个（越小越靠前）</div>
+            <div className="setting-title">推迟按钮</div>
+            <div className="hint">
+              通知上只有一个「稍后提醒」按钮，点哪个就用哪个时长
+              {` · 当前：${(state.settings.snoozeOptions?.[0] ?? 10)} 分钟后`}
+            </div>
           </div>
           <div className="chips">
             {[5, 10, 30, 60, 120].map((m) => {
-              const list = state.settings.snoozeOptions?.length ? state.settings.snoozeOptions : [10];
-              const on = list.includes(m);
+              const current = state.settings.snoozeOptions?.[0] ?? 10;
+              const on = current === m;
               return (
                 <button
                   key={m}
                   className={`chip${on ? " on" : ""}`}
-                  onClick={() => {
-                    const next = on ? list.filter((x) => x !== m) : [...list, m].sort((a, b) => a - b);
-                    updateSettings({ snoozeOptions: next.length ? next : [10] });
-                  }}
+                  onClick={() => updateSettings({ snoozeOptions: [m] })}
                 >
                   {m} 分钟
                 </button>
