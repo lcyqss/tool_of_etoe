@@ -29,6 +29,12 @@ services:
       timeout: 5s
       retries: 3
       start_period: 10s
+    # 日志不设上限会把 2G 磁盘写满，滚动保留
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "4"
     networks: [etoe]
 
   web:
@@ -44,6 +50,11 @@ services:
     depends_on:
       api:
         condition: service_healthy
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "4"
     networks: [etoe]
 
 networks:

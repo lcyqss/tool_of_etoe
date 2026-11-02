@@ -466,7 +466,8 @@ export async function registerRoutes(app: FastifyInstance) {
     const q = req.query as Record<string, string | undefined>;
     const today = localDate(user.timezone);
     const from = q.from ?? addDays(today, -10);
-    const to = q.to ?? addDays(today, 14);
+    // 网页首屏只用到"今天 + 逾期"，往后给 2 天余量就够（跨午夜、明天顺延）
+    const to = q.to ?? addDays(today, 2);
     materialize(user);
 
     const projects = db
@@ -840,7 +841,8 @@ export async function registerRoutes(app: FastifyInstance) {
     const q = req.query as Record<string, string | undefined>;
     const today = localDate(user.timezone);
     const from = q.from ?? addDays(today, -10);
-    const to = q.to ?? addDays(today, 14);
+    // 网页已改走 /bootstrap，这里只剩小部件缓存和调试用，窗口同样收窄
+    const to = q.to ?? addDays(today, 2);
     materialize(user);
     // 窗口外的「未完成」也要带回来：一次性任务逾期超过 from 之后
     // 会从这里消失，但它在界面上属于"逾期"，不能凭空没了
@@ -1389,7 +1391,6 @@ export async function registerRoutes(app: FastifyInstance) {
         db.prepare("DELETE FROM task_instance WHERE user_id = ?").run(user.id);
         db.prepare("DELETE FROM task WHERE user_id = ?").run(user.id);
         db.prepare("DELETE FROM project WHERE user_id = ?").run(user.id);
-        db.prepare("DELETE FROM notification_log WHERE user_id = ?").run(user.id);
       }
       db.exec("COMMIT");
     } catch (err) {
@@ -1509,8 +1510,6 @@ export async function registerRoutes(app: FastifyInstance) {
 
     db.exec("BEGIN");
     try {
-      db.prepare("DELETE FROM notification_log WHERE user_id = ?").run(id);
-      db.prepare("DELETE FROM channel WHERE user_id = ?").run(id);
       db.prepare("DELETE FROM setting WHERE user_id = ?").run(id);
       db.prepare("DELETE FROM task_instance WHERE user_id = ?").run(id);
       db.prepare("DELETE FROM task WHERE user_id = ?").run(id);

@@ -696,7 +696,8 @@ function TaskList({
     const checklistDone = task.checklist.filter((c) => c.done).length;
     const remind = task.remindOffsets.length > 0;
     // 没设具体时间的任务也显示实例时刻，避免"只有今天"看不出什么时候
-    const clock = task.dueTime ?? clockOf(inst?.dueAt ?? null);
+    // 实例不在返回窗口时，退回到任务的提醒时刻（同一个值）
+    const clock = task.dueTime ?? (inst ? clockOf(inst.dueAt) : task.remindAt);
     const snoozed = !!inst?.snoozeUntil && new Date(inst.snoozeUntil).getTime() > Date.now();
     // 这个列表是按"任务"列的，逾期实例不会单独占一行——至少要在行上标出来
     const lateInst = state.instances.find(

@@ -34,8 +34,9 @@ export function TaskRow({
   const checklistDone = task.checklist.filter((c) => c.done).length;
   const remindersLeft = Math.max(0, task.remindMax - inst.remindCount);
   // 没有设置具体时间的任务，也用实例的真实时刻（全天任务 = 提醒时刻），
-  // 否则列表里只有"今天"，看不出什么时候该做
-  const clock = task.dueTime ?? clockOf(inst.dueAt);
+  // 否则列表里只有"今天"，看不出什么时候该做。
+  // 实例不在返回窗口内时，退回到任务的提醒时刻（两者是同一个值）
+  const clock = task.dueTime ?? (inst ? clockOf(inst.dueAt) : task.remindAt);
   const snoozeUntil = inst.snoozeUntil ? new Date(inst.snoozeUntil) : null;
   const snoozed = snoozeUntil !== null && snoozeUntil.getTime() > Date.now();
 

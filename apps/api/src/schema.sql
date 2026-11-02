@@ -99,31 +99,6 @@ CREATE TABLE IF NOT EXISTS task_instance (
   UNIQUE (task_id, due_date)
 );
 
-CREATE TABLE IF NOT EXISTS channel (
-  id         INTEGER PRIMARY KEY,
-  user_id    INTEGER NOT NULL,
-  type       TEXT NOT NULL,
-  config     TEXT NOT NULL,
-  enabled    INTEGER NOT NULL DEFAULT 1,
-  fail_count INTEGER NOT NULL DEFAULT 0,
-  last_ok_at TEXT,
-  created_at TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS notification_log (
-  id          INTEGER PRIMARY KEY,
-  user_id     INTEGER NOT NULL,
-  instance_id INTEGER,
-  device_id   INTEGER,
-  channel     TEXT NOT NULL,
-  kind        TEXT NOT NULL,
-  dedupe_key  TEXT NOT NULL,
-  ok          INTEGER NOT NULL,
-  error       TEXT,
-  created_at  TEXT NOT NULL,
-  UNIQUE (dedupe_key, channel)
-);
-
 CREATE TABLE IF NOT EXISTS setting (
   user_id INTEGER NOT NULL,
   key     TEXT NOT NULL,
