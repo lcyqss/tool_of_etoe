@@ -37,8 +37,7 @@ public sealed class TrayApp : ApplicationContext
 
         // 实时通道：别的设备改了就立刻同步，不用等下一个定时周期
         _realtime = new Realtime(() =>
-        {
-            // null = 还没有正在跑的同步，直接放行；只有"正在跑"才跳过
+        {            // null = 还没有正在跑的同步，直接放行；只有"正在跑"才跳过
             if (_syncDebounce is { IsCompleted: false }) return;
             _syncDebounce = Task.Run(async () =>
             {
@@ -116,6 +115,20 @@ public sealed class TrayApp : ApplicationContext
         _timer = new System.Windows.Forms.Timer { Interval = 30_000 };
         _timer.Tick += (_, _) => Tick();
         _timer.Start();
+
+        // 连接状态变了要刷新托盘文字（"实时"/"轮询"）。
+        // StatusChanged 来自后台线程，用 BeginInvoke 切回 UI 线程再改控件。
+        _realtime.StatusChanged += (_, _) =>
+        {
+            try
+            {
+                if (_tray.Visible) _tray.Text = BuildTrayText();
+            }
+            catch
+            {
+                // 退出过程中控件可能已释放，忽略
+            }
+        };
 
         // 同步失败时 1 分钟后重试，最多 3 次，别让一次网络抖动白等一刻钟
         _retryTimer = new System.Windows.Forms.Timer { Interval = 60_000 };
@@ -206,7 +219,7 @@ public sealed class TrayApp : ApplicationContext
             _retryTimer.Stop();
             // 每次同步成功都确保实时通道连着（地址/令牌变了会自动重连）
             _realtime.Start(_state.Server, _state.Token ?? "");
-            _tray.Text = $"eToe · {PendingToday()} 件待办 · {_state.LastSync:HH:mm} 同步";
+            UpdateTrayText();
         }
         catch (Exception ex)
         {
@@ -278,16 +291,27 @@ public sealed class TrayApp : ApplicationContext
         BeginLogin();
     }
 
-    private void RefreshTrayText()
+    /// <summary>
+    /// 托盘文字。实时通道连着就显示「实时」，断线显示「轮询」——
+    /// 这样一眼能看出推送到底通没通，不用猜。
+    /// </summary>
+    private void UpdateTrayText()
     {
-        if (string.IsNullOrEmpty(_state.Token))
-        {
-            _tray.Text = "eToe · 未登录";
-            return;
-        }
+        _tray.Text = BuildTrayText();
+    }
+
+    private string BuildTrayText()
+    {
+        if (string.IsNullOrEmpty(_state.Token)) return "eToe · 未登录";
         var sync = _state.LastSync == default ? "未同步" : $"{_state.LastSync.ToLocalTime():HH:mm} 同步";
         var quiet = InQuiet(DateTimeOffset.Now) ? " · 免打扰" : "";
-        _tray.Text = $"eToe · {PendingToday()} 件待办 · {sync}{quiet}";
+        var link = _realtime.Connected ? "实时" : "轮询";
+        return $"eToe · {PendingToday()} 件待办 · {sync} · {link}{quiet}";
+    }
+
+    private void RefreshTrayText()
+    {
+        UpdateTrayText();
     }
 
     /// <summary>现在是否在免打扰时段内</summary>
