@@ -52,6 +52,8 @@ export interface Instance {
   snoozeUntil?: string | null;
   snoozeCount?: number;
   muteUntil?: string | null;
+  /** 真正响过几次（含推迟后的提醒和逾期催促） */
+  fireCount?: number;
   remindCount: number;
   promptedAt?: string | null;
   isOverridden?: boolean;

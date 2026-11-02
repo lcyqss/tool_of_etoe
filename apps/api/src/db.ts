@@ -42,6 +42,10 @@ function migrate(): void {
   if (!instCols.some((c) => c.name === "mute_until")) {
     db.exec("ALTER TABLE task_instance ADD COLUMN mute_until TEXT");
   }
+  // 真正响过多少次（含推迟后的提醒和逾期催促），只用于显示，不参与每日额度
+  if (!instCols.some((c) => c.name === "fire_count")) {
+    db.exec("ALTER TABLE task_instance ADD COLUMN fire_count INTEGER NOT NULL DEFAULT 0");
+  }
 }
 
 migrate();
@@ -100,6 +104,7 @@ export interface InstanceRow {
   snooze_until: string | null;
   snooze_count: number;
   mute_until: string | null;
+  fire_count: number;
   remind_count: number;
   last_reminded_at: string | null;
   prompted_at: string | null;

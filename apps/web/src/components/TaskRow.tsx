@@ -96,12 +96,11 @@ export function TaskRow({
           )}
           {skipped && <span>已跳过</span>}
           {remindersLeft === 0 && !done && !skipped && (
-            <span className="warn">提醒已达上限</span>
+            <span className="warn">今日自动提醒已用完</span>
           )}
-          {remindersLeft > 0 && inst.remindCount > 0 && (
-            <span className="num">
-              已提醒 {inst.remindCount}/{task.remindMax}
-            </span>
+          {/* 响过几次就显示几次：含推迟后的提醒和逾期催促 */}
+          {(inst.fireCount ?? 0) > 0 && !done && !skipped && (
+            <span className="num">已提醒 {inst.fireCount} 次</span>
           )}
         </div>
       </button>

@@ -40,6 +40,10 @@ public sealed class PlanItem
     [JsonPropertyName("snoozeUntil")]
     public DateTimeOffset? SnoozeUntil { get; set; }
 
+    /// <summary>今天真正响过几次（含推迟提醒和逾期催促）</summary>
+    [JsonPropertyName("fireCount")]
+    public int FireCount { get; set; }
+
     /// <summary>今天不再提醒的截止时刻（实例级静音）</summary>
     [JsonPropertyName("muteUntil")]
     public DateTimeOffset? MuteUntil { get; set; }

@@ -163,6 +163,8 @@ export interface ApiInstance {
   snoozeUntil: string | null;
   snoozeCount: number;
   muteUntil: string | null;
+  /** 真正响过几次（含推迟后的提醒和逾期催促） */
+  fireCount: number;
   remindCount: number;
   promptedAt: string | null;
   isOverridden: boolean;
@@ -240,6 +242,7 @@ export function instanceFromApi(i: ApiInstance): Instance {
     snoozeUntil: i.snoozeUntil,
     snoozeCount: i.snoozeCount,
     muteUntil: i.muteUntil,
+    fireCount: i.fireCount ?? 0,
     remindCount: i.remindCount,
     promptedAt: i.promptedAt,
     isOverridden: i.isOverridden,

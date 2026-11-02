@@ -23,6 +23,8 @@ public class EtFireReceiver extends BroadcastReceiver {
         final boolean last = intent.getBooleanExtra("last", false);
         final boolean canSnooze = intent.getBooleanExtra("canSnooze", true);
         final boolean report = intent.getBooleanExtra("report", true);
+        // kind 为空表示"这次不算数"（比如免打扰压后的重排）
+        final String kind = intent.getStringExtra("kind");
 
         final PendingResult pending = goAsync();
         final Context app = context.getApplicationContext();
@@ -30,7 +32,7 @@ public class EtFireReceiver extends BroadcastReceiver {
             try {
                 // 状态核对：完成/跳过/已被推迟/今天不再，都不应该再弹
                 if (instanceId > 0 && !stillWorthFiring(app, instanceId)) return;
-                showIt(app, instanceId, title, body, last, canSnooze, report);
+                showIt(app, instanceId, title, body, last, canSnooze, kind);
             } finally {
                 pending.finish();
             }
@@ -53,7 +55,7 @@ public class EtFireReceiver extends BroadcastReceiver {
 
     private static void showIt(
         Context context, long instanceId, String title, String body,
-        boolean last, boolean canSnooze, boolean report
+        boolean last, boolean canSnooze, String kind
     ) {
         String text = body;
         if (last) text = text.isEmpty() ? "今天是最后一次提醒" : text + " · 今天是最后一次提醒";
@@ -72,13 +74,14 @@ public class EtFireReceiver extends BroadcastReceiver {
 
         EtNotify.show(context, id, instanceId, title, text, last, canSnooze);
 
-        // 记一次"已提醒"，服务端据此判断今天还剩几次。
-        // 推迟后的那次提醒是用户主动要的，不走这个额度
-        if (instanceId > 0 && report) {
+        // 记一次「响过了」。kind 决定算不算每日额度：
+        // auto = 自动提醒（占额度），snooze / nudge = 只计入"已提醒次数"
+        if (instanceId > 0 && kind != null && !kind.isEmpty()) {
             final Context app = context.getApplicationContext();
+            final String payload = "{\"kind\":\"" + kind + "\"}";
             new Thread(() -> {
                 try {
-                    EtApi.post(app, "/instances/" + instanceId + "/reminded", "{}");
+                    EtApi.post(app, "/instances/" + instanceId + "/reminded", payload);
                 } catch (Exception ignored) {
                     // 记不上也没关系，下次同步会重新对齐
                 }

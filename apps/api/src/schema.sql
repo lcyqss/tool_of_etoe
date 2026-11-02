@@ -94,6 +94,7 @@ CREATE TABLE IF NOT EXISTS task_instance (
   snooze_count     INTEGER NOT NULL DEFAULT 0,
   mute_until       TEXT,
   remind_count     INTEGER NOT NULL DEFAULT 0,
+  fire_count       INTEGER NOT NULL DEFAULT 0,
   last_reminded_at TEXT,
   prompted_at      TEXT,
   created_at       TEXT NOT NULL,

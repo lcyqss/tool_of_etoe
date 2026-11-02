@@ -379,14 +379,20 @@ public sealed class TrayApp : ApplicationContext
     }
 
     /// <summary>告诉服务端"刚响了一次"，否则它不知道今天还剩几次</summary>
-    private async Task ReportRemindedAsync(long instanceId)
+    private async Task ReportRemindedAsync(long instanceId, string kind = "auto")
     {
         if (string.IsNullOrEmpty(_state.Token)) return;
         try
         {
-            await _api.PostAsync(_state.Server, _state.Token, $"/instances/{instanceId}/reminded", "{}");
+            await _api.PostAsync(_state.Server, _state.Token, $"/instances/{instanceId}/reminded",
+                $"{{\"kind\":\"{kind}\"}}");
             var item = _state.Items.FirstOrDefault(i => i.InstanceId == instanceId);
-            if (item != null) item.RemindCount = Math.Min(item.RemindMax, item.RemindCount + 1);
+            if (item != null)
+            {
+                // 只有自动提醒占每日额度；推迟和催促只增加"已提醒次数"
+                if (kind == "auto") item.RemindCount = Math.Min(item.RemindMax, item.RemindCount + 1);
+                item.FireCount += 1;
+            }
         }
         catch
         {
@@ -443,6 +449,8 @@ public sealed class TrayApp : ApplicationContext
                     {
                         _state.Fired.Add(snoozeKey);
                         due.Add((item, 0, false));
+                        // 推迟后的提醒也计入"响过几次"，但不占额度
+                        _ = ReportRemindedAsync(item.InstanceId, "snooze");
                     }
                 }
             }
@@ -483,6 +491,8 @@ public sealed class TrayApp : ApplicationContext
                     if (_state.Fired.Contains(key)) continue;
                     _state.Fired.Add(key);
                     due.Add((item, NudgeBase + k, false));
+                    // 催促也算"响过一次"，但不占每日额度
+                    _ = ReportRemindedAsync(item.InstanceId, "nudge");
                 }
             }
         }

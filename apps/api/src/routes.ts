@@ -200,6 +200,7 @@ function instanceOut(i: JoinedInstance) {
     snoozeUntil: i.snooze_until,
     snoozeCount: i.snooze_count,
     muteUntil: i.mute_until,
+    fireCount: i.fire_count,
     remindCount: i.remind_count,
     remindMax: i.remind_max,
     promptedAt: i.prompted_at,
@@ -1173,23 +1174,27 @@ export async function registerRoutes(app: FastifyInstance) {
         break;
       }
       case "reminded": {
-        // 客户端响了一次就报一次，服务端才能知道今天还剩几次
+        // 客户端响一次报一次。kind 决定这次算不算「每日额度」：
+        //   auto   = 排好的自动提醒（占额度）
+        //   snooze = 用户点的「稍后再提醒」（不占额度，但要计入「已提醒次数」）
+        //   nudge  = 逾期催促（同上）
         const task = db.prepare("SELECT remind_max FROM task WHERE id = ?").get(inst.task_id) as
           | { remind_max: number }
           | undefined;
         const max = task?.remind_max ?? 3;
+        const kind = typeof body.kind === "string" ? body.kind : "auto";
         // 已经完成/跳过的就别再记账了（客户端可能在另一台设备完成之后才上报）
         if (!isPending) {
           return { ...instanceOut(inst), remindersLeft: Math.max(0, max - inst.remind_count) };
         }
-        const next = Math.min(max, inst.remind_count + 1);
-        if (next !== inst.remind_count) {
-          db.prepare("UPDATE task_instance SET remind_count = ?, last_reminded_at = ? WHERE id = ?").run(
-            next,
-            nowIso(),
-            id,
-          );
-        }
+        const next = kind === "auto" ? Math.min(max, inst.remind_count + 1) : inst.remind_count;
+        db.prepare(
+          `UPDATE task_instance
+              SET remind_count = ?, fire_count = fire_count + 1, last_reminded_at = ?
+            WHERE id = ?`,
+        ).run(next, nowIso(), id);
+        // 计数变了要让其他设备跟着刷新（否则界面上「已提醒 N 次」一直不动）
+        bumpPlan();
         return { ...instanceOut(instanceById(id, user.id)!), remindersLeft: Math.max(0, max - next) };
       }
       default:
@@ -1300,6 +1305,7 @@ export async function registerRoutes(app: FastifyInstance) {
         snoozeUntil: i.snooze_until,
         snoozeCount: i.snooze_count,
         muteUntil: i.mute_until,
+        fireCount: i.fire_count,
         isOverridden: i.is_overridden === 1,
       })),
     });
