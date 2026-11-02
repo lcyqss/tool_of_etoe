@@ -213,8 +213,17 @@ public class EtWidgetProvider extends AppWidgetProvider {
             rv.setOnClickPendingIntent(R.id.widget_next, pagePi(c, widgetId, +1));
         }
 
-        // ---- 底部 ----
-        rv.setTextViewText(R.id.widget_foot, doneCount > 0 ? "完成 " + doneCount + " · 打开" : "打开");
+        // ---- 底部：带上「上次同步时间」，一眼能看出数据是不是新的 ----
+        long lastSync = EtStore.lastSync(c);
+        String syncLabel;
+        if (lastSync > 0) {
+            syncLabel = new java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
+                .format(new java.util.Date(lastSync)) + " 同步";
+        } else {
+            syncLabel = "未同步";
+        }
+        if (!EtStore.lastError(c).isEmpty()) syncLabel = "同步失败";
+        rv.setTextViewText(R.id.widget_foot, (doneCount > 0 ? "完成 " + doneCount + " · " : "") + syncLabel);
         rv.setOnClickPendingIntent(R.id.widget_foot, openPi);
         rv.setOnClickPendingIntent(R.id.widget_title, openPi);
 

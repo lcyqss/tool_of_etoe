@@ -37,6 +37,14 @@ public final class EtScheduler {
             EtStore.saveToday(c, EtApi.get(c, "/instances"));
         } catch (Exception ignored) {}
         EtStore.markSync(c, true, null);
+        // 兜底周期任务必须存在：以前只在"间隔变了"时才注册，
+        // 而默认间隔本来就是 15，等于从来没注册过，App 关着就再也不会同步
+        if (!EtStore.workerScheduled(c)) {
+            try {
+                EtSyncWorker.schedule(c, EtStore.syncMinutes(c));
+                EtStore.saveWorkerScheduled(c, true);
+            } catch (Exception ignored) {}
+        }
         try {
             EtWidgetProvider.refresh(c);
         } catch (Exception ignored) {}

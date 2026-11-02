@@ -115,6 +115,14 @@ public final class EtStore {
         prefs(c).edit().putInt("sync_minutes", minutes).apply();
     }
 
+    /** 兜底周期同步是否已经注册过（WorkManager 只需注册一次） */
+    public static boolean workerScheduled(Context c) {
+        return prefs(c).getBoolean("worker_scheduled", false);
+    }
+
+    public static void saveWorkerScheduled(Context c, boolean ok) {
+        prefs(c).edit().putBoolean("worker_scheduled", ok).apply();
+    }
     /** 通知上「N 分钟后」的 N，由服务端 snoozeOptions 的第一项决定 */
     public static int snoozeMinutes(Context c) {
         return prefs(c).getInt("snooze_minutes", 10);
