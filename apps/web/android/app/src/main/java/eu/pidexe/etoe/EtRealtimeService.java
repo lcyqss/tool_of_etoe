@@ -108,10 +108,21 @@ public class EtRealtimeService extends Service {
             .addAction(new Notification.Action.Builder(null, "停止", stopPi).build())
             .build();
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(NOTIFY_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
-        } else {
-            startForeground(NOTIFY_ID, n);
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(NOTIFY_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+            } else {
+                startForeground(NOTIFY_ID, n);
+            }
+        } catch (Exception e) {
+            // 某些 ROM 不认 specialUse：退回不带类型的写法，好歹让服务活着
+            try {
+                startForeground(NOTIFY_ID, n);
+            } catch (Exception ignored) {
+                // 彻底起不来：记下原因，界面上能看到
+                EtStore.saveRealtimeOn(this, false);
+                EtStore.markSync(this, false, "常驻服务启动失败: " + e.getMessage());
+            }
         }
     }
 

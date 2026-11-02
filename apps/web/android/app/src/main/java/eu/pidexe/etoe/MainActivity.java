@@ -55,6 +55,14 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    @Override
+    public void onResume() {
+        super.onResume();
+        // 每次回到前台都确保常驻连接在跑（幂等），
+        // 覆盖"装完新版本后服务没被拉起"这类情况
+        EtRealtimeService.start(this);
+    }
+
     private void applySystemBarInsets() {
         getWindow().setBackgroundDrawable(new ColorDrawable(Color.parseColor("#F6F5F2")));
 
