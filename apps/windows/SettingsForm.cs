@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Drawing;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -23,8 +23,6 @@ public sealed class SettingsForm : Form
     private readonly DateTimePicker _quietFrom = TimePicker();
     private readonly DateTimePicker _quietTo = TimePicker();
 
-    private readonly ComboBox _syncEvery = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 110 };
-    private readonly CheckBox _followServer = new() { Text = "跟随服务器", AutoSize = true };
     private readonly Label _serverHint = new() { AutoSize = true, ForeColor = Color.FromArgb(0xA0, 0x9C, 0x92) };
     private readonly CheckBox _autostart = new() { Text = "开机自启", AutoSize = true };
 
@@ -65,15 +63,7 @@ public sealed class SettingsForm : Form
         _quietFollow.CheckedChanged += (_, _) => SyncQuietEnabled();
         SyncQuietEnabled();
 
-        _syncEvery.Items.AddRange(new object[] { "5 分钟", "10 分钟", "15 分钟", "30 分钟", "60 分钟" });
-        _syncEvery.SelectedIndex = state.SyncMinutes switch { 5 => 0, 10 => 1, 30 => 3, 60 => 4, _ => 2 };
-        _followServer.Checked = state.UseServerSync;
-        _syncEvery.Enabled = !state.UseServerSync;
-        _followServer.CheckedChanged += (_, _) =>
-        {
-            _syncEvery.Enabled = !_followServer.Checked;
-            UpdateServerHint();
-        };
+        // 同步周期统一由网页端决定，客户端不再暴露开关
         UpdateServerHint();
         _autostart.Checked = Autostart.IsEnabled();
 
@@ -139,12 +129,7 @@ public sealed class SettingsForm : Form
 
         // ---------- 同步 ----------
         Section(table, "同步");
-        var syncRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 3, 0, 3) };
-        syncRow.Controls.Add(_followServer);
-        syncRow.Controls.Add(new Label { Text = "", Width = 10, AutoSize = false, Height = 20 });
-        syncRow.Controls.Add(_syncEvery);
-        syncRow.Controls.Add(new Label { Text = "拉一次计划", AutoSize = true, Margin = new Padding(6, 6, 0, 0) });
-        Row(table, "", syncRow);
+        Hint(table, "平时靠长连接实时更新（改动基本立刻可见），下面只是断线时的兜底周期。");
         Row(table, "", _serverHint);
         Row(table, "", _lastSync);
         var syncNowBtn = new Button { Text = "立即同步", AutoSize = true, Height = 28 };
@@ -191,9 +176,7 @@ public sealed class SettingsForm : Form
 
     private void UpdateServerHint()
     {
-        _serverHint.Text = _followServer.Checked
-            ? $"服务端当前建议每 {_state.ServerSyncMinutes} 分钟同步一次"
-            : "自定义间隔会覆盖服务端的建议";
+        _serverHint.Text = $"断线兜底：每 {_state.ServerSyncMinutes} 分钟拉一次（网页端统一设置）";
     }
 
     /// <summary>把界面上的选择写回 state</summary>
@@ -208,8 +191,8 @@ public sealed class SettingsForm : Form
             _state.QuietFrom = _quietFrom.Value.ToString("HH:mm");
             _state.QuietTo = _quietTo.Value.ToString("HH:mm");
         }
-        _state.UseServerSync = _followServer.Checked;
-        _state.SyncMinutes = _syncEvery.SelectedIndex switch { 0 => 5, 1 => 10, 3 => 30, 4 => 60, _ => 15 };
+        // 同步周期统一跟网页端走，客户端不再保留自定义
+        _state.UseServerSync = true;
         _state.Save();
 
         Autostart.Set(_autostart.Checked);

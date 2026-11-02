@@ -12,10 +12,12 @@
   "dependencies": {
     "@fastify/cookie": "^11.0.0",
     "@fastify/cors": "^11.3.1",
+    "@fastify/websocket": "^11.3.6",
     "fastify": "^5.0.0"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
+    "@types/ws": "^8.18.2",
     "typescript": "^5.6.0"
   }
 }

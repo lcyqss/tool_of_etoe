@@ -1,6 +1,7 @@
 import Fastify from "fastify";
 import cookie from "@fastify/cookie";
 import cors from "@fastify/cors";
+import websocket from "@fastify/websocket";
 import { db, setState, type UserRow } from "./db.ts";
 import { registerRoutes } from "./routes.ts";
 import { materialize } from "./materialize.ts";
@@ -9,6 +10,10 @@ import { nowIso } from "./time.ts";
 const app = Fastify({ logger: true, bodyLimit: 1_000_000 });
 
 await app.register(cookie);
+// 实时通道：/api/v1/ws。报文只有 {type,version}，不传业务数据
+await app.register(websocket, {
+  options: { maxPayload: 4096 },
+});
 
 // 容忍"声明了 JSON 但没有 body"的请求（DELETE 等）：当成 {} 处理，
 // 否则 Fastify 会以 FST_ERR_CTP_EMPTY_JSON_BODY 直接 400

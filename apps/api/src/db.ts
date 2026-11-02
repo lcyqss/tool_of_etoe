@@ -2,6 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { broadcastPlan } from "./realtime.ts";
 
 const file = process.env.ETOE_DB ?? resolve(process.cwd(), "data/app.db");
 /** 数据库文件的绝对路径，备份脚本按它推导备份目录 */
@@ -125,5 +126,7 @@ export function planVersion(): number {
 export function bumpPlan(): number {
   const next = planVersion() + 1;
   setState("plan_version", String(next));
+  // 实时通道：告诉所有在线设备「计划变了」
+  broadcastPlan(next);
   return next;
 }

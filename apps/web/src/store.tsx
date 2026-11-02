@@ -11,7 +11,7 @@ import {
 import type { AppState, Instance, Row, Settings, Task } from "./types";
 import { todayKey } from "./lib/date";
 import { toRows } from "./lib/recurrence";
-import { ApiError, api, getToken, instanceFromApi, taskFromApi, toPayload } from "./lib/api";
+import { ApiError, api, getBase, getToken, instanceFromApi, taskFromApi, toPayload } from "./lib/api";
 import { isNative, nativeLogout, pushToday, startNativeBridge, syncPlan } from "./native";
 
 const EMPTY_STATE: AppState = {
@@ -91,6 +91,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [settingsSavedAt, setSettingsSavedAt] = useState(0);
   const timer = useRef<number | undefined>(undefined);
   const syncTimer = useRef<number | undefined>(undefined);
+  // 实时通道用：当前计划版本 + 最新的 reload 函数
+  const versionRef = useRef(0);
+  const reloadRef = useRef<() => Promise<void>>(async () => {});
   // 页面开着过夜时，"今天"要跟着变；否则第二天醒来还显示昨天的日期
   const [dayKey, setDayKey] = useState(() => todayKey());
   const today = dayKey;
@@ -113,6 +116,76 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     if (timer.current) window.clearTimeout(timer.current);
     setToast(null);
   }, []);
+
+  /**
+   * 实时通道：别的设备改了什么，服务端会推一个版本号过来，这里按需重拉。
+   * 断线自动重连（2s → 4s → … → 60s 封顶），页面隐藏时断开省电。
+   */
+  useEffect(() => {
+    if (status !== "ready") return;
+    let closed = false;
+    let ws: WebSocket | null = null;
+    let retry = 0;
+    let timer: number | undefined;
+    let reloadTimer: number | undefined;
+
+    const connect = () => {
+      if (closed) return;
+      // 浏览器走同源（Cookie 认证），App 里连登录时填的服务器（令牌认证）
+      const token = getToken();
+      const base = isNative() ? getBase() : window.location.origin;
+      if (!base) return;
+      const url =
+        `${base.replace(/^http/, "ws")}/api/v1/ws` + (isNative() && token ? `?token=${encodeURIComponent(token)}` : "");
+      try {
+        ws = new WebSocket(url);
+      } catch {
+        return;
+      }
+      ws.onopen = () => {
+        retry = 0;
+      };
+      ws.onmessage = (e) => {
+        try {
+          const msg = JSON.parse(String(e.data)) as { type?: string; version?: number };
+          if (msg.type !== "plan" || typeof msg.version !== "number") return;
+          // 自己的改动已经本地刷新过，版本不比现在新就不动
+          if (msg.version <= versionRef.current) return;
+          if (reloadTimer) window.clearTimeout(reloadTimer);
+          reloadTimer = window.setTimeout(() => void reloadRef.current(), 300);
+        } catch {
+          /* 忽略坏报文 */
+        }
+      };
+      ws.onclose = () => {
+        ws = null;
+        if (closed) return;
+        const delay = Math.min(60_000, 2000 * 2 ** Math.min(retry, 5));
+        retry += 1;
+        timer = window.setTimeout(connect, delay);
+      };
+      ws.onerror = () => ws?.close();
+    };
+
+    const onVisible = () => {
+      if (document.hidden) {
+        ws?.close();
+        ws = null;
+      } else if (!ws) {
+        connect();
+      }
+    };
+
+    connect();
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      closed = true;
+      document.removeEventListener("visibilitychange", onVisible);
+      if (timer) window.clearTimeout(timer);
+      if (reloadTimer) window.clearTimeout(reloadTimer);
+      ws?.close();
+    };
+  }, [status]);
 
   const loadAll = useCallback(async () => {
     // 首屏一次请求拿全（到美西 RTT 大，6 个请求串起来很慢）
@@ -202,6 +275,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       notify(err instanceof Error ? err.message : "同步失败");
     }
   }, [loadAll, notify]);
+
+  // 实时通道读的是 ref，避免 effect 因为依赖变化反复重连
+  useEffect(() => {
+    reloadRef.current = reload;
+  }, [reload]);
+  useEffect(() => {
+    versionRef.current = state.planVersion;
+  }, [state.planVersion]);
 
   const login = useCallback(
     async (username: string, password: string) => {

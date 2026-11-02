@@ -18,6 +18,8 @@ public sealed class TrayApp : ApplicationContext
     private int _retryCount;
     private readonly Api _api = new();
     private readonly AppState _state;
+    private readonly Realtime _realtime;
+    private Task? _syncDebounce;
     private readonly TaskPanel _panel;
     private bool _syncing;
     private int _ticks;
@@ -28,6 +30,17 @@ public sealed class TrayApp : ApplicationContext
     public TrayApp()
     {
         _state = AppState.Load();
+
+        // 实时通道：别的设备改了就立刻同步，不用等下一个定时周期
+        _realtime = new Realtime(() =>
+        {
+            if (_syncDebounce is { IsCompleted: false } || _syncDebounce is null) return;
+            _syncDebounce = Task.Run(async () =>
+            {
+                await Task.Delay(300);
+                await SyncAsync();
+            });
+        });
 
         // 先建面板：菜单项的回调里会用到它
         _panel = new TaskPanel(GetPanelItems, CompleteFromPanel, () => ToastHandler.OpenToday(_state.Server));
@@ -183,6 +196,8 @@ public sealed class TrayApp : ApplicationContext
             _state.Save();
             _retryCount = 0;
             _retryTimer.Stop();
+            // 每次同步成功都确保实时通道连着（地址/令牌变了会自动重连）
+            _realtime.Start(_state.Server, _state.Token ?? "");
             _tray.Text = $"eToe · {PendingToday()} 件待办 · {_state.LastSync:HH:mm} 同步";
         }
         catch (Exception ex)
@@ -244,6 +259,7 @@ public sealed class TrayApp : ApplicationContext
 
     private void Logout()
     {
+        _realtime.Stop();
         _state.Token = null;
         _state.Username = null;
         _state.Role = null;
@@ -515,6 +531,7 @@ public sealed class TrayApp : ApplicationContext
 
     private void Quit()
     {
+        _realtime.Stop();
         _timer.Stop();
         _hoverTimer.Stop();
         SystemEvents.PowerModeChanged -= OnPowerModeChanged;

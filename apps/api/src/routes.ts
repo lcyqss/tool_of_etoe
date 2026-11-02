@@ -15,6 +15,7 @@ import { hashPassword, hashToken, newToken, verifyPassword } from "./auth.ts";
 import { materialize } from "./materialize.ts";
 import { validateRrule, type Rrule } from "./recurrence.ts";
 import { addDays, localDate, localTime, nowIso, zonedToUtc } from "./time.ts";
+import { addClient, clientCount } from "./realtime.ts";
 
 class ApiError extends Error {
   status: number;
@@ -321,7 +322,59 @@ export async function registerRoutes(app: FastifyInstance) {
       initialized,
       planVersion: planVersion(),
       lastTickAt: getState("last_tick_at", ""),
+      wsClients: clientCount(),
     };
+  });
+
+  /**
+   * 实时通道。认证沿用两种方式：
+   * - 浏览器：Cookie（同源 ws 会自动带上）
+   * - 手机/电脑：?token=<设备令牌>
+   * 连上后服务端只推 {type:"plan",version}，客户端比对版本决定要不要重拉。
+   */
+  app.get("/api/v1/ws", { websocket: true }, (socket, req) => {
+    const q = (req.query ?? {}) as Record<string, string | undefined>;
+    const queryToken = q.token ?? "";
+    // 不能直接用 currentUser：它读 req.headers，而 WebSocket 握手拿不到自定义头，
+    // 所以这里手动查一次（设备令牌走 query，浏览器走 Cookie）
+    let user: UserRow | null = null;
+    if (queryToken) {
+      user =
+        (db
+          .prepare(
+            `SELECT u.* FROM device d JOIN user u ON u.id = d.user_id
+              WHERE d.token_hash = ? AND d.revoked_at IS NULL AND d.expires_at > ?`,
+          )
+          .get(hashToken(queryToken), nowIso()) as unknown as UserRow | undefined) ?? null;
+    }
+    if (!user) {
+      const sid = (req.cookies as Record<string, string | undefined> | undefined)?.sid;
+      if (sid) {
+        user =
+          (db
+            .prepare(
+              `SELECT u.* FROM session s JOIN user u ON u.id = s.user_id
+                WHERE s.token_hash = ? AND s.revoked_at IS NULL AND s.expires_at > ?`,
+            )
+            .get(hashToken(sid), nowIso()) as unknown as UserRow | undefined) ?? null;
+      }
+    }
+    if (!user || user.status !== "active") {
+      socket.close(4401, "unauthorized");
+      return;
+    }
+
+    const remove = addClient(socket as never);
+    // 只发版本号，不发业务数据
+    try {
+      socket.send(JSON.stringify({ type: "plan", version: planVersion() }));
+    } catch {
+      /* 忽略 */
+    }
+    socket.on("close", remove);
+    socket.on("error", remove);
+    // 客户端可以发 ping 保活；这里只吞掉，不做业务处理
+    socket.on("message", () => undefined);
   });
 
   app.post("/api/v1/auth/setup", async (req, reply) => {
