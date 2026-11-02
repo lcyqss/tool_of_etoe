@@ -1118,10 +1118,22 @@ export async function registerRoutes(app: FastifyInstance) {
       throw new ApiError(409, "ALREADY_SETTLED", "这条已经处理过了");
     }
 
+    // 「首次选择优先」：通知栏上的操作只认第一条。
+    // 手机上点了推迟，电脑上同一批通知再点完成 / 放弃，直接拒绝，
+    // 而不是让后到的动作覆盖先到的意图。
+    // 只约束通知栏操作（via=notification）；App 内的主动操作不受限，
+    // 否则「推迟完想直接勾完成」都会被拦。
+    const via = typeof body.via === "string" ? body.via : "";
+    const actedKind = (inst as unknown as { acted_kind?: string | null }).acted_kind ?? null;
+    if (via === "notification" && actedKind && actedKind !== action && ["done", "skip", "snooze"].includes(action)) {
+      const label = actedKind === "done" ? "完成" : actedKind === "skip" ? "放弃" : "推迟";
+      throw new ApiError(409, "ALREADY_ACTED", `另一台设备已经选了「${label}」`, "acted");
+    }
+
     switch (action) {
       case "done":
         db.prepare(
-          "UPDATE task_instance SET status = 'done', done_at = ?, done_by = ? WHERE id = ? AND status <> 'done'",
+          "UPDATE task_instance SET status = 'done', done_at = ?, done_by = ?, acted_kind = 'done' WHERE id = ? AND status <> 'done'",
         ).run(ts, typeof body.by === "string" ? body.by : "web", id);
         break;
       case "undone":
@@ -1129,13 +1141,14 @@ export async function registerRoutes(app: FastifyInstance) {
         db.prepare(
           `UPDATE task_instance
               SET status = 'pending', done_at = NULL, done_by = NULL,
-                  skip_reason = NULL, snooze_until = NULL, prompted_at = NULL
+                  skip_reason = NULL, snooze_until = NULL, prompted_at = NULL,
+                  acted_kind = NULL
             WHERE id = ?`,
         ).run(id);
         break;
       case "skip":
         db.prepare(
-          "UPDATE task_instance SET status = 'skipped', skip_reason = ? WHERE id = ?",
+          "UPDATE task_instance SET status = 'skipped', skip_reason = ?, acted_kind = 'skip' WHERE id = ?",
         ).run(typeof body.reason === "string" ? body.reason : "user", id);
         break;
       case "mute": {
@@ -1162,15 +1175,14 @@ export async function registerRoutes(app: FastifyInstance) {
         // 只顺延时间，不再扣配额（否则一次意图会被记成两次）
         if (activeUntil > nowMs) {
           const extended = new Date(Math.max(activeUntil, nowMs + minutes * 60_000)).toISOString();
-          db.prepare("UPDATE task_instance SET snooze_until = ? WHERE id = ?").run(extended, id);
+          db.prepare("UPDATE task_instance SET snooze_until = ?, acted_kind = 'snooze' WHERE id = ?").run(extended, id);
           break;
         }
         if (inst.snooze_count >= 3) throw new ApiError(409, "SNOOZE_LIMIT", "已经推迟 3 次了，要不要改到明天？");
         const until = new Date(nowMs + minutes * 60_000).toISOString();
-        db.prepare("UPDATE task_instance SET snooze_until = ?, snooze_count = snooze_count + 1 WHERE id = ?").run(
-          until,
-          id,
-        );
+        db.prepare(
+          "UPDATE task_instance SET snooze_until = ?, snooze_count = snooze_count + 1, acted_kind = 'snooze' WHERE id = ?",
+        ).run(until, id);
         break;
       }
       case "reminded": {
@@ -1190,7 +1202,8 @@ export async function registerRoutes(app: FastifyInstance) {
         const next = kind === "auto" ? Math.min(max, inst.remind_count + 1) : inst.remind_count;
         db.prepare(
           `UPDATE task_instance
-              SET remind_count = ?, fire_count = fire_count + 1, last_reminded_at = ?
+              SET remind_count = ?, fire_count = fire_count + 1, last_reminded_at = ?,
+                  acted_kind = NULL
             WHERE id = ?`,
         ).run(next, nowIso(), id);
         // 计数变了要让其他设备跟着刷新（否则界面上「已提醒 N 次」一直不动）

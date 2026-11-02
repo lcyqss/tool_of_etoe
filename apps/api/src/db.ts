@@ -46,6 +46,10 @@ function migrate(): void {
   if (!instCols.some((c) => c.name === "fire_count")) {
     db.exec("ALTER TABLE task_instance ADD COLUMN fire_count INTEGER NOT NULL DEFAULT 0");
   }
+  // 本轮提醒的首次处置（done/skip/snooze），用于「首次选择优先」的仲裁
+  if (!instCols.some((c) => c.name === "acted_kind")) {
+    db.exec("ALTER TABLE task_instance ADD COLUMN acted_kind TEXT");
+  }
 }
 
 migrate();
@@ -104,6 +108,8 @@ export interface InstanceRow {
   snooze_until: string | null;
   snooze_count: number;
   mute_until: string | null;
+  /** 本轮提醒的首次处置：done / skip / snooze；下一条提醒触发时清空 */
+  acted_kind: string | null;
   fire_count: number;
   remind_count: number;
   last_reminded_at: string | null;

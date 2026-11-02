@@ -44,12 +44,12 @@ public class EtActionReceiver extends BroadcastReceiver {
                 try {
                     if (instanceId > 0) {
                         if (ACTION_DONE.equals(action)) {
-                            EtApi.post(app, "/instances/" + instanceId + "/done", "{\"by\":\"android\"}");
+                            EtApi.post(app, "/instances/" + instanceId + "/done", "{\"by\":\"android\",\"via\":\"notification\"}");
                         } else if (ACTION_SNOOZE.equals(action)) {
                             int minutes = EtStore.snoozeMinutes(app);
-                            EtApi.post(app, "/instances/" + instanceId + "/snooze", "{\"minutes\":" + minutes + "}");
+                            EtApi.post(app, "/instances/" + instanceId + "/snooze", "{\"minutes\":" + minutes + ",\"via\":\"notification\"}");
                         } else if (ACTION_MUTE.equals(action)) {
-                            EtApi.post(app, "/instances/" + instanceId + "/mute", "{}");
+                            EtApi.post(app, "/instances/" + instanceId + "/mute", "{\"via\":\"notification\"}");
                         } else if (ACTION_TOMORROW.equals(action)) {
                             java.util.Calendar cal = java.util.Calendar.getInstance();
                             cal.add(java.util.Calendar.DAY_OF_MONTH, 1);
