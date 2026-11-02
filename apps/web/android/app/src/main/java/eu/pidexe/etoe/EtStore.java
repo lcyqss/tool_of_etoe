@@ -115,6 +115,14 @@ public final class EtStore {
         prefs(c).edit().putInt("sync_minutes", minutes).apply();
     }
 
+    /** 常驻实时连接当前是否连着（给界面上显示状态用） */
+    public static boolean realtimeOn(Context c) {
+        return prefs(c).getBoolean("realtime_on", false);
+    }
+
+    public static void saveRealtimeOn(Context c, boolean on) {
+        prefs(c).edit().putBoolean("realtime_on", on).apply();
+    }
     /** 是否已经问过"加入电池优化白名单"（只问一次） */
     public static boolean batteryAsked(Context c) {
         return prefs(c).getBoolean("battery_asked", false);

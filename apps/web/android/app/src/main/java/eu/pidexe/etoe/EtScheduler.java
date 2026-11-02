@@ -37,6 +37,10 @@ public final class EtScheduler {
             EtStore.saveToday(c, EtApi.get(c, "/instances"));
         } catch (Exception ignored) {}
         EtStore.markSync(c, true, null);
+        // 每次同步成功都确保常驻实时连接在跑（幂等，重复调用无副作用）
+        try {
+            EtRealtimeService.start(c);
+        } catch (Exception ignored) {}
         // 兜底周期任务必须存在：以前只在"间隔变了"时才注册，
         // 而默认间隔本来就是 15，等于从来没注册过，App 关着就再也不会同步
         if (!EtStore.workerScheduled(c)) {

@@ -37,6 +37,12 @@ public class EtAlarmPlugin extends Plugin {
             } catch (Exception ignored) {}
         } else {
             EtNotify.ensureChannel(getContext());
+            // 登录成功后立刻拉起常驻实时连接：
+            // 之前只在 MainActivity.onCreate 里启动，而那时还没登录（没有令牌）→ 直接返回，
+            // 结果整场会话都没有长连接
+            try {
+                EtRealtimeService.start(getContext());
+            } catch (Exception ignored) {}
         }
 
         JSObject ret = new JSObject();
@@ -66,6 +72,8 @@ public class EtAlarmPlugin extends Plugin {
         ret.put("canNotify", canNotify(c));
         ret.put("lastSync", EtStore.lastSync(c));
         ret.put("lastError", EtStore.lastError(c));
+        // 常驻实时连接状态：连着说明后台改动会在几秒内到手机
+        ret.put("realtime", EtStore.realtimeOn(c));
         call.resolve(ret);
     }
 

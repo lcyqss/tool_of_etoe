@@ -33,6 +33,11 @@ export function clientCount(): number {
   return clients.size + streams.size;
 }
 
+/** 分别统计：排查时能看出是 WebSocket 连着还是手机后台的 SSE 连着 */
+export function clientCounts(): { ws: number; sse: number } {
+  return { ws: clients.size, sse: streams.size };
+}
+
 /**
  * 广播「计划版本变了」。只发版本号，不含任何业务数据，
  * 所以不需要按用户区分——客户端自己比对版本决定要不要重拉。

@@ -98,6 +98,20 @@ export function NativePanel() {
         </div>
       </div>
 
+      <div className="setting-row">
+        <div>
+          <div className="setting-title">
+            {dot(st.realtime ?? false)}
+            实时连接
+          </div>
+          <div className="hint">
+            {st.realtime
+              ? "已连上，其他设备的改动几秒内同步过来"
+              : "未连上：只靠定时同步（最长 15 分钟）。检查通知栏有没有「eToe 实时同步中」"}
+          </div>
+        </div>
+      </div>
+
       {st.lastError && <div className="field-error">{st.lastError}</div>}
       {msg && <div className="hint mt8">{msg}</div>}
 

@@ -14,6 +14,8 @@ interface EtAlarmPlugin {
     canNotify: boolean;
     lastSync: number;
     lastError: string;
+    /** 常驻实时连接是否连着 */
+    realtime?: boolean;
   }>;
   requestNotifications(): Promise<void>;
   openExactAlarmSettings(): Promise<void>;
@@ -30,6 +32,8 @@ export interface NativeStatus {
   canNotify: boolean;
   lastSync: number;
   lastError: string;
+  /** 常驻实时连接是否连着 */
+  realtime?: boolean;
 }
 
 const emptyStatus: NativeStatus = {
@@ -104,6 +108,7 @@ export async function refreshStatus(): Promise<NativeStatus> {  try {
       canNotify: s.canNotify,
       lastSync: s.lastSync,
       lastError: s.lastError ?? "",
+      realtime: s.realtime ?? false,
     };
   } catch {
     /* 插件没注册（比如在浏览器里） */

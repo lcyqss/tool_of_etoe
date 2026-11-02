@@ -15,7 +15,7 @@ import { hashPassword, hashToken, newToken, verifyPassword } from "./auth.ts";
 import { materialize } from "./materialize.ts";
 import { validateRrule, type Rrule } from "./recurrence.ts";
 import { addDays, localDate, localTime, nowIso, zonedToUtc } from "./time.ts";
-import { addClient, addStream, clientCount } from "./realtime.ts";
+import { addClient, addStream, clientCount, clientCounts } from "./realtime.ts";
 
 class ApiError extends Error {
   status: number;
@@ -326,6 +326,7 @@ export async function registerRoutes(app: FastifyInstance) {
       planVersion: planVersion(),
       lastTickAt: getState("last_tick_at", ""),
       wsClients: clientCount(),
+      realtime: clientCounts(),
     };
   });
 

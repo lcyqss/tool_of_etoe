@@ -145,6 +145,7 @@ public class EtRealtimeService extends Service {
                 }
 
                 backoff = 3_000;
+                EtStore.saveRealtimeOn(this, true);
                 EtStore.markSync(this, true, null);
                 BufferedReader reader = new BufferedReader(new InputStreamReader(conn.getInputStream(), "UTF-8"));
                 String line;
@@ -155,6 +156,7 @@ public class EtRealtimeService extends Service {
             } catch (Exception e) {
                 // 断线：退避后重连（3s → 6s → … → 30s）
                 if (running) {
+                    EtStore.saveRealtimeOn(this, false);
                     EtStore.markSync(this, false, e.getMessage());
                     sleep(backoff);
                     backoff = Math.min(30_000, backoff * 2);
