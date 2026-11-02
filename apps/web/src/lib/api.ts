@@ -356,8 +356,17 @@ export const api = {
   tasks: (status = "active") => request<ApiTask[]>(`/tasks?status=${status}`),
   createTask: (payload: TaskPayload) =>
     request<ApiTask & { generated: number }>("/tasks", { method: "POST", body: JSON.stringify(payload) }),
-  updateTask: (id: number, payload: Partial<TaskPayload> & { effectiveFrom?: "today" | "tomorrow" }) =>
-    request<ApiTask>(`/tasks/${id}`, { method: "PATCH", body: JSON.stringify(payload) }),
+  updateTask: (
+    id: number,
+    payload: Partial<TaskPayload> & { effectiveFrom?: "today" | "tomorrow" },
+    ifMatch?: number,
+  ) =>
+    request<ApiTask>(`/tasks/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+      // 带上版本号：别的设备在这期间改过就会 409，而不是静默覆盖
+      headers: ifMatch === undefined ? undefined : { "If-Match": String(ifMatch) },
+    }),
   deleteTask: (id: number) => request<{ ok: true }>(`/tasks/${id}`, { method: "DELETE" }),
   restoreTask: (id: number) => request<{ ok: true }>(`/tasks/${id}/restore`, { method: "POST", body: "{}" }),
 

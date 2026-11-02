@@ -93,6 +93,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const syncTimer = useRef<number | undefined>(undefined);
   // 实时通道用：当前计划版本 + 最新的 reload 函数
   const versionRef = useRef(0);
+  // saveTask 自引用：冲突时会给用户一个「用我的覆盖」按钮，按钮里再调一次 saveTask
+  const saveTaskRef = useRef<(
+    task: Task,
+    opts?: { effectiveFrom?: "today" | "tomorrow"; force?: boolean },
+  ) => Promise<void>>(async () => {});
   const reloadRef = useRef<() => Promise<void>>(async () => {});
   // 页面开着过夜时，"今天"要跟着变；否则第二天醒来还显示昨天的日期
   const [dayKey, setDayKey] = useState(() => todayKey());
@@ -428,23 +433,40 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   );
 
   const saveTask = useCallback(
-    async (task: Task, opts?: { effectiveFrom?: "today" | "tomorrow" }) => {
+    async (task: Task, opts?: { effectiveFrom?: "today" | "tomorrow"; force?: boolean }) => {
       const payload = toPayload(task);
       try {
         if (task.id < 0) {
           await api.createTask(payload);
         } else {
-          await api.updateTask(task.id, { ...payload, effectiveFrom: opts?.effectiveFrom ?? "today" });
+          await api.updateTask(
+            task.id,
+            { ...payload, effectiveFrom: opts?.effectiveFrom ?? "today" },
+            // force = 用户明确选择"覆盖"，就不带版本号
+            opts?.force ? undefined : task.version,
+          );
         }
         await loadAll();
         notify("已保存");
       } catch (err) {
+        // 别的设备改过了：不静默覆盖，让用户选
+        if (err instanceof ApiError && err.status === 409) {
+          notify("这条任务在别的设备上改过了", {
+            label: "用我的覆盖",
+            run: () => void saveTaskRef.current(task, { ...opts, force: true }).catch(() => undefined),
+          });
+          throw err;
+        }
         notify(err instanceof Error ? err.message : "保存失败");
         throw err;
       }
     },
     [loadAll, notify],
   );
+
+  useEffect(() => {
+    saveTaskRef.current = saveTask;
+  }, [saveTask]);
 
   const archiveTask = useCallback(
     async (id: number) => {
