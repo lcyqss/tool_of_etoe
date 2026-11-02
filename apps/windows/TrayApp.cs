@@ -439,8 +439,15 @@ public sealed class TrayApp : ApplicationContext
         }
     }
 
-    private void ShowToast(PlanItem item, int offset, bool last)
+    private async void ShowToast(PlanItem item, int offset, bool last)
     {
+        // 弹之前先核对：别的设备可能已经完成/推迟/静音了，那就不弹。
+        // 网络不通时按原来的来（StillPendingAsync 内部吞掉异常返回 true）
+        if (!await _api.StillPendingAsync(_state.Server, _state.Token ?? "", item.InstanceId))
+        {
+            // 调用方已经记过 Fired，这里直接跳过即可
+            return;
+        }
         var title = offset == 0 ? item.Title : $"{Math.Abs(offset)} 分钟后：{item.Title}";
         var body = string.Join(
             " · ",

@@ -13,13 +13,18 @@ public final class EtApi {
     private EtApi() {}
 
     private static HttpURLConnection open(Context c, String path, String method) throws Exception {
+        return open(c, path, method, 15000, 20000);
+    }
+
+    private static HttpURLConnection open(Context c, String path, String method, int connectMs, int readMs)
+        throws Exception {
         String server = EtStore.server(c);
         if (server.isEmpty()) throw new IllegalStateException("还没登录");
         URL url = new URL(server + "/api/v1" + path);
         HttpURLConnection conn = (HttpURLConnection) url.openConnection();
         conn.setRequestMethod(method);
-        conn.setConnectTimeout(15000);
-        conn.setReadTimeout(20000);
+        conn.setConnectTimeout(connectMs);
+        conn.setReadTimeout(readMs);
         conn.setRequestProperty("Accept", "application/json");
         String token = EtStore.token(c);
         if (!token.isEmpty()) conn.setRequestProperty("Authorization", "Bearer " + token);
@@ -28,6 +33,22 @@ public final class EtApi {
 
     public static String get(Context c, String path) throws Exception {
         HttpURLConnection conn = open(c, path, "GET");
+        try {
+            int code = conn.getResponseCode();
+            InputStream in = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
+            String body = read(in);
+            if (code >= 400) throw new IllegalStateException("HTTP " + code + " " + body);
+            return body;
+        } finally {
+            conn.disconnect();
+        }
+    }
+
+    /**
+     * 超时要短的 GET：闹钟响之前核对状态用，网络慢就别等了，照常响。
+     */
+    public static String getQuick(Context c, String path, int timeoutMs) throws Exception {
+        HttpURLConnection conn = open(c, path, "GET", timeoutMs, timeoutMs);
         try {
             int code = conn.getResponseCode();
             InputStream in = code >= 400 ? conn.getErrorStream() : conn.getInputStream();

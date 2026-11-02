@@ -946,6 +946,30 @@ export async function registerRoutes(app: FastifyInstance) {
     return { ok: true, affected };
   });
 
+  // 闹钟响之前的最后一道核对：别的设备可能已经完成/推迟/静音了。
+  // 返回得越小越好，客户端在弹通知前同步问一次。
+  app.get("/api/v1/instances/:id/state", async (req) => {
+    const user = requireUser(req);
+    const id = Number((req.params as { id: string }).id);
+    const inst = instanceById(id, user.id);
+    if (!inst) throw new ApiError(404, "NOT_FOUND", "这条待办不存在");
+    const nowMs = Date.now();
+    const snoozeAt = inst.snooze_until ? new Date(inst.snooze_until).getTime() : 0;
+    const muteAt = inst.mute_until ? new Date(inst.mute_until).getTime() : 0;
+    return {
+      id: inst.id,
+      status: inst.status,
+      dueAt: inst.due_at,
+      // 这两个为 true 时客户端不应再弹
+      snoozed: snoozeAt > nowMs,
+      muted: muteAt > nowMs,
+      snoozeUntil: inst.snooze_until,
+      muteUntil: inst.mute_until,
+      remindCount: inst.remind_count,
+      remindMax: inst.remind_max,
+    };
+  });
+
   app.post("/api/v1/instances/:id/:action", async (req) => {
     const user = requireUser(req);
     const id = Number((req.params as { id: string }).id);
