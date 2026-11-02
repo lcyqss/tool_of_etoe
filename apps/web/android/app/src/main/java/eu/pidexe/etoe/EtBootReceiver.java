@@ -9,6 +9,8 @@ public class EtBootReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context context, Intent intent) {
         final Context app = context.getApplicationContext();
+        // 开机后把常驻实时连接也拉起来
+        EtRealtimeService.start(app);
         new Thread(
             () -> {
                 EtScheduler.rescheduleFromCache(app);

@@ -27,8 +27,9 @@ public class EtAlarmPlugin extends Plugin {
         EtStore.saveCredentials(getContext(), server, token);
 
         if (token == null || token.isEmpty()) {
-            // 退出登录：撤闹钟、清缓存，别在人已经退出后还弹提醒
+            // 退出登录：撤闹钟、清缓存、停掉常驻连接，别在人已经退出后还弹提醒
             try {
+                EtRealtimeService.stop(getContext());
                 EtScheduler.cancelAll(getContext());
                 EtStore.savePlan(getContext(), "");
                 EtStore.saveToday(getContext(), "{}");

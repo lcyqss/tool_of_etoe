@@ -11,8 +11,11 @@
  * - 客户端在后台被系统冻结时断开是正常现象，靠原有的定时同步兜底
  */
 import type { WebSocket } from "ws";
+import type { ServerResponse } from "node:http";
 
 const clients = new Set<WebSocket>();
+// Android 后台常驻服务用 SSE：手机上不需要额外依赖库，一个 HTTP 长连接就够
+const streams = new Set<ServerResponse>();
 
 /** 单条连接登记，返回注销函数 */
 export function addClient(ws: WebSocket): () => void {
@@ -20,8 +23,14 @@ export function addClient(ws: WebSocket): () => void {
   return () => clients.delete(ws);
 }
 
+/** SSE 客户端登记 */
+export function addStream(res: ServerResponse): () => void {
+  streams.add(res);
+  return () => streams.delete(res);
+}
+
 export function clientCount(): number {
-  return clients.size;
+  return clients.size + streams.size;
 }
 
 /**
@@ -30,12 +39,21 @@ export function clientCount(): number {
  */
 export function broadcastPlan(version: number): void {
   const payload = JSON.stringify({ type: "plan", version });
+
   for (const ws of clients) {
     try {
       if (ws.readyState === 1) ws.send(payload);
       else clients.delete(ws);
     } catch {
       clients.delete(ws);
+    }
+  }
+
+  for (const res of streams) {
+    try {
+      res.write(`data: ${payload}\n\n`);
+    } catch {
+      streams.delete(res);
     }
   }
 }

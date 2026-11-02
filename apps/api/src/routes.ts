@@ -15,7 +15,7 @@ import { hashPassword, hashToken, newToken, verifyPassword } from "./auth.ts";
 import { materialize } from "./materialize.ts";
 import { validateRrule, type Rrule } from "./recurrence.ts";
 import { addDays, localDate, localTime, nowIso, zonedToUtc } from "./time.ts";
-import { addClient, clientCount } from "./realtime.ts";
+import { addClient, addStream, clientCount } from "./realtime.ts";
 
 class ApiError extends Error {
   status: number;
@@ -384,6 +384,74 @@ export async function registerRoutes(app: FastifyInstance) {
     socket.on("error", remove);
     // 客户端可以发 ping 保活；这里只吞掉，不做业务处理
     socket.on("message", () => undefined);
+  });
+
+  /**
+   * SSE 版本：手机后台常驻服务用的长连接。
+   * 和 WebSocket 等价（只推版本号），但客户端只要一个 HttpURLConnection，
+   * 不依赖任何 WebSocket 库。
+   */
+  app.get("/api/v1/events", async (req, reply) => {
+    const q = (req.query ?? {}) as Record<string, string | undefined>;
+    const auth = req.headers.authorization;
+    const headerToken = auth && auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
+    const queryToken = q.token ?? "";
+
+    let user: UserRow | null = null;
+    for (const token of [headerToken, queryToken]) {
+      if (!token || user) continue;
+      user =
+        (db
+          .prepare(
+            `SELECT u.* FROM device d JOIN user u ON u.id = d.user_id
+              WHERE d.token_hash = ? AND d.revoked_at IS NULL AND d.expires_at > ?`,
+          )
+          .get(hashToken(token), nowIso()) as unknown as UserRow | undefined) ?? null;
+    }
+    if (!user) {
+      const sid = (req.cookies as Record<string, string | undefined> | undefined)?.sid;
+      if (sid) {
+        user =
+          (db
+            .prepare(
+              `SELECT u.* FROM session s JOIN user u ON u.id = s.user_id
+                WHERE s.token_hash = ? AND s.revoked_at IS NULL AND s.expires_at > ?`,
+            )
+            .get(hashToken(sid), nowIso()) as unknown as UserRow | undefined) ?? null;
+      }
+    }
+    if (!user || user.status !== "active") {
+      reply.code(401).send({ error: { code: "UNAUTHENTICATED", message: "请先登录" } });
+      return;
+    }
+
+    reply.hijack();
+    const res = reply.raw;
+    res.writeHead(200, {
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-cache, no-transform",
+      Connection: "keep-alive",
+      "X-Accel-Buffering": "no",
+    });
+    res.write(`retry: 3000\n\n`);
+    res.write(`data: ${JSON.stringify({ type: "plan", version: planVersion() })}\n\n`);
+
+    const remove = addStream(res);
+    // 20 秒一个心跳：既保活又让客户端知道连接还在（不用太频繁，省电）
+    const heartbeat = setInterval(() => {
+      try {
+        res.write(": ping\n\n");
+      } catch {
+        /* 断开由 close 处理 */
+      }
+    }, 20_000);
+
+    const cleanup = () => {
+      clearInterval(heartbeat);
+      remove();
+    };
+    req.raw.on("close", cleanup);
+    req.raw.on("error", cleanup);
   });
 
   app.post("/api/v1/auth/setup", async (req, reply) => {

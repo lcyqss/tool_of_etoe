@@ -28,6 +28,31 @@ public class MainActivity extends BridgeActivity {
 
         EtNotify.ensureChannel(this);
         scheduleBackgroundSync();
+        // 常驻实时连接：后台也保持一条 SSE，改动 30 秒内到手机
+        EtRealtimeService.start(this);
+        requestBatteryExemptionOnce();
+    }
+
+    /**
+     * 深度休眠会冻结网络，长连接也会被掐断。
+     * 申请一次电池优化白名单（系统会弹确认框），之后锁屏也能保持同步。
+     */
+    private void requestBatteryExemptionOnce() {
+        try {
+            if (EtStore.token(this).isEmpty()) return;
+            android.os.PowerManager pm =
+                (android.os.PowerManager) getSystemService(android.content.Context.POWER_SERVICE);
+            if (pm == null || pm.isIgnoringBatteryOptimizations(getPackageName())) return;
+            if (EtStore.batteryAsked(this)) return;
+            EtStore.saveBatteryAsked(this, true);
+            android.content.Intent i = new android.content.Intent(
+                android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS
+            );
+            i.setData(android.net.Uri.parse("package:" + getPackageName()));
+            startActivity(i);
+        } catch (Exception ignored) {
+            // 有些 ROM 不认这个 action，忽略即可
+        }
     }
 
     private void applySystemBarInsets() {

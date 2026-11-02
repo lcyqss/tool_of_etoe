@@ -115,6 +115,14 @@ public final class EtStore {
         prefs(c).edit().putInt("sync_minutes", minutes).apply();
     }
 
+    /** 是否已经问过"加入电池优化白名单"（只问一次） */
+    public static boolean batteryAsked(Context c) {
+        return prefs(c).getBoolean("battery_asked", false);
+    }
+
+    public static void saveBatteryAsked(Context c, boolean asked) {
+        prefs(c).edit().putBoolean("battery_asked", asked).apply();
+    }
     /** 兜底周期同步是否已经注册过（WorkManager 只需注册一次） */
     public static boolean workerScheduled(Context c) {
         return prefs(c).getBoolean("worker_scheduled", false);
