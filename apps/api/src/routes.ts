@@ -1591,6 +1591,60 @@ export async function registerRoutes(app: FastifyInstance) {
     return getSettings(user.id);
   });
 
+  // ---------- 全局搜索（任务 + 历史实例） ----------
+  app.get("/api/v1/search", async (req) => {
+    const user = requireUser(req);
+    const q = String((req.query as Record<string, unknown>)?.q ?? "").trim().slice(0, 60);
+    if (!q) return { q: "", tasks: [], instances: [] };
+    const like = `%${q.replace(/[\\%_]/g, "\\$&")}%`;
+    const taskRows = db
+      .prepare(
+        `SELECT t.*, p.name AS project_name
+           FROM task t
+           LEFT JOIN project p ON p.id = t.project_id
+          WHERE t.user_id = ?
+            AND (t.title LIKE ? ESCAPE '\\' OR t.notes LIKE ? ESCAPE '\\'
+                 OR t.tags LIKE ? ESCAPE '\\' OR p.name LIKE ? ESCAPE '\\')
+          ORDER BY (t.status = 'archived'), t.updated_at DESC
+          LIMIT 20`,
+      )
+      .all(user.id, like, like, like, like) as unknown as (TaskRow & { project_name: string | null })[];
+    const instanceRows = db
+      .prepare(
+        `SELECT i.id, i.task_id, i.due_date, i.status, i.title_snapshot,
+                t.title AS task_title, p.name AS project_name
+           FROM task_instance i
+           JOIN task t ON t.id = i.task_id
+           LEFT JOIN project p ON p.id = t.project_id
+          WHERE i.user_id = ?
+            AND (i.title_snapshot LIKE ? ESCAPE '\\' OR t.title LIKE ? ESCAPE '\\'
+                 OR t.notes LIKE ? ESCAPE '\\' OR p.name LIKE ? ESCAPE '\\')
+          ORDER BY i.due_date DESC, i.due_at DESC
+          LIMIT 30`,
+      )
+      .all(user.id, like, like, like, like) as unknown as {
+      id: number;
+      task_id: number;
+      due_date: string;
+      status: string;
+      title_snapshot: string;
+      task_title: string;
+      project_name: string | null;
+    }[];
+    return {
+      q,
+      tasks: taskRows.map((t) => ({ ...taskOut(t), projectName: t.project_name })),
+      instances: instanceRows.map((i) => ({
+        id: i.id,
+        taskId: i.task_id,
+        dueDate: i.due_date,
+        status: i.status,
+        title: i.title_snapshot || i.task_title,
+        projectName: i.project_name,
+      })),
+    };
+  });
+
   // ---------- 统计 ----------
   app.get("/api/v1/stats", async (req) => {
     const user = requireUser(req);

@@ -577,6 +577,30 @@ test("/bootstrap 返回历史一次性实例、movedFrom、导出与 ETag", asyn
   assert.ok(!upcomingBoot.instances.items.some((i: any) => i.taskId === t8.id));
 });
 
+test("全局搜索返回匹配任务与历史实例", async () => {
+  const today = (await bootstrap(admin)).today as string;
+  const needle = "独一无二检索词";
+  const task = await createTask(admin, {
+    title: `测试${needle}任务`,
+    startDate: today,
+    notes: "备注里也带上关键词",
+    tags: ["检索标签"],
+  });
+  const res = await admin.get(`/search?q=${encodeURIComponent(needle)}`);
+  assert.equal(res.status, 200);
+  assert.ok(res.data.tasks.some((t: any) => t.id === task.id));
+  assert.ok(res.data.instances.some((i: any) => i.taskId === task.id && i.title.includes(needle)));
+  assert.equal(res.data.instances[0].status, "pending");
+  assert.ok(Array.isArray(res.data.instances[0].title) === false);
+
+  const tagRes = await admin.get(`/search?q=${encodeURIComponent("检索标签")}`);
+  assert.ok(tagRes.data.tasks.some((t: any) => t.id === task.id));
+
+  const empty = await admin.get("/search?q=");
+  assert.deepEqual(empty.data, { q: "", tasks: [], instances: [] });
+  assert.equal((await new Client().get(`/search?q=${needle}`)).status, 401);
+});
+
 test("设备令牌（Bearer）鉴权与吊销", async () => {
   const deviceLogin = await new Client().post("/auth/login", {
     username: "admin",

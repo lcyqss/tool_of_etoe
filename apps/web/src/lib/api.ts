@@ -409,6 +409,24 @@ export const api = {
     }),
   adminOverview: () => request<ApiAdminOverview>("/admin/overview"),
   stats: (days = 30) => request<ApiStats>(`/stats?days=${days}`),
+  task: (id: number) => request<ApiTask>(`/tasks/${id}`),
+  search: (q: string) =>
+    request<{
+      q: string;
+      tasks: (ApiTask & { projectName?: string | null })[];
+      instances: {
+        id: number;
+        taskId: number;
+        dueDate: string;
+        status: string;
+        title: string;
+        projectName: string | null;
+      }[];
+    }>(`/search?q=${encodeURIComponent(q)}`),
+  instancesRange: (from: string, to: string) =>
+    request<{ today: string; planVersion: number; items: ApiInstance[] }>(
+      `/instances?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
+    ),
   /** 服务端全量 JSON 导出（含窗口外的历史记录），带鉴权 */
   exportJson: () => request<unknown>("/export.json"),
   /** 日历订阅文本，带鉴权（App 内没有 Cookie 必须走 Bearer） */

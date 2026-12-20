@@ -5,10 +5,11 @@ import type { Instance, Project, Row, Task } from "./types";
 import { TaskRow } from "./components/TaskRow";
 import { TaskDrawer } from "./components/TaskDrawer";
 import { InstanceDialog } from "./components/InstanceDialog";
+import { CommandPalette } from "./components/CommandPalette";
 import { QuickAdd } from "./components/QuickAdd";
 import { NotifyPreview } from "./components/NotifyPreview";
 import { Toast } from "./components/Toast";
-import { Calendar, Chart, Chevron, Clock, Gear, Inbox, Menu, Plus, Search, Users, X, Zap } from "./components/Icons";
+import { Calendar, Chart, Chevron, Clock, Gear, History as HistoryIcon, Inbox, Menu, Plus, Search, Users, X, Zap } from "./components/Icons";
 import { Logo } from "./components/Logo";
 import { AuthScreen, BootScreen, ErrorScreen } from "./components/Auth";
 import { NativePanel } from "./components/NativePanel";
@@ -17,7 +18,7 @@ import { StatsView } from "./components/StatsView";
 import { ProjectDialog } from "./components/ProjectDialog";
 import { isNative } from "./native";
 import { bucketToday, nextOccurrence, remindLabel, repeatLabel } from "./lib/recurrence";
-import { api, getBase } from "./lib/api";
+import { api, getBase, instanceFromApi } from "./lib/api";
 import { addDays, atTime, clockOf, dateLabel, diffDays, minutesLabel, relativeDay, todayKey } from "./lib/date";
 
 type View =
@@ -27,6 +28,7 @@ type View =
   | { kind: "project"; id: number }
   | { kind: "tag"; name: string }
   | { kind: "archive" }
+  | { kind: "history" }
   | { kind: "stats" }
   | { kind: "admin" }
   | { kind: "settings" };
@@ -55,7 +57,7 @@ function Shell() {
   const [quick, setQuick] = useState(false);
   const [notifyOpen, setNotifyOpen] = useState(false);
   const [phoneOpen, setPhoneOpen] = useState(false);
-  const [query, setQuery] = useState("");
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const [quickSeed, setQuickSeed] = useState("");
   const [navOpen, setNavOpen] = useState(false);
   const [projectDialog, setProjectDialog] = useState<Project | "new" | null>(null);
@@ -68,6 +70,10 @@ function Shell() {
   // 安卓返回键：先关弹层，再回今日，最后才退出
   const backRef = useRef<() => boolean>(() => false);
   backRef.current = () => {
+    if (paletteOpen) {
+      setPaletteOpen(false);
+      return true;
+    }
     if (navOpen) {
       setNavOpen(false);
       return true;
@@ -117,12 +123,16 @@ function Shell() {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setQuick(true);
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "p") {
+        e.preventDefault();
+        setPaletteOpen(true);
       } else if (!typing && (e.key === "n" || e.key === "N") && !e.metaKey && !e.ctrlKey) {
         e.preventDefault();
         setEditing(emptyTask(state.settings.allDayRemindAt));
       } else if (e.key === "Escape") {
         setQuick(false);
         setNotifyOpen(false);
+        setPaletteOpen(false);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -174,11 +184,13 @@ function Shell() {
             ? `#${view.name}`
             : view.kind === "archive"
               ? "归档"
-              : view.kind === "stats"
-                ? "统计"
-                : view.kind === "admin"
-                  ? "管理员"
-                  : "设置";
+              : view.kind === "history"
+                ? "回顾"
+                : view.kind === "stats"
+                  ? "统计"
+                  : view.kind === "admin"
+                    ? "管理员"
+                    : "设置";
 
   return (
     <div className={`app${navOpen ? " nav-open" : ""}`}>
@@ -201,15 +213,11 @@ function Shell() {
             <h1>{title}</h1>
           </div>
           <div className="topbar-right">
-            <div className="search">
+            <button className="search search-btn" onClick={() => setPaletteOpen(true)} title="搜索或跳转（Ctrl+P）">
               <Search size={15} />
-              <input
-                value={query}
-                placeholder="搜索"
-                onChange={(e) => setQuery(e.target.value)}
-                onKeyDown={(e) => e.key === "Escape" && setQuery("")}
-              />
-            </div>
+              <span className="search-placeholder">搜索或跳转…</span>
+              <kbd>Ctrl P</kbd>
+            </button>
             <button className="ghost quick-btn" onClick={() => setQuick(true)} title="快速添加（Ctrl+K）" aria-label="快速添加">
               <Zap size={15} />
               快记
@@ -223,16 +231,16 @@ function Shell() {
 
         <div className="content">
           {view.kind === "today" && (
-            <TodayView onOpen={setEditing} onOpenInstance={setEditingInst} query={query} />
+            <TodayView onOpen={setEditing} onOpenInstance={setEditingInst} query="" />
           )}
           {view.kind === "upcoming" && (
-            <UpcomingView onOpen={setEditing} onOpenInstance={setEditingInst} query={query} />
+            <UpcomingView onOpen={setEditing} onOpenInstance={setEditingInst} query="" />
           )}
           {view.kind === "inbox" && (
             <TaskList
               tasks={state.tasks.filter((t) => t.status !== "archived" && t.projectId === null)}
               onOpen={setEditing}
-              query={query}
+              query=""
               empty="收件箱是空的。随手记的东西先放这儿，之后归到项目里。"
             />
           )}
@@ -240,7 +248,7 @@ function Shell() {
             <TaskList
               tasks={state.tasks.filter((t) => t.status !== "archived" && t.projectId === view.id)}
               onOpen={setEditing}
-              query={query}
+              query=""
               empty="这个项目还没有任务。"
             />
           )}
@@ -248,11 +256,12 @@ function Shell() {
             <TaskList
               tasks={state.tasks.filter((t) => t.status !== "archived" && t.tags.includes(view.name))}
               onOpen={setEditing}
-              query={query}
+              query=""
               empty="没有带这个标签的任务。"
             />
           )}
           {view.kind === "archive" && <ArchiveView onOpen={setEditing} />}
+          {view.kind === "history" && <HistoryView onOpen={setEditing} />}
           {view.kind === "stats" && <StatsView />}
           {view.kind === "admin" && <AdminView />}
           {view.kind === "settings" && <SettingsView />}
@@ -261,6 +270,27 @@ function Shell() {
 
       {editing && <TaskDrawer task={editing} onClose={() => setEditing(null)} />}
       {editingInst && <InstanceDialog row={editingInst} onClose={() => setEditingInst(null)} />}
+      {paletteOpen && (
+        <CommandPalette
+          onClose={() => setPaletteOpen(false)}
+          onQuickAdd={() => {
+            setPaletteOpen(false);
+            setQuick(true);
+          }}
+          onNewTask={() => {
+            setPaletteOpen(false);
+            setEditing(emptyTask(state.settings.allDayRemindAt));
+          }}
+          onOpenTask={(t) => {
+            setPaletteOpen(false);
+            setEditing(t);
+          }}
+          onNavigate={(kind) => {
+            setPaletteOpen(false);
+            setView({ kind } as View);
+          }}
+        />
+      )}
       {projectDialog && (
         <ProjectDialog
           project={projectDialog === "new" ? null : projectDialog}
@@ -411,6 +441,11 @@ function Sidebar({
           <X size={16} />
           归档
           {archivedCount > 0 && <span className="count">{archivedCount}</span>}
+        </button>
+
+        <button className={`nav${view.kind === "history" ? " on" : ""}`} onClick={() => setView({ kind: "history" })}>
+          <HistoryIcon size={16} />
+          回顾
         </button>
 
         <button className={`nav${view.kind === "stats" ? " on" : ""}`} onClick={() => setView({ kind: "stats" })}>
@@ -638,6 +673,110 @@ function TodayView({
         </div>
       )}
     </>
+  );
+}
+
+/** 回顾：按天查看最近 7 / 30 天的完成、跳过与待办记录 */
+function HistoryView({ onOpen }: { onOpen: (t: Task) => void }) {
+  const { state, today } = useStore();
+  const [days, setDays] = useState(7);
+  const [items, setItems] = useState<Instance[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let cancelled = false;
+    const from = addDays(today, -(days - 1));
+    setLoading(true);
+    setError("");
+    api
+      .instancesRange(from, today)
+      .then((r) => {
+        if (!cancelled) setItems(r.items.map(instanceFromApi));
+      })
+      .catch((e) => {
+        if (!cancelled) setError(e instanceof Error ? e.message : "加载失败");
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [days, today]);
+
+  const groups = useMemo(() => {
+    const from = addDays(today, -(days - 1));
+    const taskMap = new Map(state.tasks.map((t) => [t.id, t]));
+    const projMap = new Map(state.projects.map((p) => [p.id, p]));
+    const filtered = items.filter((i) => i.dueDate >= from && i.dueDate <= today && taskMap.has(i.taskId));
+    const dates = Array.from({ length: days }, (_, i) => addDays(from, i)).reverse();
+    return dates.map((date) => {
+      const list: Row[] = filtered
+        .filter((i) => i.dueDate === date)
+        .sort((a, b) => (a.dueAt < b.dueAt ? -1 : a.dueAt > b.dueAt ? 1 : 0))
+        .map((inst) => {
+          const task = taskMap.get(inst.taskId)!;
+          return { inst, task, project: task.projectId ? projMap.get(task.projectId) ?? null : null };
+        });
+      return { date, list };
+    });
+  }, [items, state.tasks, state.projects, days, today]);
+
+  const doneTotal = items.filter(
+    (i) => i.dueDate >= addDays(today, -(days - 1)) && i.dueDate <= today && i.status === "done",
+  ).length;
+  const yesterday = addDays(today, -1);
+
+  return (
+    <div className="history">
+      <div className="day-head">
+        <div>
+          <div className="day-date">回顾</div>
+          <div className="day-stat">最近 {days} 天完成 {doneTotal} 件</div>
+        </div>
+        <div className="chips">
+          {[7, 30].map((d) => (
+            <button key={d} className={`chip${days === d ? " on" : ""}`} onClick={() => setDays(d)}>
+              最近 {d} 天
+            </button>
+          ))}
+        </div>
+      </div>
+      {loading && <div className="empty sm">加载中…</div>}
+      {error && <div className="field-error">{error}</div>}
+      {!loading &&
+        !error &&
+        groups.map(({ date, list }) => {
+          const doneCount = list.filter((r) => r.inst.status === "done").length;
+          const skipped = list.filter((r) => r.inst.status === "skipped").length;
+          const remaining = list.length - doneCount - skipped;
+          const title = date === today ? "今天" : date === yesterday ? "昨天" : dateLabel(date);
+          return (
+            <section className="section upcoming-day" key={date}>
+              <div className="section-head">
+                <span className="section-title">
+                  {title}
+                  {date !== today && date !== yesterday && (
+                    <span className="hint" style={{ marginLeft: 8, fontWeight: 400 }}>
+                      {relativeDay(date, today)}
+                    </span>
+                  )}
+                </span>
+                <span className="section-count">
+                  {doneCount} 完成{skipped ? ` · ${skipped} 跳过` : ""}
+                  {remaining > 0 ? ` · ${remaining} 未完成` : ""}
+                </span>
+              </div>
+              {list.length === 0 ? (
+                <div className="empty sm">当天没有记录</div>
+              ) : (
+                list.map((r) => <TaskRow key={r.inst.id} row={r} onOpen={() => onOpen(r.task)} />)
+              )}
+            </section>
+          );
+        })}
+    </div>
   );
 }
 
