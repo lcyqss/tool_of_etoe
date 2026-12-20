@@ -1193,6 +1193,9 @@ function ChangePassword() {
 function SettingsView() {
   const { state, updateSettings, reload, logout, me, notify, settingsSavedAt } = useStore();
   const [clearScope, setClearScope] = useState<"tasks" | "archived" | null>(null);
+  // 域名走 Cloudflare 代理，/download/* 会被边缘缓存（约 4 小时）；
+  // 每次打开设置页用一个时间戳查询参数绕过旧缓存，保证下载到刚发布的包
+  const [downloadTag] = useState(() => Date.now());
   // 设置是改完就自动保存的，给一个短暂的"已保存"提示，否则用户不知道生效了没
   const [flash, setFlash] = useState("");
   useEffect(() => {
@@ -1205,7 +1208,7 @@ function SettingsView() {
   /** 下载地址跟随当前服务器：浏览器用同源，App 里用登录时填的服务器 */
   function downloadUrl(file: string): string {
     const base = getBase() || window.location.origin;
-    return `${base.replace(/\/+$/, "")}/download/${file}`;
+    return `${base.replace(/\/+$/, "")}/download/${file}?v=${downloadTag}`;
   }
 
   async function removeDevice(id: string): Promise<void> {
