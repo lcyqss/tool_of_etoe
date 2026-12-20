@@ -51,7 +51,7 @@ function Gate() {
 }
 
 function Shell() {
-  const { state, rows, offline } = useStore();
+  const { state, rows, offline, pendingOps } = useStore();
   const [view, setView] = useState<View>({ kind: "today" });
   const [editing, setEditing] = useState<Task | null>(null);
   const [editingInst, setEditingInst] = useState<Row | null>(null);
@@ -236,7 +236,10 @@ function Shell() {
             {state.lastSyncedAt
               ? new Date(state.lastSyncedAt).toLocaleString("zh-CN", { hour12: false })
               : "上次同步"}{" "}
-            的缓存数据，恢复网络后会自动刷新
+            的缓存数据
+            {pendingOps > 0
+              ? ` · ${pendingOps} 个操作待同步，恢复网络后自动提交`
+              : " · 可继续完成/跳过/推迟/改期任务，恢复网络后自动同步"}
           </div>
         )}
 

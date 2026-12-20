@@ -86,6 +86,18 @@ test("核心日常流程：初始化 → 快记 → 单次改期 → 完成 → 
   await page.reload();
   await expect(page.locator(".sidebar")).toBeVisible();
   await expect(page.locator(".offline-banner")).toBeVisible();
+
+  // 10. 离线写操作队列：断网时勾选完成一条任务，界面乐观更新并进入待同步队列；
+  //     恢复网络后自动补交，刷新页面仍然保持已完成
+  const offlineRow = page.locator('.row:has-text("测试任务")');
+  await expect(offlineRow).toBeVisible();
+  await offlineRow.locator("button.circle").click();
+  await expect(offlineRow).toHaveClass(/is-done/);
+  await expect(page.locator(".offline-banner")).toContainText("待同步");
+
   await page.context().setOffline(false);
   await expect(page.locator(".offline-banner")).toBeHidden({ timeout: 10_000 });
+  await expect(page.locator('.row:has-text("测试任务")')).toHaveClass(/is-done/);
+  await page.reload();
+  await expect(page.locator('.row:has-text("测试任务")')).toHaveClass(/is-done/, { timeout: 10_000 });
 });

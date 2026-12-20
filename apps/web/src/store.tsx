@@ -22,6 +22,7 @@ import {
   toPayload,
 } from "./lib/api";
 import { isNative, nativeLogout, pushToday, startNativeBridge, syncPlan } from "./native";
+import { clearOutbox, enqueueOutbox, loadOutbox, saveOutbox, type NewOutboxOp } from "./lib/outbox";
 
 const EMPTY_STATE: AppState = {
   projects: [],
@@ -62,6 +63,8 @@ interface StoreValue {
   syncMinutes: number;
   /** 当前是否处于离线缓存快照模式（显示上次同步数据） */
   offline: boolean;
+  /** 尚未同步到服务器的离线操作数量 */
+  pendingOps: number;
   /** 设置保存成功的时刻（毫秒），0 表示还没保存过 */
   settingsSavedAt: number;
   toast: ToastState | null;
@@ -140,6 +143,17 @@ function clearSnapshot(): void {
   }
 }
 
+function isNetworkError(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 0;
+}
+
+/** 本地当天结束时刻，用来乐观更新「今天不再提醒」；联网后以服务器时区结果为准 */
+function endOfTodayIso(): string {
+  const d = new Date();
+  d.setHours(23, 59, 59, 999);
+  return d.toISOString();
+}
+
 export function StoreProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<AppState>(EMPTY_STATE);
   const [status, setStatus] = useState<Status>("loading");
@@ -149,12 +163,16 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [me, setMe] = useState<MeInfo | null>(null);
   const [syncMinutes, setSyncMinutes] = useState(15);
   const [offline, setOffline] = useState(false);
+  const [pendingOps, setPendingOps] = useState(() => loadOutbox().length);
+  const flushingRef = useRef(false);
   /** 最近一次设置保存成功的时间，用来给用户"已保存"的反馈 */
   const [settingsSavedAt, setSettingsSavedAt] = useState(0);
   const timer = useRef<number | undefined>(undefined);
   const syncTimer = useRef<number | undefined>(undefined);
   // 实时通道用：当前计划版本 + 最新的 reload 函数
   const versionRef = useRef(0);
+  const offlineRef = useRef(false);
+  const pendingOpsRef = useRef(0);
   // saveTask 自引用：冲突时会给用户一个「用我的覆盖」按钮，按钮里再调一次 saveTask
   const saveTaskRef = useRef<(
     task: Task,
@@ -184,6 +202,70 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setToast(null);
   }, []);
 
+  // 任何本地状态变化（包括离线时的乐观更新）都写回快照，断网重开也能看到最新改动
+  useEffect(() => {
+    if (status !== "ready" || !me) return;
+    saveSnapshot({ state, me, syncMinutes, savedAt: state.lastSyncedAt || new Date().toISOString() });
+  }, [state, me, syncMinutes, status]);
+  useEffect(() => {
+    offlineRef.current = offline;
+  }, [offline]);
+  useEffect(() => {
+    pendingOpsRef.current = pendingOps;
+  }, [pendingOps]);
+
+  const queueOp = useCallback((op: NewOutboxOp) => {
+    enqueueOutbox(op);
+    setPendingOps(loadOutbox().length);
+    setOffline(true);
+  }, []);
+
+  /**
+   * 逐条补交离线队列：
+   * - 网络错误 / 401：保留剩余操作，停止本轮；
+   * - 服务器 4xx 明确拒绝：丢弃该条并计数，继续后面的操作，避免卡住队列。
+   */
+  const syncOutbox = useCallback(async () => {
+    const empty = { success: 0, failed: 0, blocked: false, firstError: "" };
+    if (flushingRef.current || loadOutbox().length === 0) return empty;
+    flushingRef.current = true;
+    let success = 0;
+    let failed = 0;
+    let blocked = false;
+    let firstError = "";
+    try {
+      for (;;) {
+        const ops = loadOutbox();
+        if (ops.length === 0) break;
+        const op = ops[0];
+        try {
+          if (op.type === "instance-action") {
+            await api.instanceAction(op.instanceId, op.action, op.body);
+          } else if (op.type === "patch-instance") {
+            await api.patchInstance(op.instanceId, op.body);
+          } else {
+            await api.bulkInstances(op.ids, op.action);
+          }
+          success += 1;
+        } catch (err) {
+          if (err instanceof ApiError && (err.status === 0 || err.status === 401)) {
+            blocked = true;
+            break;
+          }
+          failed += 1;
+          if (!firstError) firstError = err instanceof Error ? err.message : "服务器拒绝了操作";
+        }
+        // 成功或明确被拒绝的都出队
+        saveOutbox(loadOutbox().filter((x) => x.id !== op.id));
+        setPendingOps(loadOutbox().length);
+      }
+    } finally {
+      flushingRef.current = false;
+    }
+    setPendingOps(loadOutbox().length);
+    return { success, failed, blocked, firstError };
+  }, []);
+
   /**
    * 实时通道：别的设备改了什么，服务端会推一个版本号过来，这里按需重拉。
    * 断线自动重连（2s → 4s → … → 60s 封顶），页面隐藏时断开省电。
@@ -211,6 +293,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       }
       ws.onopen = () => {
         retry = 0;
+        // WebSocket 重连成功说明网络/服务器恢复：补交离线队列并刷新
+        // （浏览器可能一直没触发 online 事件，比如只是服务器暂时不可达）
+        if (offlineRef.current || pendingOpsRef.current > 0) void reloadRef.current();
       };
       ws.onmessage = (e) => {
         try {
@@ -310,7 +395,21 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  /** 网络不可用时用本地快照打开只读界面，联网后自动刷新 */
+  /** 先补交离线操作，再拉取服务器最新状态；没有离线操作时等价于 loadAll */
+  const syncNow = useCallback(async () => {
+    const result = await syncOutbox();
+    await loadAll();
+    if (result.success > 0 || result.failed > 0) {
+      const parts: string[] = [];
+      if (result.success > 0) parts.push(`已同步 ${result.success} 个离线操作`);
+      if (result.failed > 0) {
+        parts.push(`${result.failed} 个未能同步${result.firstError ? `（${result.firstError}）` : ""}`);
+      }
+      notify(parts.join("，"));
+    }
+  }, [syncOutbox, loadAll, notify]);
+
+  /** 网络不可用时用本地快照打开界面，联网后自动补交离线操作并刷新 */
   const restoreSnapshot = useCallback((): boolean => {
     const snap = loadSnapshot();
     if (!snap) return false;
@@ -338,7 +437,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         setStatus("anon");
         return;
       }
-      await loadAll();
+      await syncNow();
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         setStatus("anon");
@@ -349,7 +448,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       setError(err instanceof Error ? err.message : "连不上服务器");
       setStatus("error");
     }
-  }, [loadAll, restoreSnapshot]);
+  }, [syncNow, restoreSnapshot]);
 
   useEffect(() => {
     void boot();
@@ -359,6 +458,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     setUnauthorizedHandler(() => {
       clearSnapshot();
+      clearOutbox();
+      setPendingOps(0);
       setState(EMPTY_STATE);
       setMe(null);
       setStatus("anon");
@@ -368,14 +469,21 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     return () => setUnauthorizedHandler(null);
   }, []);
 
-  // 浏览器恢复网络连接时，自动从离线快照刷新为最新数据
+  // 浏览器恢复网络连接 / 回到前台时，自动补交离线操作并刷新最新数据
   useEffect(() => {
-    const onOnline = () => {
-      if (offline) void reloadRef.current();
+    const syncIfNeeded = () => {
+      if ((offline || pendingOps > 0) && navigator.onLine !== false) void reloadRef.current();
     };
-    window.addEventListener("online", onOnline);
-    return () => window.removeEventListener("online", onOnline);
-  }, [offline]);
+    const onVisible = () => {
+      if (!document.hidden) syncIfNeeded();
+    };
+    window.addEventListener("online", syncIfNeeded);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.removeEventListener("online", syncIfNeeded);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [offline, pendingOps]);
 
   // 真机：进入应用后注册通知按钮、排闹钟，回到前台时重新同步
   useEffect(() => {
@@ -391,11 +499,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const reload = useCallback(async () => {
     try {
-      await loadAll();
+      await syncNow();
     } catch (err) {
       notify(err instanceof Error ? err.message : "同步失败");
     }
-  }, [loadAll, notify]);
+  }, [syncNow, notify]);
 
   // 实时通道读的是 ref，避免 effect 因为依赖变化反复重连
   useEffect(() => {
@@ -428,6 +536,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       else await api.logout();
     } finally {
       clearSnapshot();
+      clearOutbox();
+      setPendingOps(0);
       setState(EMPTY_STATE);
       setStatus("anon");
       setOffline(false);
@@ -446,11 +556,21 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         doneBy: done ? "web" : undefined,
       });
       api.instanceAction(id, done ? "done" : "undone", { by: "web" }).catch((err: Error) => {
+        if (isNetworkError(err)) {
+          queueOp({
+            type: "instance-action",
+            instanceId: id,
+            action: done ? "done" : "undone",
+            body: { by: "web" },
+          });
+          notify(done ? "已离线标记完成，联网后自动同步" : "已离线恢复，联网后自动同步");
+          return;
+        }
         notify(err.message);
         void reload();
       });
     },
-    [patchLocal, notify, reload],
+    [patchLocal, notify, reload, queueOp],
   );
 
   const toggle = useCallback(
@@ -468,11 +588,21 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     (id: number, skipped: boolean) => {
       patchLocal(id, { status: skipped ? "skipped" : "pending", skipReason: skipped ? "user" : undefined });
       api.instanceAction(id, skipped ? "skip" : "undone").catch((err: Error) => {
+        if (isNetworkError(err)) {
+          queueOp({
+            type: "instance-action",
+            instanceId: id,
+            action: skipped ? "skip" : "undone",
+            body: {},
+          });
+          notify(skipped ? "已离线跳过，联网后自动同步" : "已离线恢复，联网后自动同步");
+          return;
+        }
         notify(err.message);
         void reload();
       });
     },
-    [patchLocal, notify, reload],
+    [patchLocal, notify, reload, queueOp],
   );
 
   const skip = useCallback(
@@ -485,69 +615,141 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const snooze = useCallback(
     (id: number, minutes: number) => {
+      const until = new Date(Date.now() + minutes * 60_000).toISOString();
+      patchLocal(id, { snoozeUntil: until, muteUntil: null });
       api
         .instanceAction(id, "snooze", { minutes })
         .then((inst) => {
-          patchLocal(id, { snoozeUntil: inst.snoozeUntil, snoozeCount: inst.snoozeCount });
+          patchLocal(id, {
+            snoozeUntil: inst.snoozeUntil,
+            snoozeCount: inst.snoozeCount,
+            muteUntil: inst.muteUntil ?? null,
+          });
           notify(`${minutes} 分钟后再提醒`);
         })
-        .catch((err: Error) => notify(err.message));
+        .catch((err: Error) => {
+          if (isNetworkError(err)) {
+            queueOp({
+              type: "instance-action",
+              instanceId: id,
+              action: "snooze",
+              body: { minutes },
+            });
+            notify(`${minutes} 分钟后再提醒（离线，联网后同步）`);
+            return;
+          }
+          notify(err.message);
+          void reload();
+        });
     },
-    [patchLocal, notify],
+    [patchLocal, notify, reload, queueOp],
   );
 
   /** 实例级「今天不再提醒」 */
   const mute = useCallback(
     (id: number, muted: boolean) => {
+      patchLocal(id, muted ? { muteUntil: endOfTodayIso(), snoozeUntil: null } : { muteUntil: null });
       api
         .instanceAction(id, muted ? "mute" : "unmute")
         .then(() => {
           notify(muted ? "今天不再提醒这条" : "已恢复提醒");
           return reload();
         })
-        .catch((err: Error) => notify(err.message));
+        .catch((err: Error) => {
+          if (isNetworkError(err)) {
+            queueOp({
+              type: "instance-action",
+              instanceId: id,
+              action: muted ? "mute" : "unmute",
+              body: {},
+            });
+            notify(muted ? "今天不再提醒（离线，联网后同步）" : "已恢复提醒（离线，联网后同步）");
+            return;
+          }
+          notify(err.message);
+          void reload();
+        });
     },
-    [notify, reload],
+    [patchLocal, notify, reload, queueOp],
   );
 
-  const bulkAction = useCallback(    (ids: number[], action: "done" | "skip" | "postpone") => {
+  const bulkAction = useCallback(
+    (ids: number[], action: "done" | "skip" | "postpone") => {
       if (!ids.length) return;
+      const label = action === "done" ? "完成" : action === "skip" ? "放弃" : "顺延";
+      const idSet = new Set(ids);
+      const now = new Date().toISOString();
+      setState((s) => ({
+        ...s,
+        instances: s.instances.map((i) => {
+          if (!idSet.has(i.id) || i.status !== "pending") return i;
+          if (action === "done") return { ...i, status: "done", doneAt: now, doneBy: "web" };
+          if (action === "skip") return { ...i, status: "skipped", skipReason: "user" };
+          return { ...i, dueDate: today };
+        }),
+      }));
       api
         .bulkInstances(ids, action)
         .then((r) => {
-          const label = action === "done" ? "完成" : action === "skip" ? "放弃" : "顺延";
           notify(`已${label} ${r.affected} 条`);
           return reload();
         })
-        .catch((err: Error) => notify(err.message));
+        .catch((err: Error) => {
+          if (isNetworkError(err)) {
+            queueOp({ type: "bulk", ids, action });
+            notify(`已离线${label} ${ids.length} 条，联网后自动同步`);
+            return;
+          }
+          notify(err.message);
+          void reload();
+        });
     },
-    [notify, reload],
+    [notify, reload, queueOp, today],
   );
 
   const postpone = useCallback(
     (id: number) => {
+      patchLocal(id, { dueDate: today });
       api
         .patchInstance(id, { dueDate: today })
         .then(() => {
           notify("已顺延到今天");
           return reload();
         })
-        .catch((err: Error) => notify(err.message));
+        .catch((err: Error) => {
+          if (isNetworkError(err)) {
+            queueOp({ type: "patch-instance", instanceId: id, body: { dueDate: today } });
+            notify("已顺延到今天（离线，联网后同步）");
+            return;
+          }
+          notify(err.message);
+          void reload();
+        });
     },
-    [today, notify, reload],
+    [today, patchLocal, notify, reload, queueOp],
   );
 
   const reschedule = useCallback(
     (id: number, dueDate: string, dueAt?: string) => {
+      const body = dueAt ? { dueDate, dueAt } : { dueDate };
+      patchLocal(id, dueAt ? { dueDate, dueAt, isOverridden: true } : { dueDate, isOverridden: true });
       api
-        .patchInstance(id, dueAt ? { dueDate, dueAt } : { dueDate })
+        .patchInstance(id, body)
         .then(() => {
           notify("已改期");
           return reload();
         })
-        .catch((err: Error) => notify(err.message));
+        .catch((err: Error) => {
+          if (isNetworkError(err)) {
+            queueOp({ type: "patch-instance", instanceId: id, body });
+            notify("已改期（离线，联网后同步）");
+            return;
+          }
+          notify(err.message);
+          void reload();
+        });
     },
-    [notify, reload],
+    [patchLocal, notify, reload, queueOp],
   );
 
   const setTaskPaused = useCallback(
@@ -567,15 +769,28 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const abandon = useCallback(
     (id: number) => {
+      patchLocal(id, { status: "skipped", skipReason: "abandoned", promptedAt: new Date().toISOString() });
       api
         .instanceAction(id, "skip", { reason: "abandoned" })
         .then(() => {
-          patchLocal(id, { status: "skipped", skipReason: "abandoned", promptedAt: new Date().toISOString() });
           notify("已放弃这条");
         })
-        .catch((err: Error) => notify(err.message));
+        .catch((err: Error) => {
+          if (isNetworkError(err)) {
+            queueOp({
+              type: "instance-action",
+              instanceId: id,
+              action: "skip",
+              body: { reason: "abandoned" },
+            });
+            notify("已离线放弃这条，联网后自动同步");
+            return;
+          }
+          notify(err.message);
+          void reload();
+        });
     },
-    [patchLocal, notify],
+    [patchLocal, notify, reload, queueOp],
   );
 
   const saveTask = useCallback(
@@ -781,6 +996,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     me,
     syncMinutes,
     offline,
+    pendingOps,
     settingsSavedAt,
     toast,
     notify,
