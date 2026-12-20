@@ -582,6 +582,107 @@ export async function registerRoutes(app: FastifyInstance) {
     return { ok: true };
   });
 
+  // ---------- API 令牌 / Webhook 收集 ----------
+  function apiTokenOut(r: Record<string, unknown>) {
+    return {
+      id: r.id as number,
+      name: r.name as string,
+      kind: r.kind as "api" | "webhook",
+      createdAt: r.created_at as string,
+      lastUsedAt: (r.last_used_at as string) ?? null,
+    };
+  }
+
+  app.get("/api/v1/tokens", async (req) => {
+    const user = requireUser(req);
+    const rows = db
+      .prepare(
+        "SELECT id, name, kind, created_at, last_used_at FROM api_token WHERE user_id = ? AND revoked_at IS NULL ORDER BY id DESC",
+      )
+      .all(user.id) as unknown as Record<string, unknown>[];
+    return { items: rows.map(apiTokenOut) };
+  });
+
+  app.post("/api/v1/tokens", async (req, reply) => {
+    const user = requireUser(req);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const name = str(body.name, "name", 1, 40);
+    const kind = body.kind === undefined ? "api" : body.kind;
+    if (kind !== "api" && kind !== "webhook") throw bad("令牌类型只能是 api 或 webhook", "kind");
+    const active = (
+      db
+        .prepare("SELECT COUNT(*) AS n FROM api_token WHERE user_id = ? AND revoked_at IS NULL")
+        .get(user.id) as { n: number }
+    ).n;
+    if (active >= 20) throw new ApiError(400, "TOKEN_LIMIT", "最多同时保留 20 个令牌，请先撤销不用的");
+    const token = (kind === "webhook" ? "eth_" : "etp_") + newToken();
+    const ts = nowIso();
+    const info = db
+      .prepare("INSERT INTO api_token(user_id, name, kind, token_hash, created_at) VALUES(?,?,?,?,?)")
+      .run(user.id, name, kind, hashToken(token), ts);
+    const row = db.prepare("SELECT * FROM api_token WHERE id = ?").get(Number(info.lastInsertRowid)) as unknown as Record<
+      string,
+      unknown
+    >;
+    return reply.status(201).send({ ...apiTokenOut(row), token });
+  });
+
+  app.delete("/api/v1/tokens/:id", async (req) => {
+    const user = requireUser(req);
+    const id = Number((req.params as { id: string }).id);
+    const info = db
+      .prepare(
+        "UPDATE api_token SET revoked_at = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL",
+      )
+      .run(nowIso(), id, user.id);
+    if (Number(info.changes) === 0) throw new ApiError(404, "NOT_FOUND", "令牌不存在或已撤销");
+    return { ok: true };
+  });
+
+  // Webhook 快速收集：只写收件箱，不暴露读取接口；令牌可放 Authorization Bearer 或 ?token=
+  app.post("/api/v1/webhook/capture", async (req, reply) => {
+    const q = (req.query ?? {}) as Record<string, string | undefined>;
+    const auth = req.headers.authorization;
+    const headerToken = auth && auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
+    const token = headerToken || (typeof q.token === "string" ? q.token.trim() : "");
+    if (!token) throw new ApiError(401, "UNAUTHENTICATED", "缺少 Webhook 令牌");
+    const row = db
+      .prepare(
+        `SELECT u.*, t.id AS token_id, t.last_used_at AS token_last_used_at
+           FROM api_token t JOIN user u ON u.id = t.user_id
+          WHERE t.token_hash = ? AND t.kind = 'webhook' AND t.revoked_at IS NULL`,
+      )
+      .get(hashToken(token)) as unknown as
+      | (UserRow & { token_id: number; token_last_used_at: string | null })
+      | undefined;
+    if (!row) throw new ApiError(401, "UNAUTHENTICATED", "Webhook 令牌无效或已撤销");
+    if (row.status === "disabled") throw new ApiError(403, "ACCOUNT_DISABLED", "账号已停用，请联系管理员");
+    const now = Date.now();
+    if (!row.token_last_used_at || now - Date.parse(row.token_last_used_at) > 60_000) {
+      db.prepare("UPDATE api_token SET last_used_at = ? WHERE id = ?").run(
+        new Date(now).toISOString(),
+        row.token_id,
+      );
+    }
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const content = str(body.content ?? body.text, "content", 1, 2000);
+    const ts = nowIso();
+    const info = db
+      .prepare("INSERT INTO inbox_item(user_id, content, created_at, updated_at) VALUES(?,?,?,?)")
+      .run(row.id, content, ts, ts);
+    bumpPlan(row.id);
+    return reply.status(201).send({
+      ok: true,
+      item: inboxItemOut({
+        id: Number(info.lastInsertRowid),
+        content,
+        created_at: ts,
+        updated_at: ts,
+        converted_at: null,
+      }),
+    });
+  });
+
   // ---------- 项目 ----------
   app.get("/api/v1/projects", async (req) => {
     const user = requireUser(req);
@@ -2662,6 +2763,8 @@ export async function registerRoutes(app: FastifyInstance) {
     db.prepare(
       "UPDATE device SET revoked_at = ? WHERE user_id = ? AND token_hash <> ? AND revoked_at IS NULL",
     ).run(ts, user.id, bearer);
+    // API / Webhook 令牌没有「当前设备」，改密码后一并吊销
+    db.prepare("UPDATE api_token SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").run(ts, user.id);
     return { ok: true };
   });
 
@@ -2847,6 +2950,7 @@ export async function registerRoutes(app: FastifyInstance) {
           hashToken(keep),
         );
       }
+      db.prepare("UPDATE api_token SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").run(nowIso(), id);
     }
     return { ok: true };
   });
@@ -2861,6 +2965,7 @@ export async function registerRoutes(app: FastifyInstance) {
     db.exec("BEGIN");
     try {
       db.prepare("DELETE FROM setting WHERE user_id = ?").run(id);
+      db.prepare("DELETE FROM api_token WHERE user_id = ?").run(id);
       db.prepare("DELETE FROM time_block WHERE user_id = ?").run(id);
       db.prepare("DELETE FROM focus_session WHERE user_id = ?").run(id);
       db.prepare("DELETE FROM goal WHERE user_id = ?").run(id);

@@ -137,6 +137,14 @@ export interface ApiStats {
   archived: number;
 }
 
+export interface ApiToken {
+  id: number;
+  name: string;
+  kind: "api" | "webhook";
+  createdAt: string;
+  lastUsedAt: string | null;
+}
+
 export interface ApiFocusSession {
   id: number;
   taskId: number | null;
@@ -476,6 +484,14 @@ export const api = {
   updateBlock: (id: number, patch: Partial<TimeBlockInput>) =>
     request<TimeBlock>(`/blocks/${id}`, { method: "PATCH", body: JSON.stringify(patch) }),
   deleteBlock: (id: number) => request<{ ok: true }>(`/blocks/${id}`, { method: "DELETE" }),
+
+  tokens: () => request<{ items: ApiToken[] }>("/tokens"),
+  createToken: (name: string, kind: "api" | "webhook") =>
+    request<ApiToken & { token: string }>("/tokens", {
+      method: "POST",
+      body: JSON.stringify({ name, kind }),
+    }),
+  revokeToken: (id: number) => request<{ ok: true }>(`/tokens/${id}`, { method: "DELETE" }),
 
   review: (from: string, to: string) =>
     request<ApiReview>(`/review?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`),

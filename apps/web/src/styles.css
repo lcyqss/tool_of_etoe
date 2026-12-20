@@ -2946,6 +2946,85 @@ textarea.control {
   margin-top: 14px;
 }
 
+/* ---------- 自动化与令牌 ---------- */
+.token-create {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  padding: 10px 0 12px;
+  border-top: 1px solid #f1efe9;
+}
+.token-create .token-name-input {
+  width: 240px;
+  flex: 1;
+  min-width: 180px;
+}
+.token-created {
+  margin: 8px 0 12px;
+  padding: 12px 14px;
+  border: 1px solid #cfe0d8;
+  background: var(--accent-weak);
+  border-radius: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.token-created-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+.token-secret {
+  display: block;
+  padding: 8px 10px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 12px;
+  word-break: break-all;
+  user-select: all;
+}
+.token-example {
+  margin: 0;
+  padding: 8px 10px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 11.5px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-all;
+  overflow-x: auto;
+}
+.token-list {
+  border-top: 1px solid #f1efe9;
+  padding-top: 6px;
+  display: flex;
+  flex-direction: column;
+}
+.token-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid #f6f4ef;
+}
+.token-row:last-child {
+  border-bottom: 0;
+}
+.token-row-main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.token-empty {
+  padding: 10px 0;
+}
+
 @media (max-width: 640px) {
   .cal-grid {
     min-width: 620px;

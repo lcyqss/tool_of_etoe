@@ -141,6 +141,13 @@ test("核心日常流程：初始化 → 快记 → 单次改期 → 完成 → 
   // 首次初始化采用当前设备时区，设置页时区下拉框与之保持一致
   const deviceTz = await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
   await expect(page.locator(".timezone-select")).toHaveValue(deviceTz);
+  // 8.1 自动化与令牌：生成 Webhook 令牌并显示一次性地址
+  await expect(page.locator(".settings")).toContainText("自动化与令牌");
+  await page.locator(".token-name-input").fill("E2E 快捷指令");
+  await page.locator(".token-create .chip", { hasText: "Webhook 收集" }).click();
+  await page.getByRole("button", { name: "生成令牌" }).click();
+  await expect(page.locator(".token-secret")).toContainText("/api/v1/webhook/capture?token=");
+  await expect(page.locator(".token-row", { hasText: "E2E 快捷指令" })).toBeVisible();
 
   // 9. PWA 离线：等待 Service Worker 就绪并接管页面，断网刷新仍能打开并显示缓存快照
   await page.evaluate(async () => {

@@ -131,6 +131,17 @@ CREATE TABLE IF NOT EXISTS goal (
   deleted_at    TEXT
 );
 
+CREATE TABLE IF NOT EXISTS api_token (
+  id           INTEGER PRIMARY KEY,
+  user_id      INTEGER NOT NULL REFERENCES user(id),
+  name         TEXT NOT NULL,
+  kind         TEXT NOT NULL DEFAULT 'api' CHECK (kind IN ('api','webhook')),
+  token_hash   TEXT NOT NULL UNIQUE,
+  created_at   TEXT NOT NULL,
+  last_used_at TEXT,
+  revoked_at   TEXT
+);
+
 CREATE TABLE IF NOT EXISTS time_block (
   id         INTEGER PRIMARY KEY,
   user_id    INTEGER NOT NULL,
@@ -179,3 +190,4 @@ CREATE INDEX IF NOT EXISTS ix_inbox_user ON inbox_item(user_id, deleted_at, crea
 CREATE INDEX IF NOT EXISTS ix_goal_user ON goal(user_id, deleted_at, status, sort);
 CREATE INDEX IF NOT EXISTS ix_focus_user_time ON focus_session(user_id, started_at);
 CREATE INDEX IF NOT EXISTS ix_block_user_date ON time_block(user_id, deleted_at, date, start_time);
+CREATE INDEX IF NOT EXISTS ix_api_token_user ON api_token(user_id, revoked_at);

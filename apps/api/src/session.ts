@@ -28,14 +28,34 @@ export function currentUser(req: FastifyRequest): UserRow | null {
       .get(hashToken(token), nowIso()) as unknown as
       | (UserRow & { device_id: number; device_last_seen_at: string | null })
       | undefined;
-    if (!row) return null;
     const now = Date.now();
-    // 每个请求都写一次 last_seen_at 会造成无谓的 WAL 写放大：60 秒内只写一次
-    if (!row.device_last_seen_at || now - Date.parse(row.device_last_seen_at) > 60_000) {
-      db.prepare("UPDATE device SET last_seen_at = ? WHERE id = ?").run(new Date(now).toISOString(), row.device_id);
+    if (row) {
+      // 每个请求都写一次 last_seen_at 会造成无谓的 WAL 写放大：60 秒内只写一次
+      if (!row.device_last_seen_at || now - Date.parse(row.device_last_seen_at) > 60_000) {
+        db.prepare("UPDATE device SET last_seen_at = ? WHERE id = ?").run(new Date(now).toISOString(), row.device_id);
+      }
+      assertEnabled(row);
+      return row;
     }
-    assertEnabled(row);
-    return row;
+    // 个人 API 令牌（只接受 kind=api；webhook 令牌仅能调用收集接口）
+    const apiRow = db
+      .prepare(
+        `SELECT u.*, t.id AS api_token_id, t.last_used_at AS api_token_last_used_at
+           FROM api_token t JOIN user u ON u.id = t.user_id
+          WHERE t.token_hash = ? AND t.kind = 'api' AND t.revoked_at IS NULL`,
+      )
+      .get(hashToken(token)) as unknown as
+      | (UserRow & { api_token_id: number; api_token_last_used_at: string | null })
+      | undefined;
+    if (!apiRow) return null;
+    if (!apiRow.api_token_last_used_at || now - Date.parse(apiRow.api_token_last_used_at) > 60_000) {
+      db.prepare("UPDATE api_token SET last_used_at = ? WHERE id = ?").run(
+        new Date(now).toISOString(),
+        apiRow.api_token_id,
+      );
+    }
+    assertEnabled(apiRow);
+    return apiRow;
   }
 
   // Web：Cookie
@@ -83,6 +103,7 @@ export function revokeAll(userId: number): void {
   const ts = nowIso();
   db.prepare("UPDATE session SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").run(ts, userId);
   db.prepare("UPDATE device SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").run(ts, userId);
+  db.prepare("UPDATE api_token SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").run(ts, userId);
 }
 
 export function startSession(userId: number, req: FastifyRequest, reply: FastifyReply): void {

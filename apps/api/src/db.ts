@@ -157,6 +157,22 @@ function initBlockTable(): void {
   `);
 }
 
+function initApiTokenTable(): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS api_token (
+      id           INTEGER PRIMARY KEY,
+      user_id      INTEGER NOT NULL REFERENCES user(id),
+      name         TEXT NOT NULL,
+      kind         TEXT NOT NULL DEFAULT 'api' CHECK (kind IN ('api','webhook')),
+      token_hash   TEXT NOT NULL UNIQUE,
+      created_at   TEXT NOT NULL,
+      last_used_at TEXT,
+      revoked_at   TEXT
+    );
+    CREATE INDEX IF NOT EXISTS ix_api_token_user ON api_token(user_id, revoked_at);
+  `);
+}
+
 function runMigrations(): void {
   db.exec("CREATE TABLE IF NOT EXISTS schema_migration (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)");
   const appliedRows = db.prepare("SELECT version FROM schema_migration").all() as unknown as { version: number }[];
@@ -168,6 +184,7 @@ function runMigrations(): void {
     { version: 4, name: "goals", up: initGoalTable },
     { version: 5, name: "focus-sessions", up: initFocusTable },
     { version: 6, name: "time-blocks", up: initBlockTable },
+    { version: 7, name: "api-tokens", up: initApiTokenTable },
   ];
   for (const m of migrations) {
     if (applied.has(m.version)) continue;

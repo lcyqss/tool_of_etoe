@@ -695,6 +695,78 @@ test("时间块日程：CRUD、时间冲突校验、日历聚合与用户隔离"
   assert.equal((await c.get(`/blocks?from=${today}&to=${today}`)).data.blocks.length, 1);
 });
 
+test("API 令牌与 Webhook 收集：生成、鉴权、撤销与隔离", async () => {
+  const c = new Client();
+  assert.equal((await c.post("/auth/login", { username: "tzuser", password: "password123" })).status, 200);
+  assert.equal((await c.get("/tokens")).data.items.length, 0);
+  assert.equal((await c.post("/tokens", { name: "" })).status, 400);
+  assert.equal((await c.post("/tokens", { name: "坏类型", kind: "other" })).status, 400);
+
+  const apiTok = await c.post("/tokens", { name: "脚本令牌" });
+  assert.equal(apiTok.status, 201, apiTok.text);
+  assert.match(apiTok.data.token, /^etp_/);
+  assert.equal(apiTok.data.kind, "api");
+  assert.equal(apiTok.data.lastUsedAt, null);
+  const webhookTok = await c.post("/tokens", { name: "快捷指令", kind: "webhook" });
+  assert.equal(webhookTok.status, 201, webhookTok.text);
+  assert.match(webhookTok.data.token, /^eth_/);
+  assert.equal(webhookTok.data.kind, "webhook");
+
+  const list = await c.get("/tokens");
+  assert.equal(list.status, 200);
+  assert.equal(list.data.items.length, 2);
+  assert.ok(list.data.items.every((t: any) => t.token === undefined));
+
+  // API 令牌可当 Bearer 调用完整接口
+  const apiClient = new Client();
+  apiClient.bearer = apiTok.data.token;
+  const me = await apiClient.get("/auth/me");
+  assert.equal(me.status, 200, me.text);
+  assert.equal(me.data.user.username, "tzuser");
+  const inbox = await apiClient.post("/inbox", { content: "通过 API 令牌提交" });
+  assert.equal(inbox.status, 201);
+
+  // Webhook 令牌不能调用普通接口，只能走收集接口
+  const hookClient = new Client();
+  hookClient.bearer = webhookTok.data.token;
+  assert.equal((await hookClient.get("/auth/me")).status, 401);
+  const cap1 = await hookClient.post("/webhook/capture", { content: "通过 Webhook 收集" });
+  assert.equal(cap1.status, 201, cap1.text);
+  assert.equal(cap1.data.ok, true);
+  assert.equal(cap1.data.item.content, "通过 Webhook 收集");
+  const cap2 = await hookClient.post("/webhook/capture", { text: "Webhook text 别名" });
+  assert.equal(cap2.status, 201);
+  assert.equal(cap2.data.item.content, "Webhook text 别名");
+  const urlRes = await fetch(
+    `${baseUrl}/api/v1/webhook/capture?token=${encodeURIComponent(webhookTok.data.token)}`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ content: "URL 令牌收集" }),
+    },
+  );
+  assert.equal(urlRes.status, 201);
+  assert.equal((await hookClient.post("/webhook/capture", { content: "" })).status, 400);
+  assert.equal((await new Client().post("/webhook/capture", { content: "无令牌" })).status, 401);
+  assert.equal((await apiClient.post("/webhook/capture", { content: "API 令牌不能当 Webhook 用" })).status, 401);
+
+  const inboxList = await c.get("/inbox");
+  const contents = inboxList.data.items.map((i: any) => i.content);
+  for (const text of ["通过 API 令牌提交", "通过 Webhook 收集", "Webhook text 别名", "URL 令牌收集"]) {
+    assert.ok(contents.includes(text), `收件箱应包含：${text}`);
+  }
+  const listAfter = await c.get("/tokens");
+  assert.ok(listAfter.data.items.find((t: any) => t.id === apiTok.data.id)?.lastUsedAt);
+
+  // 跨用户不能撤销；撤销后立即失效
+  assert.equal((await admin.delete(`/tokens/${apiTok.data.id}`)).status, 404);
+  assert.equal((await c.delete(`/tokens/${apiTok.data.id}`)).status, 200);
+  assert.equal((await c.delete(`/tokens/${apiTok.data.id}`)).status, 404);
+  assert.equal((await apiClient.get("/auth/me")).status, 401);
+  assert.equal((await c.delete(`/tokens/${webhookTok.data.id}`)).status, 200);
+  assert.equal((await hookClient.post("/webhook/capture", { content: "撤销后" })).status, 401);
+});
+
 test("任务校验、kind/rrule 一致性与乐观锁", async () => {
   const today = (await bootstrap(admin)).today as string;
 
