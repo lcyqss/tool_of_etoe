@@ -148,6 +148,43 @@ public final class EtStore {
         if (minutes >= 1 && minutes <= 1440) prefs(c).edit().putInt("snooze_minutes", minutes).apply();
     }
 
+    /** 可选推迟时长（1–3 档）：点通知上的「稍后…」弹出临时选择 */
+    public static void saveSnoozeOptions(Context c, int[] options) {
+        org.json.JSONArray arr = new org.json.JSONArray();
+        if (options != null) {
+            for (int i = 0; i < options.length && arr.length() < 3; i++) {
+                if (options[i] >= 1 && options[i] <= 1440) arr.put(options[i]);
+            }
+        }
+        if (arr.length() > 0) prefs(c).edit().putString("snooze_options", arr.toString()).apply();
+    }
+
+    public static java.util.List<Integer> snoozeOptions(Context c) {
+        java.util.List<Integer> out = new java.util.ArrayList<>();
+        String raw = prefs(c).getString("snooze_options", "");
+        if (raw != null && !raw.isEmpty()) {
+            try {
+                org.json.JSONArray arr = new org.json.JSONArray(raw);
+                for (int i = 0; i < arr.length() && out.size() < 3; i++) {
+                    int m = arr.optInt(i, 0);
+                    if (m >= 1 && m <= 1440 && !out.contains(m)) out.add(m);
+                }
+            } catch (Exception ignored) {}
+        }
+        if (out.isEmpty()) out.add(snoozeMinutes(c));
+        java.util.Collections.sort(out);
+        return out;
+    }
+
+    /** 本机是否弹出提醒（每设备独立偏好；关闭后不影响其他设备） */
+    public static boolean remindEnabled(Context c) {
+        return prefs(c).getBoolean("remind_enabled", true);
+    }
+
+    public static void saveRemindEnabled(Context c, boolean enabled) {
+        prefs(c).edit().putBoolean("remind_enabled", enabled).apply();
+    }
+
     /** 全局静默截止时刻（毫秒）：期间所有提醒/汇总都不响 */
     public static long muteUntil(Context c) {
         return prefs(c).getLong("mute_until", 0L);

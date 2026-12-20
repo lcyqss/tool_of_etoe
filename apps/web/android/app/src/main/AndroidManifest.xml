@@ -24,6 +24,14 @@
 
         </activity>
 
+        <!-- 通知上「稍后…」弹出的推迟时长选择框 -->
+        <activity
+            android:name=".SnoozeActivity"
+            android:theme="@android:style/Theme.DeviceDefault.Dialog"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:exported="false" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

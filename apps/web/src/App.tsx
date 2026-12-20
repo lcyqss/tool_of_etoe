@@ -1313,21 +1313,27 @@ function SettingsView() {
 
         <div className="setting-row">
           <div>
-            <div className="setting-title">推迟按钮</div>
+            <div className="setting-title">推迟选项</div>
             <div className="hint">
-              通知上只有一个「稍后提醒」按钮，点哪个就用哪个时长
-              {` · 当前：${(state.settings.snoozeOptions?.[0] ?? 10)} 分钟后`}
+              最多选 3 档（按从短到长）；Windows 通知会直接列出各档，Android 点「稍后…」弹出选择
+              {` · 默认 ${(state.settings.snoozeOptions?.[0] ?? 10)} 分钟后`}
             </div>
           </div>
           <div className="chips">
             {[5, 10, 30, 60, 120].map((m) => {
-              const current = state.settings.snoozeOptions?.[0] ?? 10;
-              const on = current === m;
+              const current = state.settings.snoozeOptions?.length ? state.settings.snoozeOptions : [10];
+              const on = current.includes(m);
               return (
                 <button
                   key={m}
                   className={`chip${on ? " on" : ""}`}
-                  onClick={() => updateSettings({ snoozeOptions: [m] })}
+                  disabled={!on && current.length >= 3}
+                  onClick={() => {
+                    let next = on ? current.filter((x) => x !== m) : [...current, m].sort((a, b) => a - b);
+                    if (next.length === 0) next = [m];
+                    if (next.length > 3) next = next.slice(0, 3);
+                    updateSettings({ snoozeOptions: next });
+                  }}
                 >
                   {m} 分钟
                 </button>

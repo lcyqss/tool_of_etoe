@@ -67,9 +67,13 @@ public sealed class PlanClient
     [JsonPropertyName("syncMinutes")]
     public int SyncMinutes { get; set; } = 15;
 
-    /// <summary>通知上「N 分钟后」的 N，由服务端 snoozeOptions 第一项决定</summary>
+    /// <summary>通知上「N 分钟后」的默认档，由服务端 snoozeOptions 第一项决定</summary>
     [JsonPropertyName("snoozeMinutes")]
     public int SnoozeMinutes { get; set; }
+
+    /// <summary>全部可选推迟时长（最多 3 档）</summary>
+    [JsonPropertyName("snoozeOptions")]
+    public List<int>? SnoozeOptions { get; set; }
 
     /// <summary>逾期催促规则（服务端下发）：默认开启，+30 / +90 分钟</summary>
     [JsonPropertyName("overdueNudge")]
@@ -170,8 +174,11 @@ public sealed class AppState
     /// <summary>服务端最近一次下发的间隔，仅用于显示</summary>
     public int ServerSyncMinutes { get; set; } = 15;
 
-    /// <summary>通知上「N 分钟后」的 N（服务端设置 snoozeOptions 第一项）</summary>
+    /// <summary>通知上「N 分钟后」的默认档（服务端设置 snoozeOptions 第一项）</summary>
     public int SnoozeMinutes { get; set; } = 10;
+
+    /// <summary>可选推迟时长列表（服务端设置 snoozeOptions，最多 3 档）</summary>
+    public List<int> SnoozeOptions { get; set; } = new() { 10, 30, 60 };
 
     /// <summary>是否弹 Toast</summary>
     public bool Notify { get; set; } = true;

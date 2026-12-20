@@ -89,6 +89,12 @@ public final class EtScheduler {
             // 通知上「N 分钟后」的 N，跟着服务端设置走
             int snooze = client.optInt("snoozeMinutes", 0);
             if (snooze > 0) EtStore.saveSnoozeMinutes(c, snooze);
+            JSONArray snoozeOpts = client.optJSONArray("snoozeOptions");
+            if (snoozeOpts != null && snoozeOpts.length() > 0) {
+                int[] opts = new int[Math.min(3, snoozeOpts.length())];
+                for (int k = 0; k < opts.length; k++) opts[k] = snoozeOpts.optInt(k, 10);
+                EtStore.saveSnoozeOptions(c, opts);
+            }
             // 全局静默截止时刻
             if (client.has("muteUntil") && !client.isNull("muteUntil")) {
                 EtStore.saveMuteUntil(c, parseIso(client.optString("muteUntil", "")));

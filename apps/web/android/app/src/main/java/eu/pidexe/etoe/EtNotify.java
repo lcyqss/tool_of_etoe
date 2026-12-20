@@ -108,13 +108,36 @@ public final class EtNotify {
             c, id * 10 + 1, done, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
 
-        Intent snooze = new Intent(c, EtActionReceiver.class)
-            .setAction(tomorrow ? EtActionReceiver.ACTION_TOMORROW : EtActionReceiver.ACTION_SNOOZE)
-            .putExtra("instanceId", instanceId)
-            .putExtra("notifyId", id);
-        PendingIntent snoozePi = PendingIntent.getBroadcast(
-            c, id * 10 + 2, snooze, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
-        );
+        PendingIntent snoozePi;
+        String snoozeLabel;
+        if (tomorrow) {
+            Intent snooze = new Intent(c, EtActionReceiver.class)
+                .setAction(EtActionReceiver.ACTION_TOMORROW)
+                .putExtra("instanceId", instanceId)
+                .putExtra("notifyId", id);
+            snoozePi = PendingIntent.getBroadcast(
+                c, id * 10 + 2, snooze, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+            );
+            snoozeLabel = "改到明天";
+        } else if (EtStore.snoozeOptions(c).size() > 1) {
+            // 多档时长：点「稍后…」弹出选择框（10 分钟后 / 1 小时后 / 改到明天…）
+            Intent choose = new Intent(c, SnoozeActivity.class)
+                .putExtra("instanceId", instanceId)
+                .putExtra("notifyId", id);
+            snoozePi = PendingIntent.getActivity(
+                c, id * 10 + 2, choose, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+            );
+            snoozeLabel = "稍后…";
+        } else {
+            Intent snooze = new Intent(c, EtActionReceiver.class)
+                .setAction(EtActionReceiver.ACTION_SNOOZE)
+                .putExtra("instanceId", instanceId)
+                .putExtra("notifyId", id);
+            snoozePi = PendingIntent.getBroadcast(
+                c, id * 10 + 2, snooze, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+            );
+            snoozeLabel = EtStore.snoozeMinutes(c) + " 分钟后";
+        }
 
         Intent mute = new Intent(c, EtActionReceiver.class)
             .setAction(EtActionReceiver.ACTION_MUTE)
@@ -136,7 +159,7 @@ public final class EtNotify {
             .setAutoCancel(true)
             .setContentIntent(openPi)
             .addAction(0, "完成", donePi)
-            .addAction(0, tomorrow ? "改到明天" : EtStore.snoozeMinutes(c) + " 分钟后", snoozePi)
+            .addAction(0, snoozeLabel, snoozePi)
             .addAction(0, "今天不再", mutePi)
             .build();
 

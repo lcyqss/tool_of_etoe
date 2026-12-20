@@ -32,10 +32,17 @@ public static class ToastHandler
                     // 取不到就算了
                 }
 
+                var snoozeMinutes = state.SnoozeMinutes;
+                if (args.TryGetValue("minutes", out var minText) &&
+                    int.TryParse(minText, out var parsedMinutes) &&
+                    parsedMinutes >= 1 && parsedMinutes <= 1440)
+                {
+                    snoozeMinutes = parsedMinutes;
+                }
                 PendingAction? pending = action switch
                 {
                     "done" => new PendingAction { Kind = "done", InstanceId = id },
-                    "snooze" => new PendingAction { Kind = "snooze", InstanceId = id, Minutes = Math.Max(1, state.SnoozeMinutes) },
+                    "snooze" => new PendingAction { Kind = "snooze", InstanceId = id, Minutes = Math.Max(1, snoozeMinutes) },
                     "mute" => new PendingAction { Kind = "mute", InstanceId = id },
                     "tomorrow" => new PendingAction
                     {

@@ -3,6 +3,7 @@ import {
   getNativeStatus,
   refreshStatus,
   requestExactPermission,
+  setNativeRemindEnabled,
   syncPlan,
   testNotification,
   type NativeStatus,
@@ -13,10 +14,25 @@ export function NativePanel() {
   const [st, setSt] = useState<NativeStatus>(getNativeStatus());
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false);
+  const [remindOn, setRemindOn] = useState(true);
 
   useEffect(() => {
-    void refreshStatus().then(setSt);
+    void refreshStatus().then((s) => {
+      setSt(s);
+      setRemindOn(s.remindEnabled ?? true);
+    });
   }, []);
+
+  async function toggleRemind(enabled: boolean) {
+    setRemindOn(enabled);
+    try {
+      await setNativeRemindEnabled(enabled);
+      setSt(await refreshStatus());
+    } catch (e) {
+      setRemindOn(!enabled);
+      setMsg(`切换失败：${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
 
   async function doSync() {
     setBusy(true);
@@ -79,6 +95,21 @@ export function NativePanel() {
             去开启
           </button>
         )}
+      </div>
+
+      <div className="setting-row">
+        <div>
+          <div className="setting-title">本机弹提醒</div>
+          <div className="hint">
+            {remindOn
+              ? "每设备独立偏好：本机正常接收提醒与汇总；其他设备不受影响"
+              : "已关闭本机提醒：手机不弹任何通知，电脑等其他设备照常提醒"}
+          </div>
+        </div>
+        <label className="switch">
+          <input type="checkbox" checked={remindOn} onChange={(e) => void toggleRemind(e.target.checked)} />
+          <span>开启</span>
+        </label>
       </div>
 
       <div className="setting-row">

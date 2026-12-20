@@ -293,6 +293,8 @@ test("设置白名单校验、立即生效与按用户隔离的 planVersion", as
   assert.equal(planRes.status, 200);
   assert.deepEqual(planRes.data.client.digestMorning, { enabled: false, time: "08:05" });
   assert.deepEqual(planRes.data.client.digestEvening, { enabled: true, time: "22:10" });
+  assert.deepEqual(planRes.data.client.snoozeOptions, [10, 30, 60]);
+  assert.equal(planRes.data.client.snoozeMinutes, 10);
 
   // 全局静默截止时刻随 /plan 下发；设为 null 表示取消
   const muteUntil = "2026-12-31T12:00:00.000Z";

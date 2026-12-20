@@ -52,7 +52,8 @@ public class EtActionReceiver extends BroadcastReceiver {
                             kind = "done";
                         } else if (ACTION_SNOOZE.equals(action)) {
                             kind = "snooze";
-                            minutes = Math.max(1, EtStore.snoozeMinutes(app));
+                            int chosen = intent.getIntExtra("minutes", 0);
+                            minutes = chosen > 0 ? Math.min(1440, Math.max(1, chosen)) : Math.max(1, EtStore.snoozeMinutes(app));
                         } else if (ACTION_MUTE.equals(action)) {
                             kind = "mute";
                         } else if (ACTION_TOMORROW.equals(action)) {

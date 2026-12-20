@@ -16,7 +16,10 @@ interface EtAlarmPlugin {
     lastError: string;
     /** 常驻实时连接是否连着 */
     realtime?: boolean;
+    /** 本机提醒开关（每设备偏好） */
+    remindEnabled?: boolean;
   }>;
+  setRemindEnabled(o: { enabled: boolean }): Promise<{ ok: boolean }>;
   requestNotifications(): Promise<void>;
   openExactAlarmSettings(): Promise<void>;
   test(): Promise<{ ok: boolean }>;
@@ -34,6 +37,8 @@ export interface NativeStatus {
   lastError: string;
   /** 常驻实时连接是否连着 */
   realtime?: boolean;
+  /** 本机提醒开关（每设备偏好） */
+  remindEnabled?: boolean;
 }
 
 const emptyStatus: NativeStatus = {
@@ -110,11 +115,18 @@ export async function refreshStatus(): Promise<NativeStatus> {
       lastSync: s.lastSync,
       lastError: s.lastError ?? "",
       realtime: s.realtime ?? false,
+      remindEnabled: s.remindEnabled ?? true,
     };
   } catch {
     /* 插件没注册（比如在浏览器里） */
   }
   return { ...last };
+}
+
+/** 每设备独立的「本机弹提醒」开关（手机关掉后电脑照常提醒） */
+export async function setNativeRemindEnabled(enabled: boolean): Promise<void> {
+  await EtAlarm.setRemindEnabled({ enabled });
+  last = { ...last, remindEnabled: enabled };
 }
 
 export function getNativeStatus(): NativeStatus {

@@ -74,6 +74,17 @@ public class EtAlarmPlugin extends Plugin {
         ret.put("lastError", EtStore.lastError(c));
         // 常驻实时连接状态：连着说明后台改动会在几秒内到手机
         ret.put("realtime", EtStore.realtimeOn(c));
+        // 本机提醒开关（每设备偏好）
+        ret.put("remindEnabled", EtStore.remindEnabled(c));
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void setRemindEnabled(PluginCall call) {
+        Boolean enabled = call.getBoolean("enabled", true);
+        EtStore.saveRemindEnabled(getContext(), enabled == null || enabled);
+        JSObject ret = new JSObject();
+        ret.put("ok", true);
         call.resolve(ret);
     }
 

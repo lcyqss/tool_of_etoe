@@ -1537,6 +1537,8 @@ export async function registerRoutes(app: FastifyInstance) {
         quietHours: settings.quietHours,
         // 通知上「N 分钟后」用哪一档：取用户设置里的第一个
         snoozeMinutes: snoozeMinutesFor(user.id),
+        // 完整可选时长列表（1–3 档）：Windows Toast 直接列出，Android 点「稍后…」弹出选择
+        snoozeOptions: settings.snoozeOptions,
         // 逾期催促的规则（客户端据此排闹钟）：[30, 90] 分钟，到 23:00 为止
         overdueNudge: settings.overdueNudge ?? { enabled: true, offsets: [30, 90] },
         // 早间汇总 / 晚间复盘：客户端按这两个开关在本地生成通知

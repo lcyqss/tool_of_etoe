@@ -305,6 +305,11 @@ public sealed class TrayApp : ApplicationContext
             {
                 _state.SnoozeMinutes = plan.Client.SnoozeMinutes;
             }
+            if (plan.Client?.SnoozeOptions is { Count: > 0 } snoozeOptions)
+            {
+                var cleaned = snoozeOptions.Where(m => m >= 1 && m <= 1440).Distinct().OrderBy(m => m).Take(3).ToList();
+                if (cleaned.Count > 0) _state.SnoozeOptions = cleaned;
+            }
             // 逾期催促规则：服务端说了算
             _nudgeRule = plan.Client?.OverdueNudge ?? new NudgeRule();
             _digestMorning = plan.Client?.DigestMorning ?? new DigestRule { Time = "07:30" };
@@ -839,7 +844,7 @@ public sealed class TrayApp : ApplicationContext
             body = string.IsNullOrWhiteSpace(body) ? "今天是最后一次提醒" : body + " · 今天是最后一次提醒";
         }
 
-        var content = new ToastContentBuilder()
+        var builder = new ToastContentBuilder()
             .AddArgument("action", "open")
             .AddText(title)
             .AddText(body)
@@ -848,22 +853,41 @@ public sealed class TrayApp : ApplicationContext
                     .SetContent("完成")
                     .AddArgument("action", "done")
                     .AddArgument("id", item.InstanceId.ToString())
-            )
-            .AddButton(
+            );
+        if (item.SnoozeCount >= 3)
+        {
+            // 推迟次数用完：第二个按钮直接改到明天
+            builder.AddButton(
                 new ToastButton()
-                    // 只有推迟次数用完了才换成「改到明天」；
-                    // "今天最后一次自动提醒"不该影响这个按钮
-                    .SetContent(item.SnoozeCount >= 3 ? "改到明天" : $"{_state.SnoozeMinutes} 分钟后")
-                    .AddArgument("action", item.SnoozeCount >= 3 ? "tomorrow" : "snooze")
+                    .SetContent("改到明天")
+                    .AddArgument("action", "tomorrow")
                     .AddArgument("id", item.InstanceId.ToString())
-            )
-            .AddButton(
-                new ToastButton()
-                    .SetContent("今天不再")
-                    .AddArgument("action", "mute")
-                    .AddArgument("id", item.InstanceId.ToString())
-            )
-            .GetToastContent();
+            );
+        }
+        else
+        {
+            // 直接列出多档推迟时长（最多 3 个）：点哪个就临时用哪个，不用改全局设置
+            var options = _state.SnoozeOptions is { Count: > 0 }
+                ? _state.SnoozeOptions
+                : new List<int> { Math.Max(1, _state.SnoozeMinutes) };
+            foreach (var minutes in options.Take(3))
+            {
+                builder.AddButton(
+                    new ToastButton()
+                        .SetContent($"{minutes} 分钟后")
+                        .AddArgument("action", "snooze")
+                        .AddArgument("id", item.InstanceId.ToString())
+                        .AddArgument("minutes", minutes.ToString())
+                );
+            }
+        }
+        builder.AddButton(
+            new ToastButton()
+                .SetContent("今天不再")
+                .AddArgument("action", "mute")
+                .AddArgument("id", item.InstanceId.ToString())
+        );
+        var content = builder.GetToastContent();
 
         // 打上 tag：点完可以从通知中心精确移除这一条
         var toast = new Windows.UI.Notifications.ToastNotification(content.GetXml())

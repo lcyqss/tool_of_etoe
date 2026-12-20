@@ -1,3 +1,8 @@
+# eToe 宿主机 Caddy 站点片段
+# 服务器已按站点拆分：把本文件内容放到 /etc/caddy/sites/etoe.caddy；
+# 主 /etc/caddy/Caddyfile 只保留 `import /etc/caddy/sites/*.caddy`。
+# 修改后执行：/usr/bin/caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile && systemctl reload caddy
+# 注意：不要覆盖整个 /etc/caddy/Caddyfile（同机还有 debug.pidexe.eu.org 等其他站点）
 
 # --- eToe ---
 # 容器只监听 127.0.0.1:8088，证书和 TLS 都由这个 Caddy 负责

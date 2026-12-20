@@ -38,6 +38,8 @@ public class EtFireReceiver extends BroadcastReceiver {
         final Context app = context.getApplicationContext();
         new Thread(() -> {
             try {
+                // 本机提醒开关（每设备独立偏好）：关闭后本机不弹任何通知
+                if (!EtStore.remindEnabled(app)) return;
                 // 静默结束汇总：不受当前静默拦截（会自己检查静默是否已结束）
                 if ("mute_end".equals(kind)) {
                     showMuteEnd(app);
