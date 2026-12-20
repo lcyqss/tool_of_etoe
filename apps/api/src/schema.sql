@@ -131,6 +131,21 @@ CREATE TABLE IF NOT EXISTS goal (
   deleted_at    TEXT
 );
 
+CREATE TABLE IF NOT EXISTS webhook_endpoint (
+  id               INTEGER PRIMARY KEY,
+  user_id          INTEGER NOT NULL REFERENCES user(id),
+  name             TEXT NOT NULL,
+  url              TEXT NOT NULL,
+  secret           TEXT NOT NULL,
+  events           TEXT NOT NULL DEFAULT '[]',
+  created_at       TEXT NOT NULL,
+  updated_at       TEXT NOT NULL,
+  last_delivery_at TEXT,
+  last_status      INTEGER,
+  last_error       TEXT,
+  deleted_at       TEXT
+);
+
 CREATE TABLE IF NOT EXISTS api_token (
   id           INTEGER PRIMARY KEY,
   user_id      INTEGER NOT NULL REFERENCES user(id),
@@ -191,3 +206,4 @@ CREATE INDEX IF NOT EXISTS ix_goal_user ON goal(user_id, deleted_at, status, sor
 CREATE INDEX IF NOT EXISTS ix_focus_user_time ON focus_session(user_id, started_at);
 CREATE INDEX IF NOT EXISTS ix_block_user_date ON time_block(user_id, deleted_at, date, start_time);
 CREATE INDEX IF NOT EXISTS ix_api_token_user ON api_token(user_id, revoked_at);
+CREATE INDEX IF NOT EXISTS ix_webhook_user ON webhook_endpoint(user_id, deleted_at);

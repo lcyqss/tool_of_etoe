@@ -148,6 +148,12 @@ test("核心日常流程：初始化 → 快记 → 单次改期 → 完成 → 
   await page.getByRole("button", { name: "生成令牌" }).click();
   await expect(page.locator(".token-secret")).toContainText("/api/v1/webhook/capture?token=");
   await expect(page.locator(".token-row", { hasText: "E2E 快捷指令" })).toBeVisible();
+  // 8.2 出站 Webhook：添加一个地址（不会立即投递）
+  await expect(page.locator(".settings")).toContainText("出站 Webhook");
+  await page.locator(".webhook-name-input").fill("E2E 自动化");
+  await page.locator(".webhook-url-input").fill("https://example.com/hook");
+  await page.getByRole("button", { name: "添加 Webhook" }).click();
+  await expect(page.locator(".webhook-row", { hasText: "E2E 自动化" })).toBeVisible();
 
   // 9. PWA 离线：等待 Service Worker 就绪并接管页面，断网刷新仍能打开并显示缓存快照
   await page.evaluate(async () => {

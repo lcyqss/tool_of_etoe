@@ -20,6 +20,7 @@ import { addDays, diffDays, localDate, localTime, nowIso, zonedToUtc } from "./t
 import { addClient, addStream, clientCount, clientCounts } from "./realtime.ts";
 import { backupInfo } from "./backupInfo.ts";
 import { generateRecoveryCodes, generateTotpSecret, normalizeRecoveryCode, otpauthUri, verifyTotp } from "./totp.ts";
+import { dispatchWebhookEvent, deliverTestWebhook, webhookEndpointById, webhookEndpointOut, webhookSecret, WEBHOOK_EVENTS } from "./webhooks.ts";
 import {
   assertEnabled,
   cookieIsSecure,
@@ -534,15 +535,15 @@ export async function registerRoutes(app: FastifyInstance) {
       .prepare("INSERT INTO inbox_item(user_id, content, created_at, updated_at) VALUES(?,?,?,?)")
       .run(user.id, content, ts, ts);
     bumpPlan(user.id);
-    return reply.status(201).send(
-      inboxItemOut({
-        id: Number(info.lastInsertRowid),
-        content,
-        created_at: ts,
-        updated_at: ts,
-        converted_at: null,
-      }),
-    );
+    const item = inboxItemOut({
+      id: Number(info.lastInsertRowid),
+      content,
+      created_at: ts,
+      updated_at: ts,
+      converted_at: null,
+    });
+    dispatchWebhookEvent(user.id, "inbox.captured", { inboxId: item.id, content, source: "web" });
+    return reply.status(201).send(item);
   });
 
   app.patch("/api/v1/inbox/:id", async (req) => {
@@ -671,16 +672,121 @@ export async function registerRoutes(app: FastifyInstance) {
       .prepare("INSERT INTO inbox_item(user_id, content, created_at, updated_at) VALUES(?,?,?,?)")
       .run(row.id, content, ts, ts);
     bumpPlan(row.id);
-    return reply.status(201).send({
-      ok: true,
-      item: inboxItemOut({
-        id: Number(info.lastInsertRowid),
-        content,
-        created_at: ts,
-        updated_at: ts,
-        converted_at: null,
-      }),
+    const item = inboxItemOut({
+      id: Number(info.lastInsertRowid),
+      content,
+      created_at: ts,
+      updated_at: ts,
+      converted_at: null,
     });
+    dispatchWebhookEvent(row.id, "inbox.captured", { inboxId: item.id, content, source: "webhook" });
+    return reply.status(201).send({ ok: true, item });
+  });
+
+  // ---------- 出站 Webhook ----------
+  function webhookUrlField(v: unknown): string {
+    if (typeof v !== "string") throw bad("Webhook 地址不能为空", "url");
+    const url = v.trim();
+    if (!url || url.length > 500) throw bad("Webhook 地址长度要在 1–500 之间", "url");
+    let parsed: URL;
+    try {
+      parsed = new URL(url);
+    } catch {
+      throw bad("Webhook 地址格式不对", "url");
+    }
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      throw bad("Webhook 地址只支持 http/https", "url");
+    }
+    if (parsed.username || parsed.password) throw bad("Webhook 地址不能包含用户名密码", "url");
+    return url;
+  }
+
+  function webhookEventsField(v: unknown): string[] {
+    if (v === undefined) return [...WEBHOOK_EVENTS];
+    if (!Array.isArray(v)) throw bad("事件列表格式不对", "events");
+    const out: string[] = [];
+    for (const item of v) {
+      if (typeof item !== "string" || !(WEBHOOK_EVENTS as readonly string[]).includes(item)) {
+        throw bad("包含不支持的 Webhook 事件", "events");
+      }
+      if (!out.includes(item)) out.push(item);
+    }
+    if (out.length === 0) throw bad("至少选择 1 个事件", "events");
+    return out;
+  }
+
+  app.get("/api/v1/webhooks", async (req) => {
+    const user = requireUser(req);
+    const rows = db
+      .prepare("SELECT * FROM webhook_endpoint WHERE user_id = ? AND deleted_at IS NULL ORDER BY id DESC")
+      .all(user.id) as unknown as Record<string, unknown>[];
+    return { items: rows.map(webhookEndpointOut) };
+  });
+
+  app.post("/api/v1/webhooks", async (req, reply) => {
+    const user = requireUser(req);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const name = str(body.name, "name", 1, 40);
+    const url = webhookUrlField(body.url);
+    const events = webhookEventsField(body.events);
+    const count = (
+      db
+        .prepare("SELECT COUNT(*) AS n FROM webhook_endpoint WHERE user_id = ? AND deleted_at IS NULL")
+        .get(user.id) as { n: number }
+    ).n;
+    if (count >= 10) throw new ApiError(400, "WEBHOOK_LIMIT", "最多同时配置 10 个 Webhook，请先删除不用的");
+    const ts = nowIso();
+    const info = db
+      .prepare(
+        "INSERT INTO webhook_endpoint(user_id, name, url, secret, events, created_at, updated_at) VALUES(?,?,?,?,?,?,?)",
+      )
+      .run(user.id, name, url, webhookSecret(), JSON.stringify(events), ts, ts);
+    const row = db.prepare("SELECT * FROM webhook_endpoint WHERE id = ?").get(Number(info.lastInsertRowid)) as unknown as Record<
+      string,
+      unknown
+    >;
+    return reply.status(201).send(webhookEndpointOut(row));
+  });
+
+  app.patch("/api/v1/webhooks/:id", async (req) => {
+    const user = requireUser(req);
+    const id = Number((req.params as { id: string }).id);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const row = webhookEndpointById(user.id, id);
+    if (!row) throw new ApiError(404, "NOT_FOUND", "Webhook 不存在");
+    const name = body.name !== undefined ? str(body.name, "name", 1, 40) : row.name;
+    const url = body.url !== undefined ? webhookUrlField(body.url) : row.url;
+    const events =
+      body.events !== undefined
+        ? webhookEventsField(body.events)
+        : (JSON.parse(row.events) as string[]);
+    db.prepare(
+      "UPDATE webhook_endpoint SET name = ?, url = ?, events = ?, updated_at = ? WHERE id = ? AND user_id = ?",
+    ).run(name, url, JSON.stringify(events), nowIso(), id, user.id);
+    const next = webhookEndpointById(user.id, id)!;
+    return webhookEndpointOut(next as unknown as Record<string, unknown>);
+  });
+
+  app.delete("/api/v1/webhooks/:id", async (req) => {
+    const user = requireUser(req);
+    const id = Number((req.params as { id: string }).id);
+    const ts = nowIso();
+    const info = db
+      .prepare(
+        "UPDATE webhook_endpoint SET deleted_at = ?, updated_at = ? WHERE id = ? AND user_id = ? AND deleted_at IS NULL",
+      )
+      .run(ts, ts, id, user.id);
+    if (Number(info.changes) === 0) throw new ApiError(404, "NOT_FOUND", "Webhook 不存在");
+    return { ok: true };
+  });
+
+  app.post("/api/v1/webhooks/:id/test", async (req) => {
+    const user = requireUser(req);
+    const id = Number((req.params as { id: string }).id);
+    const row = webhookEndpointById(user.id, id);
+    if (!row) throw new ApiError(404, "NOT_FOUND", "Webhook 不存在");
+    const result = await deliverTestWebhook(row);
+    return { endpointId: row.id, ...result };
   });
 
   // ---------- 项目 ----------
@@ -1144,6 +1250,14 @@ export async function registerRoutes(app: FastifyInstance) {
       );
     const created = db.prepare("SELECT * FROM task WHERE id = ?").get(Number(info.lastInsertRowid)) as unknown as TaskRow;
     const generated = materialize(user);
+    dispatchWebhookEvent(user.id, "task.created", {
+      taskId: created.id,
+      title: created.title,
+      projectId: created.project_id,
+      kind: created.kind,
+      startDate: created.start_date,
+      dueTime: created.due_time,
+    });
     return reply.status(201).send({ ...taskOut(created), generated });
   });
 
@@ -1388,6 +1502,7 @@ export async function registerRoutes(app: FastifyInstance) {
     const ts = nowIso();
     const today = localDate(user.timezone);
     let affected = 0;
+    const events: { event: "task.completed" | "task.skipped"; data: Record<string, unknown> }[] = [];
 
     db.exec("BEGIN");
     try {
@@ -1415,11 +1530,33 @@ export async function registerRoutes(app: FastifyInstance) {
             "UPDATE task_instance SET status = 'done', done_at = ?, done_by = ?, acted_kind = 'done' WHERE id = ?",
           ).run(ts, typeof body.by === "string" ? body.by : "web", id);
           affected += 1;
+          events.push({
+            event: "task.completed",
+            data: {
+              instanceId: id,
+              taskId: inst.task_id,
+              title: inst.title_snapshot || inst.task_title,
+              dueDate: inst.due_date,
+              doneAt: ts,
+              projectName: inst.project_name,
+            },
+          });
         } else if (action === "skip") {
           db.prepare(
             "UPDATE task_instance SET status = 'skipped', skip_reason = 'user', acted_kind = 'skip' WHERE id = ?",
           ).run(id);
           affected += 1;
+          events.push({
+            event: "task.skipped",
+            data: {
+              instanceId: id,
+              taskId: inst.task_id,
+              title: inst.title_snapshot || inst.task_title,
+              dueDate: inst.due_date,
+              reason: "user",
+              skippedAt: ts,
+            },
+          });
         } else if (action === "postpone") {
           if (inst.due_date === today) continue;
           const clash = db
@@ -1457,6 +1594,7 @@ export async function registerRoutes(app: FastifyInstance) {
     }
 
     if (affected > 0) bumpPlan(user.id);
+    for (const ev of events) dispatchWebhookEvent(user.id, ev.event, ev.data);
     return { ok: true, affected };
   });
 
@@ -1601,6 +1739,25 @@ export async function registerRoutes(app: FastifyInstance) {
 
     bumpPlan(user.id);
     const updated = instanceById(id, user.id)!;
+    if (action === "done" && inst.status !== "done") {
+      dispatchWebhookEvent(user.id, "task.completed", {
+        instanceId: updated.id,
+        taskId: updated.task_id,
+        title: updated.title_snapshot || updated.task_title,
+        dueDate: updated.due_date,
+        doneAt: updated.done_at,
+        projectName: updated.project_name,
+      });
+    } else if (action === "skip" && inst.status !== "skipped") {
+      dispatchWebhookEvent(user.id, "task.skipped", {
+        instanceId: updated.id,
+        taskId: updated.task_id,
+        title: updated.title_snapshot || updated.task_title,
+        dueDate: updated.due_date,
+        reason: updated.skip_reason,
+        skippedAt: nowIso(),
+      });
+    }
     return instanceOut(updated);
   });
 
@@ -2965,6 +3122,7 @@ export async function registerRoutes(app: FastifyInstance) {
     db.exec("BEGIN");
     try {
       db.prepare("DELETE FROM setting WHERE user_id = ?").run(id);
+      db.prepare("DELETE FROM webhook_endpoint WHERE user_id = ?").run(id);
       db.prepare("DELETE FROM api_token WHERE user_id = ?").run(id);
       db.prepare("DELETE FROM time_block WHERE user_id = ?").run(id);
       db.prepare("DELETE FROM focus_session WHERE user_id = ?").run(id);

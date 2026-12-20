@@ -6,6 +6,8 @@
 import test, { after, before } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
+import { createHmac } from "node:crypto";
+import { createServer, type Server } from "node:http";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import net from "node:net";
@@ -765,6 +767,147 @@ test("API 令牌与 Webhook 收集：生成、鉴权、撤销与隔离", async (
   assert.equal((await apiClient.get("/auth/me")).status, 401);
   assert.equal((await c.delete(`/tokens/${webhookTok.data.id}`)).status, 200);
   assert.equal((await hookClient.post("/webhook/capture", { content: "撤销后" })).status, 401);
+});
+
+test("出站 Webhook：事件投递、HMAC 签名、筛选、测试与失败记录", async () => {
+  const c = new Client();
+  assert.equal((await c.post("/auth/login", { username: "tzuser", password: "password123" })).status, 200);
+  const received: { event: string; signature: string; raw: string; data: any }[] = [];
+  const waitFor = async (fn: () => boolean, timeoutMs = 2000) => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (fn()) return;
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    assert.fail("等待 Webhook 投递超时");
+  };
+
+  let server: Server | null = null;
+  try {
+    server = createServer((req, res) => {
+      let body = "";
+      req.on("data", (chunk) => (body += chunk));
+      req.on("end", () => {
+        try {
+          const parsed = JSON.parse(body) as { data?: unknown };
+          received.push({
+            event: String(req.headers["x-etoe-event"] ?? ""),
+            signature: String(req.headers["x-etoe-signature"] ?? ""),
+            raw: body,
+            data: parsed.data,
+          });
+        } catch {
+          received.push({ event: "bad", signature: "", raw: body, data: null });
+        }
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end('{"ok":true}');
+      });
+    });
+    await new Promise<void>((resolve) => server!.listen(0, "127.0.0.1", resolve));
+    const port = (server.address() as { port: number }).port;
+    const url = `http://127.0.0.1:${port}/hook`;
+
+    // 校验
+    assert.equal((await c.post("/webhooks", { name: "", url })).status, 400);
+    assert.equal((await c.post("/webhooks", { name: "坏协议", url: "ftp://example.com/hook" })).status, 400);
+    assert.equal((await c.post("/webhooks", { name: "坏地址", url: "not a url" })).status, 400);
+    assert.equal((await c.post("/webhooks", { name: "坏事件", url, events: ["nope"] })).status, 400);
+    assert.equal((await c.post("/webhooks", { name: "空事件", url, events: [] })).status, 400);
+    assert.equal((await new Client().get("/webhooks")).status, 401);
+
+    const created = await c.post("/webhooks", {
+      name: "测试接收端",
+      url,
+      events: ["task.completed", "inbox.captured"],
+    });
+    assert.equal(created.status, 201, created.text);
+    const ep = created.data;
+    assert.match(ep.secret, /^whsec_/);
+    assert.deepEqual(ep.events, ["task.completed", "inbox.captured"]);
+
+    const today = (await bootstrap(c)).today as string;
+    const task = await createTask(c, { title: "Webhook 任务", startDate: today });
+    const inst = await findInstance(c, task.id);
+    await new Promise((r) => setTimeout(r, 150));
+    assert.equal(received.length, 0, "未订阅的 task.created 不应投递");
+
+    // 完成任务 -> task.completed 事件 + 签名校验
+    assert.equal((await c.post(`/instances/${inst.id}/done`, { by: "web" })).status, 200);
+    await waitFor(() => received.some((r) => r.event === "task.completed"));
+    const ev = received.find((r) => r.event === "task.completed")!;
+    assert.equal(ev.data.taskId, task.id);
+    assert.equal(ev.data.title, "Webhook 任务");
+    const expected =
+      "sha256=" + createHmac("sha256", ep.secret).update(ev.raw).digest("hex");
+    assert.equal(ev.signature, expected);
+
+    // 收件箱 -> inbox.captured
+    assert.equal((await c.post("/inbox", { content: "Webhook 收件箱事件" })).status, 201);
+    await waitFor(() =>
+      received.some((r) => r.event === "inbox.captured" && r.data.content === "Webhook 收件箱事件"),
+    );
+
+    // 测试按钮投递 ping 并更新最近状态
+    const testRes = await c.post(`/webhooks/${ep.id}/test`, {});
+    assert.equal(testRes.status, 200, testRes.text);
+    assert.equal(testRes.data.ok, true);
+    assert.equal(testRes.data.status, 200);
+    await waitFor(() => received.some((r) => r.event === "ping"));
+    const list = await c.get("/webhooks");
+    assert.equal(list.status, 200);
+    const row = list.data.items.find((x: any) => x.id === ep.id);
+    assert.equal(row.lastStatus, 200);
+    assert.ok(row.lastDeliveryAt);
+
+    // PATCH 改事件：取消 task.completed 订阅，只留 task.skipped
+    const patched = await c.patch(`/webhooks/${ep.id}`, {
+      name: "改名接收端",
+      events: ["task.skipped"],
+    });
+    assert.equal(patched.status, 200, patched.text);
+    assert.equal(patched.data.name, "改名接收端");
+    assert.deepEqual(patched.data.events, ["task.skipped"]);
+
+    const completedBefore = received.filter((r) => r.event === "task.completed").length;
+    const task2 = await createTask(c, { title: "筛选任务", startDate: today });
+    const inst2 = await findInstance(c, task2.id);
+    await c.post(`/instances/${inst2.id}/done`, { by: "web" });
+    await new Promise((r) => setTimeout(r, 200));
+    assert.equal(received.filter((r) => r.event === "task.completed").length, completedBefore);
+
+    const task3 = await createTask(c, { title: "跳过事件任务", startDate: today });
+    const inst3 = await findInstance(c, task3.id);
+    await c.post(`/instances/${inst3.id}/skip`, { reason: "user" });
+    await waitFor(() =>
+      received.some((r) => r.event === "task.skipped" && r.data.title === "跳过事件任务"),
+    );
+
+    // 投递失败会记录 last_error
+    const deadPort = await getFreePort();
+    assert.equal(
+      (await c.patch(`/webhooks/${ep.id}`, { url: `http://127.0.0.1:${deadPort}/fail` })).status,
+      200,
+    );
+    const failTest = await c.post(`/webhooks/${ep.id}/test`, {});
+    assert.equal(failTest.status, 200, failTest.text);
+    assert.equal(failTest.data.ok, false);
+    assert.ok(String(failTest.data.error).length > 0);
+    const listAfterFail = await c.get("/webhooks");
+    const failedRow = listAfterFail.data.items.find((x: any) => x.id === ep.id);
+    assert.ok(failedRow.lastDeliveryAt);
+    assert.ok(String(failedRow.lastError).length > 0);
+
+    // 跨用户不能改/删，撤销后列表移除
+    assert.equal((await admin.patch(`/webhooks/${ep.id}`, { name: "偷改" })).status, 404);
+    assert.equal((await admin.delete(`/webhooks/${ep.id}`)).status, 404);
+    assert.equal((await c.delete(`/webhooks/${ep.id}`)).status, 200);
+    assert.equal((await c.delete(`/webhooks/${ep.id}`)).status, 404);
+    assert.equal((await c.get("/webhooks")).data.items.length, 0);
+  } finally {
+    if (server) {
+      await new Promise<void>((resolve) => server!.close(() => resolve()));
+    }
+  }
 });
 
 test("任务校验、kind/rrule 一致性与乐观锁", async () => {

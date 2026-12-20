@@ -20,6 +20,7 @@ import { GoalsView } from "./components/GoalsView";
 import { ReviewDialog } from "./components/ReviewDialog";
 import { FocusTimer } from "./components/FocusTimer";
 import { TokenPanel } from "./components/TokenPanel";
+import { WebhookPanel } from "./components/WebhookPanel";
 import { ProjectDialog } from "./components/ProjectDialog";
 import { isNative } from "./native";
 import { bucketToday, nextOccurrence, remindLabel, repeatLabel } from "./lib/recurrence";
@@ -2262,6 +2263,7 @@ function SettingsView() {
       </section>
 
       <TokenPanel />
+      <WebhookPanel />
 
       <section>
         <h3>账号</h3>

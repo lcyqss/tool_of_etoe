@@ -3025,9 +3025,78 @@ textarea.control {
   padding: 10px 0;
 }
 
+.webhook-create {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 0 12px;
+  border-top: 1px solid #f1efe9;
+}
+.webhook-create-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.webhook-create-row .webhook-name-input {
+  width: 200px;
+}
+.webhook-create-row .webhook-url-input {
+  flex: 1;
+  min-width: 220px;
+}
+.webhook-create-row .primary {
+  margin-left: auto;
+}
+.webhook-list {
+  border-top: 1px solid #f1efe9;
+  padding-top: 6px;
+  display: flex;
+  flex-direction: column;
+}
+.webhook-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 0;
+  border-bottom: 1px solid #f6f4ef;
+}
+.webhook-row:last-child {
+  border-bottom: 0;
+}
+.webhook-main {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.webhook-url {
+  word-break: break-all;
+}
+.webhook-secret-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.webhook-secret {
+  word-break: break-all;
+  user-select: all;
+}
+.webhook-actions {
+  display: flex;
+  gap: 6px;
+  flex: none;
+}
+
 @media (max-width: 640px) {
   .cal-grid {
     min-width: 620px;
+  }
+  .webhook-row {
+    flex-direction: column;
   }
   .block-dialog .block-grid {
     grid-template-columns: 1fr;
