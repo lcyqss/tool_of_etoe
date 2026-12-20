@@ -395,7 +395,7 @@ export const api = {
   totpSetup: () =>
     request<{ secret: string; uri: string }>("/auth/totp/setup", { method: "POST", body: "{}" }),
   totpEnable: (secret: string, code: string) =>
-    request<{ ok: true; totpEnabled: boolean }>("/auth/totp/enable", {
+    request<{ ok: true; totpEnabled: boolean; recoveryCodes: string[] }>("/auth/totp/enable", {
       method: "POST",
       body: JSON.stringify({ secret, code }),
     }),

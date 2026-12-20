@@ -111,12 +111,11 @@ export function AuthScreen() {
             <label className="auth-label">两步验证码</label>
             <input
               className="control"
-              inputMode="numeric"
               autoComplete="one-time-code"
-              maxLength={6}
+              maxLength={20}
               value={totp}
-              onChange={(e) => setTotp(e.target.value.replace(/\D/g, ""))}
-              placeholder="身份验证器 App 的 6 位动态码"
+              onChange={(e) => setTotp(e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, ""))}
+              placeholder="6 位动态码，或恢复码 XXXX-XXXX-XXXX"
             />
           </>
         )}

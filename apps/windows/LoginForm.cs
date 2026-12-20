@@ -9,7 +9,7 @@ public sealed class LoginForm : Form
     private readonly TextBox _server = new() { Dock = DockStyle.Fill };
     private readonly TextBox _user = new() { Dock = DockStyle.Fill };
     private readonly TextBox _pass = new() { Dock = DockStyle.Fill, UseSystemPasswordChar = true };
-    private readonly TextBox _totp = new() { Dock = DockStyle.Fill, MaxLength = 6, PlaceholderText = "未开启两步验证可留空" };
+    private readonly TextBox _totp = new() { Dock = DockStyle.Fill, MaxLength = 24, PlaceholderText = "动态码或恢复码（未开启可留空）" };
     private readonly Label _error = new()
     {
         Dock = DockStyle.Fill,

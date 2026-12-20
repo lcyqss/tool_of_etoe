@@ -1235,9 +1235,10 @@ function RenameUser() {
 
 function TotpSettings({ enabled }: { enabled: boolean }) {
   const { notify, reload } = useStore();
-  const [mode, setMode] = useState<"idle" | "setup" | "disable">("idle");
+  const [mode, setMode] = useState<"idle" | "setup" | "disable" | "codes">("idle");
   const [secret, setSecret] = useState("");
   const [uri, setUri] = useState("");
+  const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
   const [code, setCode] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -1263,10 +1264,11 @@ function TotpSettings({ enabled }: { enabled: boolean }) {
     setBusy(true);
     setError("");
     try {
-      await api.totpEnable(secret, code.trim());
+      const r = await api.totpEnable(secret, code.trim());
       notify("已开启两步验证");
-      setMode("idle");
+      setRecoveryCodes(r.recoveryCodes ?? []);
       setCode("");
+      setMode("codes");
       await reload();
     } catch (e) {
       setError(e instanceof Error ? e.message : "开启失败");
@@ -1290,6 +1292,52 @@ function TotpSettings({ enabled }: { enabled: boolean }) {
     } finally {
       setBusy(false);
     }
+  }
+
+  if (mode === "codes") {
+    return (
+      <div className="pwd-inline">
+        <div className="hint" style={{ lineHeight: 1.7, color: "var(--warn)" }}>
+          <strong>请立即保存下面 10 个恢复码</strong>：它们只显示这一次，每个只能使用一次；
+          手机丢失或无法打开身份验证器时，用它代替 6 位动态码登录。
+        </div>
+        <pre
+          style={{
+            margin: 0,
+            padding: 10,
+            background: "#f7f5f0",
+            borderRadius: 8,
+            lineHeight: 1.7,
+            userSelect: "all",
+            fontSize: 12.5,
+          }}
+        >
+          {recoveryCodes.join("\n")}
+        </pre>
+        <div className="inline">
+          <button
+            className="ghost sm"
+            onClick={() => {
+              void navigator.clipboard
+                ?.writeText(recoveryCodes.join("\n"))
+                .then(() => notify("已复制恢复码"))
+                .catch(() => notify("复制失败，请手动选择复制"));
+            }}
+          >
+            复制恢复码
+          </button>
+          <button
+            className="primary sm"
+            onClick={() => {
+              setRecoveryCodes([]);
+              setMode("idle");
+            }}
+          >
+            我已保存，完成
+          </button>
+        </div>
+      </div>
+    );
   }
 
   if (mode === "idle") {

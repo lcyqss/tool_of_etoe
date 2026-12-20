@@ -7,6 +7,7 @@ CREATE TABLE IF NOT EXISTS user (
   username           TEXT NOT NULL UNIQUE COLLATE NOCASE,
   password_hash      TEXT NOT NULL,
   totp_secret        TEXT,
+  totp_recovery_hash TEXT,
   timezone           TEXT NOT NULL DEFAULT 'Asia/Shanghai',
   all_day_remind_at  TEXT NOT NULL DEFAULT '09:00',
   created_at         TEXT NOT NULL

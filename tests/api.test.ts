@@ -684,6 +684,8 @@ test("TOTP 两步验证：开启、登录校验、动态码登录与关闭", asy
   assert.equal(wrongEnable.status, 400);
   const enabled = await u.post("/auth/totp/enable", { secret, code: totpCode(secret) });
   assert.equal(enabled.status, 200);
+  assert.equal(enabled.data.recoveryCodes.length, 10);
+  assert.match(enabled.data.recoveryCodes[0], /^[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}$/);
   assert.equal((await u.get("/auth/me")).data.user.totpEnabled, true);
   assert.equal((await u.post("/auth/totp/setup", {})).status, 409);
 
@@ -711,6 +713,32 @@ test("TOTP 两步验证：开启、登录校验、动态码登录与关闭", asy
   });
   assert.equal(device.status, 200);
   assert.ok(device.data.device.token);
+
+  // 恢复码：可替代动态码登录，用一次后作废；大小写/连字符不敏感
+  const recovery = enabled.data.recoveryCodes[0] as string;
+  const recoveryLogin = await new Client().post("/auth/login", {
+    username: "totpuser",
+    password: "password123",
+    totp: recovery.toLowerCase().replaceAll("-", ""),
+  });
+  assert.equal(recoveryLogin.status, 200);
+  const reused = await new Client().post("/auth/login", {
+    username: "totpuser",
+    password: "password123",
+    totp: recovery,
+  });
+  assert.equal(reused.status, 401);
+  assert.equal(reused.data.error.code, "TOTP_INVALID");
+  assert.equal(
+    (
+      await new Client().post("/auth/login", {
+        username: "totpuser",
+        password: "password123",
+        totp: enabled.data.recoveryCodes[1],
+      })
+    ).status,
+    200,
+  );
 
   assert.equal(
     (await u.post("/auth/totp/disable", { password: "wrong-password", code: totpCode(secret) })).status,

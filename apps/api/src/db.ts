@@ -26,6 +26,7 @@ function migrate(): void {
   if (!has("status")) db.exec("ALTER TABLE user ADD COLUMN status TEXT NOT NULL DEFAULT 'active'");
   if (!has("disabled_at")) db.exec("ALTER TABLE user ADD COLUMN disabled_at TEXT");
   if (!has("last_login_at")) db.exec("ALTER TABLE user ADD COLUMN last_login_at TEXT");
+  if (!has("totp_recovery_hash")) db.exec("ALTER TABLE user ADD COLUMN totp_recovery_hash TEXT");
 
   // 没有管理员时，把最早创建的那个用户升为管理员，否则没人能进管理页
   const admins = (db.prepare("SELECT COUNT(*) AS n FROM user WHERE role = 'admin'").get() as { n: number }).n;
@@ -59,6 +60,7 @@ export interface UserRow {
   username: string;
   password_hash: string;
   totp_secret: string | null;
+  totp_recovery_hash: string | null;
   timezone: string;
   all_day_remind_at: string;
   created_at: string;

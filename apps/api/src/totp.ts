@@ -72,3 +72,18 @@ export function otpauthUri(issuer: string, account: string, secret: string): str
   const label = `${encodeURIComponent(issuer)}:${encodeURIComponent(account)}`;
   return `otpauth://totp/${label}?secret=${secret}&issuer=${encodeURIComponent(issuer)}&algorithm=SHA1&digits=6&period=30`;
 }
+
+/** 统一恢复码格式：大写、去掉分隔符 */
+export function normalizeRecoveryCode(input: string): string {
+  return String(input ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+}
+
+/** 生成一次性恢复码（默认 10 个，每个 12 位十六进制，展示为 XXXX-XXXX-XXXX） */
+export function generateRecoveryCodes(count = 10): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < count; i++) {
+    const raw = randomBytes(6).toString("hex").toUpperCase();
+    out.push(`${raw.slice(0, 4)}-${raw.slice(4, 8)}-${raw.slice(8, 12)}`);
+  }
+  return out;
+}

@@ -19,7 +19,7 @@ import { validateRrule, type Rrule } from "./recurrence.ts";
 import { addDays, localDate, localTime, nowIso, zonedToUtc } from "./time.ts";
 import { addClient, addStream, clientCount, clientCounts } from "./realtime.ts";
 import { backupInfo } from "./backupInfo.ts";
-import { generateTotpSecret, otpauthUri, verifyTotp } from "./totp.ts";
+import { generateRecoveryCodes, generateTotpSecret, normalizeRecoveryCode, otpauthUri, verifyTotp } from "./totp.ts";
 import {
   assertEnabled,
   cookieIsSecure,
@@ -253,9 +253,11 @@ export async function registerRoutes(app: FastifyInstance) {
     if (user.totp_secret) {
       const totp = typeof body.totp === "string" ? body.totp.trim() : "";
       if (!totp) throw new ApiError(401, "TOTP_REQUIRED", "请输入两步验证码");
-      if (!verifyTotp(user.totp_secret, totp)) {
+      const okTotp = /^\d{6}$/.test(totp) && verifyTotp(user.totp_secret, totp);
+      const okRecovery = !okTotp && consumeRecoveryCode(user, totp);
+      if (!okTotp && !okRecovery) {
         noteFailure(key);
-        throw new ApiError(401, "TOTP_INVALID", "两步验证码不对");
+        throw new ApiError(401, "TOTP_INVALID", "两步验证码或恢复码不对");
       }
     }
     loginAttempts.delete(key);
@@ -351,6 +353,28 @@ export async function registerRoutes(app: FastifyInstance) {
   });
 
   // ---------- 两步验证（TOTP） ----------
+  /** 校验并消费一个一次性恢复码：成功后从库中移除该码并返回 true */
+  function consumeRecoveryCode(user: UserRow, input: string): boolean {
+    if (!user.totp_recovery_hash) return false;
+    const code = normalizeRecoveryCode(input);
+    if (code.length < 6) return false;
+    let hashes: string[];
+    try {
+      const parsed = JSON.parse(user.totp_recovery_hash) as unknown;
+      hashes = Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === "string") : [];
+    } catch {
+      return false;
+    }
+    for (let i = 0; i < hashes.length; i++) {
+      if (verifyPassword(code, hashes[i])) {
+        hashes.splice(i, 1);
+        db.prepare("UPDATE user SET totp_recovery_hash = ? WHERE id = ?").run(JSON.stringify(hashes), user.id);
+        return true;
+      }
+    }
+    return false;
+  }
+
   app.post("/api/v1/auth/totp/setup", async (req) => {
     const user = requireUser(req);
     if (user.totp_secret) throw new ApiError(409, "TOTP_ALREADY_ENABLED", "两步验证已经开启了");
@@ -364,10 +388,19 @@ export async function registerRoutes(app: FastifyInstance) {
     const body = (req.body ?? {}) as Record<string, unknown>;
     const secret = typeof body.secret === "string" ? body.secret.trim().toUpperCase() : "";
     if (!/^[A-Z2-7]{16,64}$/.test(secret)) throw bad("密钥格式不对", "secret");
+    // 恢复码只在开启时返回一次（明文），库里只存 scrypt 哈希
     const code = typeof body.code === "string" ? body.code.trim() : "";
     if (!verifyTotp(secret, code)) throw bad("验证码不对，请检查身份验证器时间是否准确", "code");
-    db.prepare("UPDATE user SET totp_secret = ? WHERE id = ?").run(secret, user.id);
-    return { ok: true, totpEnabled: true };
+    const recoveryCodes = generateRecoveryCodes(10);
+    const recoveryHash = JSON.stringify(
+      recoveryCodes.map((c) => hashPassword(normalizeRecoveryCode(c))),
+    );
+    db.prepare("UPDATE user SET totp_secret = ?, totp_recovery_hash = ? WHERE id = ?").run(
+      secret,
+      recoveryHash,
+      user.id,
+    );
+    return { ok: true, totpEnabled: true, recoveryCodes };
   });
 
   app.post("/api/v1/auth/totp/disable", async (req) => {
@@ -380,7 +413,7 @@ export async function registerRoutes(app: FastifyInstance) {
     if (!user.totp_secret) return { ok: true, totpEnabled: false };
     const code = typeof body.code === "string" ? body.code.trim() : "";
     if (!verifyTotp(user.totp_secret, code)) throw bad("两步验证码不对", "code");
-    db.prepare("UPDATE user SET totp_secret = NULL WHERE id = ?").run(user.id);
+    db.prepare("UPDATE user SET totp_secret = NULL, totp_recovery_hash = NULL WHERE id = ?").run(user.id);
     return { ok: true, totpEnabled: false };
   });
 
@@ -1779,7 +1812,9 @@ export async function registerRoutes(app: FastifyInstance) {
     if (!target) throw new ApiError(404, "NOT_FOUND", "用户不存在");
 
     // 管理员重置密码同时清掉 TOTP（用户丢失身份验证器时的兜底恢复手段）
-    db.prepare("UPDATE user SET password_hash = ?, totp_secret = NULL WHERE id = ?").run(hashPassword(password), id);
+    db.prepare(
+      "UPDATE user SET password_hash = ?, totp_secret = NULL, totp_recovery_hash = NULL WHERE id = ?",
+    ).run(hashPassword(password), id);
     // 改别人的密码会踢掉他所有设备；改自己的会踢掉除当前会话外的其它会话
     if (id !== me.id) {
       revokeAll(id);
