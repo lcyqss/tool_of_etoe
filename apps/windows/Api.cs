@@ -18,13 +18,15 @@ public sealed class Api
 {
     private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(20) };
 
-    public async Task<string> LoginAsync(string server, string username, string password, CancellationToken ct = default)
+    public async Task<string> LoginAsync(
+        string server, string username, string password, string? totp = null, CancellationToken ct = default)
     {
         var url = BaseOf(server) + "/api/v1/auth/login";
         var body = new
         {
             username,
             password,
+            totp = string.IsNullOrWhiteSpace(totp) ? null : totp.Trim(),
             device = new { name = Environment.MachineName, platform = "windows" },
         };
         var resp = await _http.PostAsJsonAsync(url, body, ct);

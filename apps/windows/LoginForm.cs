@@ -9,6 +9,7 @@ public sealed class LoginForm : Form
     private readonly TextBox _server = new() { Dock = DockStyle.Fill };
     private readonly TextBox _user = new() { Dock = DockStyle.Fill };
     private readonly TextBox _pass = new() { Dock = DockStyle.Fill, UseSystemPasswordChar = true };
+    private readonly TextBox _totp = new() { Dock = DockStyle.Fill, MaxLength = 6, PlaceholderText = "未开启两步验证可留空" };
     private readonly Label _error = new()
     {
         Dock = DockStyle.Fill,
@@ -28,18 +29,19 @@ public sealed class LoginForm : Form
         StartPosition = FormStartPosition.CenterScreen;
         MaximizeBox = false;
         MinimizeBox = false;
-        ClientSize = new System.Drawing.Size(380, 260);
+        ClientSize = new System.Drawing.Size(380, 300);
         Font = new System.Drawing.Font("Microsoft YaHei UI", 9F);
 
         var table = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
             ColumnCount = 2,
-            RowCount = 5,
+            RowCount = 6,
             Padding = new Padding(16),
         };
         table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 80));
         table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        table.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
         table.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
         table.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
         table.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
@@ -54,7 +56,9 @@ public sealed class LoginForm : Form
         table.Controls.Add(_user, 1, 1);
         table.Controls.Add(Label("密码"), 0, 2);
         table.Controls.Add(_pass, 1, 2);
-        table.Controls.Add(_error, 0, 3);
+        table.Controls.Add(Label("两步验证"), 0, 3);
+        table.Controls.Add(_totp, 1, 3);
+        table.Controls.Add(_error, 0, 4);
         table.SetColumnSpan(_error, 2);
 
         var buttons = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft };
@@ -62,7 +66,7 @@ public sealed class LoginForm : Form
         var cancel = new Button { Text = "退出", DialogResult = DialogResult.Cancel, Width = 80 };
         buttons.Controls.Add(_ok);
         buttons.Controls.Add(cancel);
-        table.Controls.Add(buttons, 0, 4);
+        table.Controls.Add(buttons, 0, 5);
         table.SetColumnSpan(buttons, 2);
 
         Controls.Add(table);
@@ -78,7 +82,7 @@ public sealed class LoginForm : Form
         _ok.Enabled = false;
         try
         {
-            var token = await new Api().LoginAsync(Server, _user.Text.Trim(), _pass.Text);
+            var token = await new Api().LoginAsync(Server, _user.Text.Trim(), _pass.Text, _totp.Text);
             Token = token;
             DialogResult = DialogResult.OK;
             Close();

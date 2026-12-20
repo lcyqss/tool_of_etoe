@@ -117,6 +117,7 @@ export interface ApiUser {
   username: string;
   timezone: string;
   role?: "admin" | "member";
+  totpEnabled?: boolean;
 }
 
 export interface ApiStats {
@@ -386,8 +387,23 @@ export const api = {
       planVersion: number;
       serverTime: string;
     }>("/auth/me"),
-  login: (username: string, password: string) =>
-    request<{ user: ApiUser }>("/auth/login", { method: "POST", body: JSON.stringify({ username, password }) }),
+  login: (username: string, password: string, totp?: string) =>
+    request<{ user: ApiUser }>("/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ username, password, ...(totp ? { totp } : {}) }),
+    }),
+  totpSetup: () =>
+    request<{ secret: string; uri: string }>("/auth/totp/setup", { method: "POST", body: "{}" }),
+  totpEnable: (secret: string, code: string) =>
+    request<{ ok: true; totpEnabled: boolean }>("/auth/totp/enable", {
+      method: "POST",
+      body: JSON.stringify({ secret, code }),
+    }),
+  totpDisable: (password: string, code: string) =>
+    request<{ ok: true; totpEnabled: boolean }>("/auth/totp/disable", {
+      method: "POST",
+      body: JSON.stringify({ password, code }),
+    }),
   setup: (username: string, password: string) =>
     request<{ user: ApiUser }>("/auth/setup", { method: "POST", body: JSON.stringify({ username, password }) }),
   logout: () => request<{ ok: true }>("/auth/logout", { method: "POST", body: "{}" }),

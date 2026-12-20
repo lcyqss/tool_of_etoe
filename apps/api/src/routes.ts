@@ -19,6 +19,7 @@ import { validateRrule, type Rrule } from "./recurrence.ts";
 import { addDays, localDate, localTime, nowIso, zonedToUtc } from "./time.ts";
 import { addClient, addStream, clientCount, clientCounts } from "./realtime.ts";
 import { backupInfo } from "./backupInfo.ts";
+import { generateTotpSecret, otpauthUri, verifyTotp } from "./totp.ts";
 
 // 线上是「宿主机 Caddy(https) → web 容器 Caddy(http) → api」两跳反代，
 // 内层 Caddy 可能把 X-Forwarded-Proto 覆盖成 http，所以生产 compose 里显式设
@@ -704,6 +705,14 @@ export async function registerRoutes(app: FastifyInstance) {
       throw new ApiError(401, "UNAUTHENTICATED", "用户名或密码不对");
     }
     assertEnabled(user);
+    if (user.totp_secret) {
+      const totp = typeof body.totp === "string" ? body.totp.trim() : "";
+      if (!totp) throw new ApiError(401, "TOTP_REQUIRED", "请输入两步验证码");
+      if (!verifyTotp(user.totp_secret, totp)) {
+        noteFailure(key);
+        throw new ApiError(401, "TOTP_INVALID", "两步验证码不对");
+      }
+    }
     loginAttempts.delete(key);
     db.prepare("UPDATE user SET last_login_at = ? WHERE id = ?").run(nowIso(), user.id);
 
@@ -718,7 +727,7 @@ export async function registerRoutes(app: FastifyInstance) {
         )
         .run(user.id, String(device.name ?? "未命名设备").slice(0, 40), device.platform, hashToken(token), nowIso(), expires);
       return {
-        user: { id: user.id, username: user.username, timezone: user.timezone },
+        user: { id: user.id, username: user.username, timezone: user.timezone, totpEnabled: !!user.totp_secret },
         device: {
           id: Number(info.lastInsertRowid),
           name: String(device.name ?? "未命名设备"),
@@ -730,7 +739,9 @@ export async function registerRoutes(app: FastifyInstance) {
     }
 
     startSession(user.id, req, reply);
-    return { user: { id: user.id, username: user.username, timezone: user.timezone } };
+    return {
+      user: { id: user.id, username: user.username, timezone: user.timezone, totpEnabled: !!user.totp_secret },
+    };
   });
 
   app.get("/api/v1/devices", async (req) => {
@@ -780,12 +791,52 @@ export async function registerRoutes(app: FastifyInstance) {
   app.get("/api/v1/auth/me", async (req) => {
     const user = requireUser(req);
     return {
-      user: { id: user.id, username: user.username, timezone: user.timezone, role: user.role },
+      user: {
+        id: user.id,
+        username: user.username,
+        timezone: user.timezone,
+        role: user.role,
+        totpEnabled: !!user.totp_secret,
+      },
       client: { syncMinutes: syncMinutes() },
       settings: getSettings(user.id),
       planVersion: planVersion(user.id),
       serverTime: nowIso(),
     };
+  });
+
+  // ---------- 两步验证（TOTP） ----------
+  app.post("/api/v1/auth/totp/setup", async (req) => {
+    const user = requireUser(req);
+    if (user.totp_secret) throw new ApiError(409, "TOTP_ALREADY_ENABLED", "两步验证已经开启了");
+    const secret = generateTotpSecret();
+    return { secret, uri: otpauthUri("eToe", user.username, secret) };
+  });
+
+  app.post("/api/v1/auth/totp/enable", async (req) => {
+    const user = requireUser(req);
+    if (user.totp_secret) throw new ApiError(409, "TOTP_ALREADY_ENABLED", "两步验证已经开启了");
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const secret = typeof body.secret === "string" ? body.secret.trim().toUpperCase() : "";
+    if (!/^[A-Z2-7]{16,64}$/.test(secret)) throw bad("密钥格式不对", "secret");
+    const code = typeof body.code === "string" ? body.code.trim() : "";
+    if (!verifyTotp(secret, code)) throw bad("验证码不对，请检查身份验证器时间是否准确", "code");
+    db.prepare("UPDATE user SET totp_secret = ? WHERE id = ?").run(secret, user.id);
+    return { ok: true, totpEnabled: true };
+  });
+
+  app.post("/api/v1/auth/totp/disable", async (req) => {
+    const user = requireUser(req);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const password = typeof body.password === "string" ? body.password : "";
+    if (!verifyPassword(password, user.password_hash)) {
+      throw new ApiError(400, "WRONG_PASSWORD", "当前密码不对", "password");
+    }
+    if (!user.totp_secret) return { ok: true, totpEnabled: false };
+    const code = typeof body.code === "string" ? body.code.trim() : "";
+    if (!verifyTotp(user.totp_secret, code)) throw bad("两步验证码不对", "code");
+    db.prepare("UPDATE user SET totp_secret = NULL WHERE id = ?").run(user.id);
+    return { ok: true, totpEnabled: false };
   });
 
   // ---------- 首屏聚合 ----------
@@ -839,7 +890,13 @@ export async function registerRoutes(app: FastifyInstance) {
       today,
       planVersion: planVersion(user.id),
       serverTime: nowIso(),
-      user: { id: user.id, username: user.username, timezone: user.timezone, role: user.role },
+      user: {
+        id: user.id,
+        username: user.username,
+        timezone: user.timezone,
+        role: user.role,
+        totpEnabled: !!user.totp_secret,
+      },
       client: { syncMinutes: syncMinutes() },
       settings: getSettings(user.id),
       projects: projects.map(projectOut),
@@ -2176,7 +2233,8 @@ export async function registerRoutes(app: FastifyInstance) {
     const target = db.prepare("SELECT * FROM user WHERE id = ?").get(id) as unknown as UserRow | undefined;
     if (!target) throw new ApiError(404, "NOT_FOUND", "用户不存在");
 
-    db.prepare("UPDATE user SET password_hash = ? WHERE id = ?").run(hashPassword(password), id);
+    // 管理员重置密码同时清掉 TOTP（用户丢失身份验证器时的兜底恢复手段）
+    db.prepare("UPDATE user SET password_hash = ?, totp_secret = NULL WHERE id = ?").run(hashPassword(password), id);
     // 改别人的密码会踢掉他所有设备；改自己的会踢掉除当前会话外的其它会话
     if (id !== me.id) {
       revokeAll(id);

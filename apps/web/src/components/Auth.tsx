@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useStore } from "../store";
-import { getBase } from "../lib/api";
+import { ApiError, getBase } from "../lib/api";
 import { isNative, nativeLogin } from "../native";
 
 export function AuthScreen() {
@@ -13,6 +13,8 @@ export function AuthScreen() {
   const [confirm, setConfirm] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  const [needTotp, setNeedTotp] = useState(false);
+  const [totp, setTotp] = useState("");
 
   const isSetup = !initialized && !native;
 
@@ -38,14 +40,16 @@ export function AuthScreen() {
     try {
       if (native) {
         if (!/^https?:\/\//.test(server)) throw new Error("服务器地址要以 http(s):// 开头");
-        await nativeLogin(server.trim(), username.trim(), password);
+        await nativeLogin(server.trim(), username.trim(), password, totp.trim() || undefined);
         await reload();
       } else if (isSetup) {
         await setup(username.trim(), password);
       } else {
-        await login(username.trim(), password);
+        await login(username.trim(), password, totp.trim() || undefined);
       }
     } catch (e) {
+      const code = e instanceof ApiError ? e.code : (e as { code?: string } | null)?.code;
+      if (code === "TOTP_REQUIRED" || code === "TOTP_INVALID") setNeedTotp(true);
       setErr(e instanceof Error ? e.message : "登录失败");
     } finally {
       setBusy(false);
@@ -101,6 +105,21 @@ export function AuthScreen() {
           onChange={(e) => setPassword(e.target.value)}
           placeholder={isSetup ? "至少 8 位" : ""}
         />
+
+        {needTotp && (
+          <>
+            <label className="auth-label">两步验证码</label>
+            <input
+              className="control"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              maxLength={6}
+              value={totp}
+              onChange={(e) => setTotp(e.target.value.replace(/\D/g, ""))}
+              placeholder="身份验证器 App 的 6 位动态码"
+            />
+          </>
+        )}
 
         {isSetup && (
           <>

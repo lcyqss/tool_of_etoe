@@ -56,7 +56,7 @@ interface StoreValue {
   state: AppState;
   today: string;
   rows: Row[];
-  me: { username: string; role: "admin" | "member" } | null;
+  me: { username: string; role: "admin" | "member"; totpEnabled: boolean } | null;
   /** 服务端建议的同步间隔（分钟） */
   syncMinutes: number;
   /** 设置保存成功的时刻（毫秒），0 表示还没保存过 */
@@ -64,7 +64,7 @@ interface StoreValue {
   toast: ToastState | null;
   notify: (msg: string, action?: ToastState["action"]) => void;
   dismiss: () => void;
-  login: (username: string, password: string) => Promise<void>;
+  login: (username: string, password: string, totp?: string) => Promise<void>;
   setup: (username: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
   retry: () => void;
@@ -99,7 +99,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [initialized, setInitialized] = useState(true);
   const [error, setError] = useState("");
   const [toast, setToast] = useState<ToastState | null>(null);
-  const [me, setMe] = useState<{ username: string; role: "admin" | "member" } | null>(null);
+  const [me, setMe] = useState<{ username: string; role: "admin" | "member"; totpEnabled: boolean } | null>(null);
   const [syncMinutes, setSyncMinutes] = useState(15);
   /** 最近一次设置保存成功的时间，用来给用户"已保存"的反馈 */
   const [settingsSavedAt, setSettingsSavedAt] = useState(0);
@@ -231,7 +231,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       lastSyncedAt: new Date().toISOString(),
     });
     setStatus("ready");
-    setMe({ username: me.user.username, role: me.user.role === "admin" ? "admin" : "member" });
+    setMe({
+      username: me.user.username,
+      role: me.user.role === "admin" ? "admin" : "member",
+      totpEnabled: !!me.user.totpEnabled,
+    });
     setSyncMinutes(me.client?.syncMinutes ?? 15);
     // 让桌面小部件立刻反映刚拉到的数据
     void pushToday(instances);
@@ -315,8 +319,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, [state.planVersion]);
 
   const login = useCallback(
-    async (username: string, password: string) => {
-      await api.login(username, password);
+    async (username: string, password: string, totp?: string) => {
+      await api.login(username, password, totp);
       await loadAll();
     },
     [loadAll],

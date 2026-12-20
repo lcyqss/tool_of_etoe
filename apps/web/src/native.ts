@@ -63,7 +63,12 @@ async function apiPost<T>(path: string, body: string): Promise<T> {
 }
 
 /** 设备登录：拿长期令牌，之后所有请求走 Bearer */
-export async function nativeLogin(server: string, username: string, password: string): Promise<void> {
+export async function nativeLogin(
+  server: string,
+  username: string,
+  password: string,
+  totp?: string,
+): Promise<void> {
   // 归一化：用户可能把 ".../api/v1" 整段粘进来，直接拼会 404
   const base = server
     .trim()
@@ -73,10 +78,19 @@ export async function nativeLogin(server: string, username: string, password: st
   const res = await fetch(`${base}/api/v1/auth/login`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ username, password, device: { name: "我的手机", platform: "android" } }),
+    body: JSON.stringify({
+      username,
+      password,
+      ...(totp ? { totp } : {}),
+      device: { name: "我的手机", platform: "android" },
+    }),
   });
   const data = await res.json().catch(() => null);
-  if (!res.ok) throw new Error(data?.error?.message ?? "登录失败");
+  if (!res.ok) {
+    const err = new Error(data?.error?.message ?? "登录失败") as Error & { code?: string };
+    err.code = data?.error?.code;
+    throw err;
+  }
   setSession(base, data.device.token as string);
   await EtAlarm.saveCredentials({ server: base, token: data.device.token as string });
   await EtAlarm.requestNotifications();

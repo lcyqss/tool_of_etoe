@@ -1233,6 +1233,148 @@ function RenameUser() {
   );
 }
 
+function TotpSettings({ enabled }: { enabled: boolean }) {
+  const { notify, reload } = useStore();
+  const [mode, setMode] = useState<"idle" | "setup" | "disable">("idle");
+  const [secret, setSecret] = useState("");
+  const [uri, setUri] = useState("");
+  const [code, setCode] = useState("");
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function beginSetup() {
+    setBusy(true);
+    setError("");
+    try {
+      const r = await api.totpSetup();
+      setSecret(r.secret);
+      setUri(r.uri);
+      setCode("");
+      setMode("setup");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "生成密钥失败");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function enable() {
+    setBusy(true);
+    setError("");
+    try {
+      await api.totpEnable(secret, code.trim());
+      notify("已开启两步验证");
+      setMode("idle");
+      setCode("");
+      await reload();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "开启失败");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function disable() {
+    setBusy(true);
+    setError("");
+    try {
+      await api.totpDisable(password, code.trim());
+      notify("已关闭两步验证");
+      setMode("idle");
+      setCode("");
+      setPassword("");
+      await reload();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "关闭失败");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (mode === "idle") {
+    return enabled ? (
+      <button
+        className="ghost sm"
+        onClick={() => {
+          setError("");
+          setCode("");
+          setPassword("");
+          setMode("disable");
+        }}
+      >
+        关闭两步验证
+      </button>
+    ) : (
+      <button className="ghost sm" disabled={busy} onClick={() => void beginSetup()}>
+        开启两步验证
+      </button>
+    );
+  }
+
+  return (
+    <div className="pwd-inline">
+      {mode === "setup" && (
+        <>
+          <div className="hint" style={{ lineHeight: 1.7 }}>
+            在身份验证器 App（Google Authenticator / 微软 Authenticator / 1Password 等）里手动添加密钥：
+            <br />
+            <code style={{ wordBreak: "break-all", userSelect: "all" }}>{secret}</code>
+            <br />
+            或导入 URI：<code style={{ wordBreak: "break-all", fontSize: 11 }}>{uri}</code>
+          </div>
+          <input
+            className="control"
+            inputMode="numeric"
+            maxLength={6}
+            placeholder="输入 6 位动态码确认"
+            value={code}
+            onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))}
+          />
+        </>
+      )}
+      {mode === "disable" && (
+        <>
+          <input
+            className="control"
+            type="password"
+            placeholder="当前密码"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+          />
+          <input
+            className="control"
+            inputMode="numeric"
+            maxLength={6}
+            placeholder="当前 6 位动态码"
+            value={code}
+            onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))}
+          />
+        </>
+      )}
+      <div className="inline">
+        <button
+          className="ghost sm"
+          onClick={() => {
+            setMode("idle");
+            setError("");
+          }}
+        >
+          取消
+        </button>
+        <button
+          className="primary sm"
+          disabled={busy || code.length !== 6 || (mode === "disable" && !password)}
+          onClick={() => void (mode === "setup" ? enable() : disable())}
+        >
+          {mode === "setup" ? "确认开启" : "确认关闭"}
+        </button>
+      </div>
+      {error && <div className="field-error">{error}</div>}
+    </div>
+  );
+}
+
 function ClearDialog({ scope, onClose }: { scope: "tasks" | "archived"; onClose: () => void }) {
   const { notify, me, reload, state } = useStore();
   const [typed, setTyped] = useState("");
@@ -1767,6 +1909,18 @@ function SettingsView() {
             <div className="hint">修改后除当前设备外的其他登录会失效</div>
           </div>
           <ChangePassword />
+        </div>
+        <div className="setting-row">
+          <div>
+            <div className="setting-title">
+              两步验证
+              <em className={`badge${me?.totpEnabled ? " ok" : ""}`}>{me?.totpEnabled ? "已开启" : "未开启"}</em>
+            </div>
+            <div className="hint">
+              开启后所有登录（网页 / Windows / Android）都需要输入身份验证器 App 的 6 位动态码；管理员重置密码会同时清除两步验证，用于丢失验证器时兜底恢复
+            </div>
+          </div>
+          <TotpSettings enabled={!!me?.totpEnabled} />
         </div>
       </section>
 

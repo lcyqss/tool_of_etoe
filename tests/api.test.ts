@@ -12,6 +12,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { totpCode } from "../apps/api/src/totp.ts";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -662,6 +663,67 @@ test("JSON 导入恢复：覆盖当前账号数据并校验确认文字", async 
   const restored = after.instances.items.find((i: any) => i.taskId === after.tasks[0].id);
   assert.equal(restored?.status, "done");
   assert.equal((await new Client().post("/import", { confirm: "importer", data: exported.data })).status, 401);
+});
+
+test("TOTP 两步验证：开启、登录校验、动态码登录与关闭", async () => {
+  const created = await admin.post("/admin/users", {
+    username: "totpuser",
+    password: "password123",
+    role: "member",
+  });
+  assert.equal(created.status, 201);
+  const u = new Client();
+  assert.equal((await u.post("/auth/login", { username: "totpuser", password: "password123" })).status, 200);
+  const setup = await u.post("/auth/totp/setup", {});
+  assert.equal(setup.status, 200);
+  const secret = setup.data.secret as string;
+  assert.match(secret, /^[A-Z2-7]+$/);
+  assert.match(setup.data.uri, /^otpauth:\/\/totp\//);
+
+  const wrongEnable = await u.post("/auth/totp/enable", { secret, code: "000000" });
+  assert.equal(wrongEnable.status, 400);
+  const enabled = await u.post("/auth/totp/enable", { secret, code: totpCode(secret) });
+  assert.equal(enabled.status, 200);
+  assert.equal((await u.get("/auth/me")).data.user.totpEnabled, true);
+  assert.equal((await u.post("/auth/totp/setup", {})).status, 409);
+
+  const need = await new Client().post("/auth/login", { username: "totpuser", password: "password123" });
+  assert.equal(need.status, 401);
+  assert.equal(need.data.error.code, "TOTP_REQUIRED");
+  const invalid = await new Client().post("/auth/login", {
+    username: "totpuser",
+    password: "password123",
+    totp: "000000",
+  });
+  assert.equal(invalid.status, 401);
+  assert.equal(invalid.data.error.code, "TOTP_INVALID");
+  const ok = await new Client().post("/auth/login", {
+    username: "totpuser",
+    password: "password123",
+    totp: totpCode(secret),
+  });
+  assert.equal(ok.status, 200);
+  const device = await new Client().post("/auth/login", {
+    username: "totpuser",
+    password: "password123",
+    totp: totpCode(secret),
+    device: { name: "验证器测试", platform: "android" },
+  });
+  assert.equal(device.status, 200);
+  assert.ok(device.data.device.token);
+
+  assert.equal(
+    (await u.post("/auth/totp/disable", { password: "wrong-password", code: totpCode(secret) })).status,
+    400,
+  );
+  assert.equal((await u.post("/auth/totp/disable", { password: "password123", code: "000000" })).status, 400);
+  const disabled = await u.post("/auth/totp/disable", { password: "password123", code: totpCode(secret) });
+  assert.equal(disabled.status, 200);
+  assert.equal((await u.get("/auth/me")).data.user.totpEnabled, false);
+  assert.equal(
+    (await new Client().post("/auth/login", { username: "totpuser", password: "password123" })).status,
+    200,
+  );
 });
 
 test("设备令牌（Bearer）鉴权与吊销", async () => {
