@@ -25,6 +25,9 @@ public sealed class TrayApp : ApplicationContext
     // 早间汇总 / 晚间复盘（服务端下发开关与时间，内容本地根据缓存的实例快照生成）
     private DigestRule _digestMorning = new() { Time = "07:30" };
     private DigestRule _digestEvening = new() { Time = "21:30" };
+    // 全局静默（专注模式）截止时刻；期间所有提醒与汇总都不弹，解除后发一条汇总
+    private DateTimeOffset? _muteUntil;
+    private bool _wasMuted;
     /// <summary>提醒队列里 offset >= NudgeBase 表示「逾期催促」，不是正常提前量</summary>
     private const int NudgeBase = 8000;
     private readonly TaskPanel _panel;
@@ -74,6 +77,13 @@ public sealed class TrayApp : ApplicationContext
         var menu = new ContextMenuStrip();
         menu.Items.Add("打开今日", null, (_, _) => ToastHandler.OpenToday(_state.Server));
         menu.Items.Add("快速添加…  Ctrl+Alt+N", null, (_, _) => OpenQuickAdd());
+        var muteMenu = new ToolStripMenuItem("静默模式");
+        muteMenu.DropDownItems.Add("30 分钟", null, async (_, _) => await SetMuteAsync(DateTimeOffset.Now.AddMinutes(30)));
+        muteMenu.DropDownItems.Add("1 小时", null, async (_, _) => await SetMuteAsync(DateTimeOffset.Now.AddHours(1)));
+        muteMenu.DropDownItems.Add("到明早 08:00", null, async (_, _) => await SetMuteAsync(NextMorning8()));
+        muteMenu.DropDownItems.Add(new ToolStripSeparator());
+        muteMenu.DropDownItems.Add("取消静默", null, async (_, _) => await SetMuteAsync(null));
+        menu.Items.Add(muteMenu);
         menu.Items.Add("立即同步", null, async (_, _) => await SyncAsync());
         menu.Items.Add("设置…", null, (_, _) => OpenSettings());
         menu.Items.Add("重新登录", null, (_, _) => BeginLogin());
@@ -281,9 +291,12 @@ public sealed class TrayApp : ApplicationContext
         _syncing = true;
         try
         {
+            // 离线时点过的通知操作先补交，再拉最新计划，避免旧状态又弹一遍
+            await PendingActions.FlushAsync(_api, _state);
             var plan = await _api.GetPlanAsync(_state.Server, _state.Token!);
             _state.Items = plan.Items;
             _state.PlanVersion = plan.PlanVersion;
+            _muteUntil = plan.Client?.MuteUntil;
             if (plan.Client is { SyncMinutes: > 0 })
             {
                 _state.ServerSyncMinutes = plan.Client.SyncMinutes;
@@ -334,6 +347,8 @@ public sealed class TrayApp : ApplicationContext
                 _state.Token = null;
                 _state.Items.Clear();
                 _state.DigestItems.Clear();
+                _muteUntil = null;
+                _wasMuted = false;
                 _state.Save();
                 _tray.Text = "eToe · 登录已过期";
                 _tray.BalloonTipTitle = "需要重新登录";
@@ -357,11 +372,69 @@ public sealed class TrayApp : ApplicationContext
 
     private void Tick()
     {
-        CheckDue();
-        CheckDigests();
+        var now = DateTimeOffset.Now;
+        var muted = IsMuted(now);
+        if (_wasMuted && !muted) ShowMuteEndToast();
+        _wasMuted = muted;
+        if (!muted)
+        {
+            CheckDue();
+            CheckDigests();
+        }
         // 30 秒一跳；间隔按生效值换算成跳数
         var every = Math.Max(1, _state.EffectiveSyncMinutes * 2);
         if (++_ticks % every == 0) _ = SyncAsync();
+    }
+
+    // ---------- 静默模式（专注模式） ----------
+
+    private bool IsMuted(DateTimeOffset now) => _muteUntil is DateTimeOffset mu && mu > now;
+
+    private static DateTimeOffset NextMorning8()
+    {
+        var now = DateTimeOffset.Now;
+        var t = new DateTimeOffset(now.Year, now.Month, now.Day, 8, 0, 0, now.Offset);
+        return t <= now ? t.AddDays(1) : t;
+    }
+
+    private async Task SetMuteAsync(DateTimeOffset? until)
+    {
+        if (string.IsNullOrEmpty(_state.Token)) return;
+        try
+        {
+            var body = until.HasValue
+                ? $"{{\"muteUntil\":\"{until.Value.UtcDateTime:yyyy-MM-ddTHH:mm:ss.fffZ}\"}}"
+                : "{\"muteUntil\":null}";
+            await _api.PatchAsync(_state.Server, _state.Token, "/settings", body);
+            _muteUntil = until;
+            _wasMuted = IsMuted(DateTimeOffset.Now);
+            UpdateTrayText();
+            _tray.ShowBalloonTip(1500, "eToe", until.HasValue ? "已开启静默" : "已取消静默", ToolTipIcon.Info);
+            _ = SyncAsync();
+        }
+        catch (Exception ex)
+        {
+            _tray.ShowBalloonTip(2000, "eToe", "静默设置失败：" + ex.Message, ToolTipIcon.Warning);
+        }
+    }
+
+    private void ShowMuteEndToast()
+    {
+        var todayKey = DateTime.Now.ToString("yyyy-MM-dd");
+        var remaining = _state.DigestItems.Count(i => i.Status == "pending" && i.DueDate == todayKey);
+        if (remaining == 0) return;
+        var content = new ToastContentBuilder()
+            .AddArgument("action", "open")
+            .AddText("静默结束")
+            .AddText($"今天还有 {remaining} 件待办")
+            .AddButton(new ToastButton().SetContent("打开今日").AddArgument("action", "open"))
+            .GetToastContent();
+        var toast = new Windows.UI.Notifications.ToastNotification(content.GetXml())
+        {
+            Tag = "etoe-mute-end-" + DateTime.Now.ToString("yyyyMMddHHmm"),
+            Group = "etoe",
+        };
+        ToastNotificationManagerCompat.CreateToastNotifier().Show(toast);
     }
 
     // ---------- 早间汇总 / 晚间复盘（本地生成，不占 plan 条目） ----------
@@ -370,6 +443,7 @@ public sealed class TrayApp : ApplicationContext
     {
         if (string.IsNullOrEmpty(_state.Token) || !_state.Notify) return;
         var now = DateTimeOffset.Now;
+        if (IsMuted(now)) return;
         CheckOneDigest(_digestMorning, "morning", now);
         CheckOneDigest(_digestEvening, "evening", now);
     }
@@ -496,8 +570,11 @@ public sealed class TrayApp : ApplicationContext
         if (string.IsNullOrEmpty(_state.Token)) return "eToe · 未登录";
         var sync = _state.LastSync == default ? "未同步" : $"{_state.LastSync.ToLocalTime():HH:mm} 同步";
         var quiet = InQuiet(DateTimeOffset.Now) ? " · 免打扰" : "";
+        var mute = IsMuted(DateTimeOffset.Now) ? " · 静默" : "";
+        var pendingCount = PendingActions.Count();
+        var pendingText = pendingCount > 0 ? $" · 待同步 {pendingCount}" : "";
         var link = _realtime.Connected ? "实时" : "轮询";
-        return $"eToe · {PendingToday()} 件待办 · {sync} · {link}{quiet}";
+        return $"eToe · {PendingToday()} 件待办 · {sync} · {link}{quiet}{mute}{pendingText}";
     }
 
     private void RefreshTrayText()
@@ -621,13 +698,33 @@ public sealed class TrayApp : ApplicationContext
     private void CheckDue()    {
         if (string.IsNullOrEmpty(_state.Token)) return;
         if (!_state.Notify) return;
-        if (InQuiet(DateTimeOffset.Now)) return;
-
         var now = DateTimeOffset.Now;
+        if (IsMuted(now)) return;
+        if (InQuiet(now)) return;
+
         var due = new List<(PlanItem item, int offset, bool last)>();
+        var pendingActions = PendingActions.Snapshot();
 
         foreach (var item in _state.Items)
         {
+            // 离线队列里还有这条实例的操作：先按用户意图压住本地旧提醒
+            var acts = pendingActions.Where(a => a.InstanceId == item.InstanceId).ToList();
+            if (acts.Any(a => a.Kind != "snooze")) continue;
+            var pendingSnoozes = acts.Where(a => a.Kind == "snooze").ToList();
+            if (pendingSnoozes.Count > 0)
+            {
+                foreach (var sn in pendingSnoozes)
+                {
+                    var localUntil = sn.CreatedAt.AddMinutes(Math.Max(1, sn.Minutes));
+                    if (localUntil > now) continue;
+                    var localKey = $"localsnooze:{item.InstanceId}:{localUntil:yyyyMMddHHmm}";
+                    if (_state.Fired.Contains(localKey)) continue;
+                    _state.Fired.Add(localKey);
+                    due.Add((item, 0, false));
+                    _ = ReportRemindedAsync(item.InstanceId, "snooze");
+                }
+                continue; // 离线推迟生效前不跑旧的提前量/催促
+            }
             // 今天不再提醒：这条今天不弹
             if (item.MuteUntil is DateTimeOffset mute && mute > now) continue;
             // 被推迟过的：推迟时刻再响一次（用户主动要的，不占提醒额度）

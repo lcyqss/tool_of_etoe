@@ -38,11 +38,21 @@ public class EtFireReceiver extends BroadcastReceiver {
         final Context app = context.getApplicationContext();
         new Thread(() -> {
             try {
+                // 静默结束汇总：不受当前静默拦截（会自己检查静默是否已结束）
+                if ("mute_end".equals(kind)) {
+                    showMuteEnd(app);
+                    return;
+                }
+                long nowMs = System.currentTimeMillis();
+                // 全局静默期间一条都不响
+                if (EtStore.muteUntil(app) > nowMs) return;
                 // 早间汇总 / 晚间复盘：到点读本地缓存的实例快照生成文案
                 if ("digest_morning".equals(kind) || "digest_evening".equals(kind)) {
                     showDigest(app, kind);
                     return;
                 }
+                // 离线队列里还有这条的待补交操作：旧的本地提醒先别响
+                if (instanceId > 0 && EtPendingActions.blocksFire(app, instanceId, nowMs)) return;
                 // 状态核对：完成/跳过/已被推迟/今天不再，都不应该再弹
                 if (instanceId > 0 && !stillWorthFiring(app, instanceId)) return;
                 showIt(app, instanceId, title, body, last, canSnooze, kind);
@@ -63,6 +73,29 @@ public class EtFireReceiver extends BroadcastReceiver {
             return true;
         } catch (Exception e) {
             return true;
+        }
+    }
+
+    /** 静默结束时给一条汇总，不逐条补发夜间错过的提醒 */
+    private static void showMuteEnd(Context context) {
+        try {
+            long nowMs = System.currentTimeMillis();
+            if (EtStore.muteUntil(context) > nowMs) return; // 静默被延长或还没结束
+            String raw = EtStore.today(context);
+            if (raw == null || raw.isEmpty()) return;
+            JSONObject root = new JSONObject(raw);
+            JSONArray items = root.optJSONArray("items");
+            if (items == null) return;
+            String today = new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date());
+            int count = 0;
+            for (int i = 0; i < items.length(); i++) {
+                JSONObject it = items.optJSONObject(i);
+                if (it == null) continue;
+                if ("pending".equals(it.optString("status", "")) && today.equals(it.optString("dueDate", ""))) count++;
+            }
+            if (count == 0) return;
+            EtNotify.showDigest(context, EtScheduler.MUTE_END_ID, "静默结束", "今天还有 " + count + " 件待办");
+        } catch (Exception ignored) {
         }
     }
 

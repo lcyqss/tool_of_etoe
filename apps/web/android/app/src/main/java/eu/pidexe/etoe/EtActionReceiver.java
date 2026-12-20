@@ -5,6 +5,8 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 
+import org.json.JSONObject;
+
 /** 通知上的「完成 / N 分钟后 / 今天不再」，直接打接口再重排，不需要打开 App */
 public class EtActionReceiver extends BroadcastReceiver {
     public static final String ACTION_DONE = "eu.pidexe.etoe.action.DONE";
@@ -43,18 +45,36 @@ public class EtActionReceiver extends BroadcastReceiver {
             () -> {
                 try {
                     if (instanceId > 0) {
+                        String kind = null;
+                        int minutes = 0;
+                        String dueDate = "";
                         if (ACTION_DONE.equals(action)) {
-                            EtApi.post(app, "/instances/" + instanceId + "/done", "{\"by\":\"android\",\"via\":\"notification\"}");
+                            kind = "done";
                         } else if (ACTION_SNOOZE.equals(action)) {
-                            int minutes = EtStore.snoozeMinutes(app);
-                            EtApi.post(app, "/instances/" + instanceId + "/snooze", "{\"minutes\":" + minutes + ",\"via\":\"notification\"}");
+                            kind = "snooze";
+                            minutes = Math.max(1, EtStore.snoozeMinutes(app));
                         } else if (ACTION_MUTE.equals(action)) {
-                            EtApi.post(app, "/instances/" + instanceId + "/mute", "{\"via\":\"notification\"}");
+                            kind = "mute";
                         } else if (ACTION_TOMORROW.equals(action)) {
+                            kind = "tomorrow";
                             java.util.Calendar cal = java.util.Calendar.getInstance();
                             cal.add(java.util.Calendar.DAY_OF_MONTH, 1);
-                            String next = new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(cal.getTime());
-                            EtApi.patch(app, "/instances/" + instanceId, "{\"dueDate\":\"" + next + "\"}");
+                            dueDate = new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(cal.getTime());
+                        }
+                        if (kind != null) {
+                            JSONObject act = EtPendingActions.build(kind, instanceId, minutes, dueDate);
+                            try {
+                                EtPendingActions.execute(app, act);
+                            } catch (Exception e) {
+                                // 没网也不丢：入队，下次同步自动补交；离线推迟顺手补本地闹钟
+                                if (!EtPendingActions.isPermanentFailure(e)) {
+                                    EtPendingActions.enqueue(app, act);
+                                    if ("snooze".equals(kind)) {
+                                        EtScheduler.scheduleLocalSnooze(app, instanceId, minutes);
+                                    }
+                                }
+                                EtStore.markSync(app, false, e.getMessage());
+                            }
                         }
                     }
                     EtScheduler.sync(app);

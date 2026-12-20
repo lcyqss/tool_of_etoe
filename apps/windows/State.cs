@@ -79,6 +79,10 @@ public sealed class PlanClient
     [JsonPropertyName("quietHours")]
     public QuietHours? QuietHours { get; set; }
 
+    /// <summary>全局静默截止时刻（所有设备期间不响提醒）</summary>
+    [JsonPropertyName("muteUntil")]
+    public DateTimeOffset? MuteUntil { get; set; }
+
     /// <summary>早间汇总：客户端本地生成通知</summary>
     [JsonPropertyName("digestMorning")]
     public DigestRule? DigestMorning { get; set; }

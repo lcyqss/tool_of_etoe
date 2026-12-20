@@ -1205,6 +1205,20 @@ function SettingsView() {
     return () => window.clearTimeout(t);
   }, [settingsSavedAt]);
 
+  const muteUntilMs = state.settings.muteUntil ? new Date(state.settings.muteUntil).getTime() : 0;
+  function setMute(when: number | "morning" | null) {
+    if (when === null) {
+      updateSettings({ muteUntil: null });
+    } else if (when === "morning") {
+      const d = new Date();
+      d.setHours(8, 0, 0, 0);
+      if (d.getTime() <= Date.now()) d.setDate(d.getDate() + 1);
+      updateSettings({ muteUntil: d.toISOString() });
+    } else {
+      updateSettings({ muteUntil: new Date(Date.now() + when * 60_000).toISOString() });
+    }
+  }
+
   /** 下载地址跟随当前服务器：浏览器用同源，App 里用登录时填的服务器 */
   function downloadUrl(file: string): string {
     const base = getBase() || window.location.origin;
@@ -1339,6 +1353,36 @@ function SettingsView() {
             />
             <span>开启</span>
           </label>
+        </div>
+
+        <div className="setting-row">
+          <div>
+            <div className="setting-title">静默模式</div>
+            <div className="hint">
+              {muteUntilMs > Date.now()
+                ? `静默中，至 ${new Date(muteUntilMs).toLocaleString("zh-CN", { hour12: false, month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}；期间所有设备的提醒与汇总都不响`
+                : "全局静默一段时间（会议 / 午休）：期间所有设备的提醒都不响，解除后发一条汇总"}
+            </div>
+          </div>
+          <div className="chips">
+            {muteUntilMs > Date.now() ? (
+              <button className="chip on" onClick={() => updateSettings({ muteUntil: null })}>
+                取消静默
+              </button>
+            ) : (
+              <>
+                <button className="chip" onClick={() => setMute(30)}>
+                  30 分钟
+                </button>
+                <button className="chip" onClick={() => setMute(60)}>
+                  1 小时
+                </button>
+                <button className="chip" onClick={() => setMute("morning")}>
+                  到明早
+                </button>
+              </>
+            )}
+          </div>
         </div>
 
         <div className="setting-row">

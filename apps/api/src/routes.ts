@@ -1542,6 +1542,8 @@ export async function registerRoutes(app: FastifyInstance) {
         // 早间汇总 / 晚间复盘：客户端按这两个开关在本地生成通知
         digestMorning: settings.digestMorning,
         digestEvening: settings.digestEvening,
+        // 全局静默（专题模式）截止时刻；客户端期间跳过所有提醒，解除后发一条汇总
+        muteUntil: settings.muteUntil ?? null,
       },
       serverTime: nowIso(),
       generatedAt: nowIso(),

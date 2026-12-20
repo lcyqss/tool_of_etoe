@@ -26,11 +26,18 @@ public final class EtScheduler {
     /** 早间汇总 / 晚间复盘的通知 id & PendingIntent requestCode（大于任务通知取值范围，避免冲突） */
     public static final int DIGEST_MORNING_ID = 2_000_100_001;
     public static final int DIGEST_EVENING_ID = 2_000_100_002;
+    /** 静默结束汇总通知 */
+    public static final int MUTE_END_ID = 2_000_100_003;
 
     private EtScheduler() {}
 
     /** 拉一次 /plan 并重排；失败抛出，由调用方决定怎么提示 */
     public static int sync(Context c) throws Exception {
+        // 先把离线时点过的通知操作补交，再拉最新计划
+        try {
+            EtPendingActions.flush(c);
+        } catch (Exception ignored) {
+        }
         String json = EtApi.get(c, "/plan");
         EtStore.savePlan(c, json);
         int n = scheduleFromJson(c, json);
@@ -82,6 +89,12 @@ public final class EtScheduler {
             // 通知上「N 分钟后」的 N，跟着服务端设置走
             int snooze = client.optInt("snoozeMinutes", 0);
             if (snooze > 0) EtStore.saveSnoozeMinutes(c, snooze);
+            // 全局静默截止时刻
+            if (client.has("muteUntil") && !client.isNull("muteUntil")) {
+                EtStore.saveMuteUntil(c, parseIso(client.optString("muteUntil", "")));
+            } else {
+                EtStore.saveMuteUntil(c, 0L);
+            }
         } catch (Exception ignored) {
             // 解析失败就保持原样
         }
@@ -153,6 +166,20 @@ public final class EtScheduler {
                         DIGEST_MORNING_ID, "digest_morning", "07:30", ids, now);
                 count += scheduleDigest(c, am, client.optJSONObject("digestEvening"),
                         DIGEST_EVENING_ID, "digest_evening", "21:30", ids, now);
+            }
+        } catch (Exception ignored) {
+        }
+
+        // 静默结束汇总：静默截止时刻排一个闹钟，到点发「静默结束，今天还有 N 件待办」
+        try {
+            JSONObject muteClient = new JSONObject(json).optJSONObject("client");
+            if (muteClient != null && muteClient.has("muteUntil") && !muteClient.isNull("muteUntil")) {
+                long until = parseIso(muteClient.optString("muteUntil", ""));
+                if (until > now) {
+                    scheduleOne(am, c, MUTE_END_ID, until, 0, "", "", false, "mute_end", false);
+                    ids.add(String.valueOf(MUTE_END_ID));
+                    count++;
+                }
             }
         } catch (Exception ignored) {
         }
@@ -256,6 +283,37 @@ public final class EtScheduler {
         cal.set(java.util.Calendar.MILLISECOND, 0);
         return cal.getTimeInMillis();
     }
+    /** 离线点了「推迟」时本地先补一个闹钟，等联网后再由服务端计划接管 */
+    public static void scheduleLocalSnooze(Context c, long instanceId, int minutes) {
+        try {
+            AlarmManager am = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
+            if (am == null) return;
+            String title = "提醒";
+            String raw = EtStore.today(c);
+            if (raw != null && !raw.isEmpty()) {
+                JSONObject root = new JSONObject(raw);
+                JSONArray items = root.optJSONArray("items");
+                if (items != null) {
+                    for (int i = 0; i < items.length(); i++) {
+                        JSONObject it = items.optJSONObject(i);
+                        if (it != null && it.optLong("id", 0) == instanceId) {
+                            String t = it.optString("title", "");
+                            if (!t.isEmpty()) title = t;
+                            break;
+                        }
+                    }
+                }
+            }
+            long at = System.currentTimeMillis() + Math.max(1, minutes) * 60_000L;
+            int id = notificationId(instanceId, SNOOZE_SLOT);
+            Set<String> ids = EtStore.alarmIds(c);
+            ids.add(String.valueOf(id));
+            EtStore.saveAlarmIds(c, ids);
+            scheduleOne(am, c, id, at, instanceId, title, "推迟后的提醒", false, "snooze", true);
+        } catch (Exception ignored) {
+        }
+    }
+
     /** 排下一次汇总闹钟（今天还没到点就排今天，已过点则排明天）；返回排程数量 */
     private static int scheduleDigest(
         Context c, AlarmManager am, JSONObject rule, int id, String kind, String defaultTime,

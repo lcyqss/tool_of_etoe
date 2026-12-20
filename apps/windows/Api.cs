@@ -8,6 +8,12 @@ using System.Threading.Tasks;
 
 namespace EtEToe;
 
+public sealed class ApiException : Exception
+{
+    public int StatusCode { get; }
+    public ApiException(string message, int statusCode) : base(message) => StatusCode = statusCode;
+}
+
 public sealed class Api
 {
     private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(20) };
@@ -143,7 +149,7 @@ public sealed class Api
         if (!resp.IsSuccessStatusCode)
         {
             var text = await resp.Content.ReadAsStringAsync(ct);
-            throw new Exception(ErrorMessage(text) ?? $"HTTP {(int)resp.StatusCode}");
+            throw new ApiException(ErrorMessage(text) ?? $"HTTP {(int)resp.StatusCode}", (int)resp.StatusCode);
         }
     }
 

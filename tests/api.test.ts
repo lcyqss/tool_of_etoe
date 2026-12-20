@@ -293,6 +293,13 @@ test("设置白名单校验、立即生效与按用户隔离的 planVersion", as
   assert.equal(planRes.status, 200);
   assert.deepEqual(planRes.data.client.digestMorning, { enabled: false, time: "08:05" });
   assert.deepEqual(planRes.data.client.digestEvening, { enabled: true, time: "22:10" });
+
+  // 全局静默截止时刻随 /plan 下发；设为 null 表示取消
+  const muteUntil = "2026-12-31T12:00:00.000Z";
+  assert.equal((await admin.patch("/settings", { muteUntil })).status, 200);
+  assert.equal((await admin.get("/plan")).data.client.muteUntil, muteUntil);
+  assert.equal((await admin.patch("/settings", { muteUntil: null })).status, 200);
+  assert.equal((await admin.get("/plan")).data.client.muteUntil, null);
 });
 
 test("任务校验、kind/rrule 一致性与乐观锁", async () => {

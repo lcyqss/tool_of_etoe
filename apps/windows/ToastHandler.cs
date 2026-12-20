@@ -32,20 +32,20 @@ public static class ToastHandler
                     // 取不到就算了
                 }
 
-                if (action == "done")
-                    await api.PostAsync(state.Server, state.Token, $"/instances/{id}/done", "{\"by\":\"windows\",\"via\":\"notification\"}");
-                else if (action == "snooze")
-                    await api.PostAsync(state.Server, state.Token, $"/instances/{id}/snooze",
-                        $"{{\"minutes\":{Math.Max(1, state.SnoozeMinutes)},\"via\":\"notification\"}}");
-                else if (action == "mute")
-                    // 今天不再提醒：任务还在，只是今天不弹
-                    await api.PostAsync(state.Server, state.Token, $"/instances/{id}/mute", "{\"via\":\"notification\"}");
-                else if (action == "tomorrow")
+                PendingAction? pending = action switch
                 {
-                    // 最后一次提醒后不再提供"10 分钟后"，直接顺延到明天
-                    var tomorrow = DateTime.Today.AddDays(1).ToString("yyyy-MM-dd");
-                    await api.PatchAsync(state.Server, state.Token, $"/instances/{id}", $"{{\"dueDate\":\"{tomorrow}\"}}");
-                }
+                    "done" => new PendingAction { Kind = "done", InstanceId = id },
+                    "snooze" => new PendingAction { Kind = "snooze", InstanceId = id, Minutes = Math.Max(1, state.SnoozeMinutes) },
+                    "mute" => new PendingAction { Kind = "mute", InstanceId = id },
+                    "tomorrow" => new PendingAction
+                    {
+                        Kind = "tomorrow",
+                        InstanceId = id,
+                        DueDate = DateTime.Today.AddDays(1).ToString("yyyy-MM-dd"),
+                    },
+                    _ => null,
+                };
+                if (pending != null) await PendingActions.RunOrQueueAsync(api, state, pending);
             }
             else if (action == "open")
             {

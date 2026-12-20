@@ -148,6 +148,15 @@ public final class EtStore {
         if (minutes >= 1 && minutes <= 1440) prefs(c).edit().putInt("snooze_minutes", minutes).apply();
     }
 
+    /** 全局静默截止时刻（毫秒）：期间所有提醒/汇总都不响 */
+    public static long muteUntil(Context c) {
+        return prefs(c).getLong("mute_until", 0L);
+    }
+
+    public static void saveMuteUntil(Context c, long ms) {
+        prefs(c).edit().putLong("mute_until", Math.max(0L, ms)).apply();
+    }
+
     /** 免打扰：存成 "1|23:00|07:30"（启用|开始|结束），和网页设置同源 */
     public static void saveQuiet(Context c, boolean enabled, String from, String to) {
         prefs(c).edit().putString("quiet", (enabled ? "1" : "0") + "|" + from + "|" + to).apply();
