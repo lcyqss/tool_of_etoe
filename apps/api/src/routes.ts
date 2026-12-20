@@ -16,7 +16,7 @@ import {
 import { hashPassword, hashToken, newToken, verifyPassword } from "./auth.ts";
 import { materialize, rezonePendingInstances } from "./materialize.ts";
 import { validateRrule, type Rrule } from "./recurrence.ts";
-import { addDays, localDate, localTime, nowIso, zonedToUtc } from "./time.ts";
+import { addDays, diffDays, localDate, localTime, nowIso, zonedToUtc } from "./time.ts";
 import { addClient, addStream, clientCount, clientCounts } from "./realtime.ts";
 import { backupInfo } from "./backupInfo.ts";
 import { generateRecoveryCodes, generateTotpSecret, normalizeRecoveryCode, otpauthUri, verifyTotp } from "./totp.ts";
@@ -947,6 +947,33 @@ export async function registerRoutes(app: FastifyInstance) {
       )
       .all(user.id, from, to, from, staleFloor) as unknown as JoinedInstance[];
     return { today, planVersion: planVersion(user.id), items: rows.map(instanceOut) };
+  });
+
+  // 日历视图按任意区间取实例；额外带上所有「被顺延/改期过且仍待办」的实例，
+  // 客户端据此知道某天的那次发生已经挪走，不会再按循环规则补出幽灵项。
+  app.get("/api/v1/calendar", async (req) => {
+    const user = requireUser(req);
+    const q = req.query as Record<string, string | undefined>;
+    const from = dateStr(q.from, "from");
+    const to = dateStr(q.to, "to");
+    const span = diffDays(from, to);
+    if (span < 0 || span > 62) throw bad("日历范围要在 0–62 天内", "from");
+    const today = localDate(user.timezone);
+    materialize(user);
+    const rows = db
+      .prepare(
+        `SELECT i.*, t.title AS task_title, t.kind AS kind, t.rrule AS rrule, t.remind_max AS remind_max,
+                p.id AS project_id, p.name AS project_name, p.color AS project_color
+           FROM task_instance i
+           JOIN task t ON t.id = i.task_id
+           LEFT JOIN project p ON p.id = t.project_id
+          WHERE i.user_id = ?
+            AND (i.due_date BETWEEN ? AND ?
+                 OR (i.status = 'pending' AND i.moved_from IS NOT NULL))
+          ORDER BY i.due_date, i.due_at`,
+      )
+      .all(user.id, from, to) as unknown as JoinedInstance[];
+    return { from, to, today, planVersion: planVersion(user.id), items: rows.map(instanceOut) };
   });
 
   // 批量处理：逾期堆了一屏时，一条条点要发几十个请求

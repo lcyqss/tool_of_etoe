@@ -742,7 +742,26 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const reschedule = useCallback(
     (id: number, dueDate: string, dueAt?: string) => {
       const body = dueAt ? { dueDate, dueAt } : { dueDate };
-      patchLocal(id, dueAt ? { dueDate, dueAt, isOverridden: true } : { dueDate, isOverridden: true });
+      setState((s) => ({
+        ...s,
+        instances: s.instances.map((i) => {
+          if (i.id !== id) return i;
+          const moved = dueDate !== i.dueDate;
+          const movedFrom =
+            moved && !(i.movedFrom ?? []).includes(i.dueDate)
+              ? [...(i.movedFrom ?? []), i.dueDate]
+              : (i.movedFrom ?? []);
+          return {
+            ...i,
+            dueDate,
+            ...(dueAt ? { dueAt } : {}),
+            isOverridden: true,
+            movedFrom,
+            // 和服务器一致：改期会清掉旧的推迟/静音/催促状态
+            ...(moved ? { snoozeUntil: null, snoozeCount: 0, muteUntil: null, promptedAt: null } : {}),
+          };
+        }),
+      }));
       api
         .patchInstance(id, body)
         .then(() => {
@@ -759,7 +778,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           void reload();
         });
     },
-    [patchLocal, notify, reload, queueOp],
+    [notify, reload, queueOp],
   );
 
   const setTaskPaused = useCallback(

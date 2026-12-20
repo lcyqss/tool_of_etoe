@@ -481,6 +481,10 @@ export const api = {
     request<{ today: string; planVersion: number; items: ApiInstance[] }>(
       `/instances?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
     ),
+  calendarRange: (from: string, to: string) =>
+    request<{ from: string; to: string; today: string; planVersion: number; items: ApiInstance[] }>(
+      `/calendar?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
+    ),
   /** 服务端全量 JSON 导出（含窗口外的历史记录），带鉴权 */
   exportJson: () => request<unknown>("/export.json"),
   /** 导入：replace 覆盖当前账号全部数据（需输入用户名确认）；merge 合并追加（同名项目归并，不覆盖设置） */

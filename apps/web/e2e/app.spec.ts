@@ -51,6 +51,33 @@ test("核心日常流程：初始化 → 快记 → 单次改期 → 完成 → 
   await todayRow.locator("button.circle").click();
   await expect(todayRow).toHaveClass(/is-done/);
 
+  // 5.1 日历视图：月/周切换、拖拽待办到另一天完成单次改期
+  const dateKeys = await page.evaluate(() => {
+    const fmt = (d: Date) =>
+      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    const now = new Date();
+    const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+    return { today: fmt(now), tomorrow: fmt(tomorrow) };
+  });
+  await page.locator(".sidebar .nav", { hasText: "日历" }).click();
+  await expect(page.locator(".cal-grid")).toBeVisible();
+  await page.locator(".cal-mode button", { hasText: "周" }).click();
+  await expect(page.locator(".cal-grid-week")).toBeVisible();
+  const calChip = page.locator('.cal-item:has-text("收件箱速记测试")');
+  await expect(calChip).toBeVisible();
+  await calChip.dragTo(page.locator(`.cal-cell[data-date="${dateKeys.tomorrow}"]`));
+  await expect(
+    page.locator(`.cal-cell[data-date="${dateKeys.tomorrow}"] .cal-item`, { hasText: "收件箱速记测试" }),
+  ).toBeVisible();
+  // 通过「⋯」打开精确改期弹窗，再取消回到日历
+  await page
+    .locator(`.cal-cell[data-date="${dateKeys.tomorrow}"] .cal-item`, { hasText: "收件箱速记测试" })
+    .locator("button.cal-more")
+    .click();
+  await expect(page.getByRole("heading", { name: "仅改这一次" })).toBeVisible();
+  await page.getByRole("button", { name: "取消" }).click();
+  await expect(page.getByRole("heading", { name: "仅改这一次" })).toBeHidden();
+
   // 6. 全局搜索命令面板（Ctrl+P）
   await page.keyboard.press("Control+P");
   await expect(page.locator(".palette")).toBeVisible();

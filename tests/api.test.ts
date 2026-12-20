@@ -393,6 +393,54 @@ test("时区策略：切换 IANA 时区、重排待办墙钟时间并保留历�
   assert.equal((await c.get("/auth/me")).data.user.timezone, "America/Los_Angeles");
 });
 
+test("日历区间查询：返回区间实例与被改期离开的待办，校验范围", async () => {
+  // 复用上一个时区用例创建的用户，避免超过默认 5 人上限
+  const c = new Client();
+  assert.equal((await c.post("/auth/login", { username: "tzuser", password: "password123" })).status, 200);
+  const boot = await bootstrap(c);
+  const today = boot.today as string;
+  const tomorrow = addDays(today, 1);
+  const to = addDays(today, 10);
+  const task = await createTask(c, {
+    title: "日历任务",
+    kind: "recurring",
+    startDate: today,
+    dueTime: "08:30",
+    rrule: { type: "daily", interval: 1 },
+  });
+  const todayInst = await findInstance(c, task.id);
+  assert.equal((await c.post(`/instances/${todayInst.id}/done`, { by: "web" })).status, 200);
+
+  const res = await c.get(`/calendar?from=${today}&to=${to}`);
+  assert.equal(res.status, 200, res.text);
+  assert.equal(res.data.from, today);
+  assert.equal(res.data.to, to);
+  assert.equal(res.data.today, today);
+  assert.ok(res.data.items.some((i: any) => i.taskId === task.id && i.dueDate === today && i.status === "done"));
+
+  // 校验范围与未登录
+  assert.equal((await c.get(`/calendar?from=${today}`)).status, 400);
+  assert.equal((await c.get(`/calendar?from=${today}&to=${addDays(today, -1)}`)).status, 400);
+  assert.equal((await c.get(`/calendar?from=${today}&to=${addDays(today, 63)}`)).status, 400);
+  assert.equal((await new Client().get(`/calendar?from=${today}&to=${to}`)).status, 401);
+
+  // 把明天那次挪到区间外（仍待办）：接口仍要带回来，客户端据此知道明天那次已经挪走
+  const pendingBoot = await bootstrap(c);
+  const pending = pendingBoot.instances.items.find(
+    (i: any) => i.taskId === task.id && i.dueDate === tomorrow,
+  );
+  assert.ok(pending, "应存在明天的待办实例");
+  const movedTo = addDays(today, 20);
+  const patch = await c.patch(`/instances/${pending.id}`, { dueDate: movedTo });
+  assert.equal(patch.status, 200, patch.text);
+  const after = await c.get(`/calendar?from=${today}&to=${to}`);
+  assert.equal(after.status, 200);
+  const moved = after.data.items.find((i: any) => i.id === pending.id);
+  assert.ok(moved, "被改期离开区间的待办实例也应返回");
+  assert.equal(moved.dueDate, movedTo);
+  assert.ok(moved.movedFrom.includes(tomorrow));
+});
+
 test("任务校验、kind/rrule 一致性与乐观锁", async () => {
   const today = (await bootstrap(admin)).today as string;
 

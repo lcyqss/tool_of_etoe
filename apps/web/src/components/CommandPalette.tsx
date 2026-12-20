@@ -4,7 +4,7 @@ import { api, taskFromApi, type ApiTask } from "../lib/api";
 import { dateLabel } from "../lib/date";
 import { Search } from "./Icons";
 
-export type PaletteNavKind = "today" | "upcoming" | "inbox" | "history" | "archive" | "stats" | "settings";
+export type PaletteNavKind = "today" | "calendar" | "upcoming" | "inbox" | "history" | "archive" | "stats" | "settings";
 
 interface PaletteAction {
   key: string;
@@ -29,6 +29,7 @@ interface SearchInstance {
 
 const NAV_ITEMS: { label: string; kind: PaletteNavKind }[] = [
   { label: "前往今日", kind: "today" },
+  { label: "日历", kind: "calendar" },
   { label: "接下来 7 天", kind: "upcoming" },
   { label: "收件箱", kind: "inbox" },
   { label: "回顾", kind: "history" },

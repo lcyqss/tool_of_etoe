@@ -9,12 +9,13 @@ import { CommandPalette } from "./components/CommandPalette";
 import { QuickAdd } from "./components/QuickAdd";
 import { NotifyPreview } from "./components/NotifyPreview";
 import { Toast } from "./components/Toast";
-import { Calendar, Chart, Chevron, Clock, Gear, History as HistoryIcon, Inbox, Menu, Plus, Search, Users, X, Zap } from "./components/Icons";
+import { Calendar, CalendarDays, Chart, Chevron, Clock, Gear, History as HistoryIcon, Inbox, Menu, Plus, Search, Users, X, Zap } from "./components/Icons";
 import { Logo } from "./components/Logo";
 import { AuthScreen, BootScreen, ErrorScreen } from "./components/Auth";
 import { NativePanel } from "./components/NativePanel";
 import { AdminView } from "./components/AdminView";
 import { StatsView } from "./components/StatsView";
+import { CalendarView } from "./components/CalendarView";
 import { ProjectDialog } from "./components/ProjectDialog";
 import { isNative } from "./native";
 import { bucketToday, nextOccurrence, remindLabel, repeatLabel } from "./lib/recurrence";
@@ -24,6 +25,7 @@ import { parseQuickAdd } from "./lib/quickparse";
 
 type View =
   | { kind: "today" }
+  | { kind: "calendar" }
   | { kind: "upcoming" }
   | { kind: "inbox" }
   | { kind: "project"; id: number }
@@ -175,9 +177,11 @@ function Shell() {
   const title =
     view.kind === "today"
       ? "今日"
-      : view.kind === "upcoming"
-        ? "接下来 7 天"
-        : view.kind === "inbox"
+      : view.kind === "calendar"
+        ? "日历"
+        : view.kind === "upcoming"
+          ? "接下来 7 天"
+          : view.kind === "inbox"
         ? "收件箱"
         : view.kind === "project"
           ? state.projects.find((p) => p.id === view.id)?.name ?? "项目"
@@ -246,6 +250,9 @@ function Shell() {
         <div className="content">
           {view.kind === "today" && (
             <TodayView onOpen={setEditing} onOpenInstance={setEditingInst} query="" />
+          )}
+          {view.kind === "calendar" && (
+            <CalendarView onOpen={setEditing} onOpenInstance={setEditingInst} />
           )}
           {view.kind === "upcoming" && (
             <UpcomingView onOpen={setEditing} onOpenInstance={setEditingInst} query="" />
@@ -386,6 +393,10 @@ function Sidebar({
           <Calendar size={16} />
           今日
           {todayCount > 0 && <span className="count">{todayCount}</span>}
+        </button>
+        <button className={`nav${view.kind === "calendar" ? " on" : ""}`} onClick={() => setView({ kind: "calendar" })}>
+          <CalendarDays size={16} />
+          日历
         </button>
         <button className={`nav${view.kind === "upcoming" ? " on" : ""}`} onClick={() => setView({ kind: "upcoming" })}>
           <Clock size={16} />
