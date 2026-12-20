@@ -459,11 +459,15 @@ export const api = {
     ),
   /** 服务端全量 JSON 导出（含窗口外的历史记录），带鉴权 */
   exportJson: () => request<unknown>("/export.json"),
-  /** 导入恢复：覆盖当前账号的项目/任务/实例/设置，需输入用户名确认 */
-  importData: (confirm: string, data: unknown) =>
-    request<{ ok: true; imported: { projects: number; tasks: number; instances: number } }>("/import", {
+  /** 导入：replace 覆盖当前账号全部数据（需输入用户名确认）；merge 合并追加（同名项目归并，不覆盖设置） */
+  importData: (mode: "replace" | "merge", confirm: string, data: unknown) =>
+    request<{
+      ok: true;
+      mode: "replace" | "merge";
+      imported: { projects: number; tasks: number; instances: number };
+    }>("/import", {
       method: "POST",
-      body: JSON.stringify({ confirm, data }),
+      body: JSON.stringify({ mode, confirm, data }),
     }),
   /** 日历订阅文本，带鉴权（App 内没有 Cookie 必须走 Bearer） */
   exportIcs: () => requestText("/export.ics"),

@@ -15,10 +15,11 @@ export const db = new DatabaseSync(file);
 db.exec(schema);
 
 /**
- * 老库补列。schema.sql 用的是 CREATE TABLE IF NOT EXISTS，
- * 对已存在的表不会加字段，所以增量迁移只能写在这里。
+ * 版本化数据库迁移。
+ * schema.sql 只负责建表（CREATE TABLE IF NOT EXISTS）；老库补列、索引、触发器/虚拟表等都登记在这里，
+ * 每个版本只执行一次并记入 schema_migration，后续升级按版本顺序追加即可。
  */
-function migrate(): void {
+function baselineLegacyFixes(): void {
   const cols = db.prepare("PRAGMA table_info(user)").all() as unknown as { name: string }[];
   const has = (name: string) => cols.some((c) => c.name === name);
 
@@ -53,7 +54,61 @@ function migrate(): void {
   }
 }
 
-migrate();
+/** 任务全文索引：FTS5 trigram 支持中文子串匹配，触发器保持与 task 表同步 */
+function initTaskFts(): void {
+  db.exec(`
+    CREATE VIRTUAL TABLE IF NOT EXISTS task_fts USING fts5(
+      title, notes, tags, tokenize='trigram'
+    );
+    CREATE TRIGGER IF NOT EXISTS task_fts_ai AFTER INSERT ON task BEGIN
+      INSERT INTO task_fts(rowid, title, notes, tags)
+      VALUES (new.id, new.title, COALESCE(new.notes, ''), new.tags);
+    END;
+    CREATE TRIGGER IF NOT EXISTS task_fts_ad AFTER DELETE ON task BEGIN
+      DELETE FROM task_fts WHERE rowid = old.id;
+    END;
+    CREATE TRIGGER IF NOT EXISTS task_fts_au AFTER UPDATE OF title, notes, tags ON task BEGIN
+      DELETE FROM task_fts WHERE rowid = old.id;
+      INSERT INTO task_fts(rowid, title, notes, tags)
+      VALUES (new.id, new.title, COALESCE(new.notes, ''), new.tags);
+    END;
+  `);
+  // 迁移前已有的任务补建索引
+  db.exec(`
+    INSERT INTO task_fts(rowid, title, notes, tags)
+    SELECT t.id, t.title, COALESCE(t.notes, ''), t.tags
+      FROM task t
+     WHERE NOT EXISTS (SELECT 1 FROM task_fts f WHERE f.rowid = t.id);
+  `);
+}
+
+function runMigrations(): void {
+  db.exec("CREATE TABLE IF NOT EXISTS schema_migration (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)");
+  const appliedRows = db.prepare("SELECT version FROM schema_migration").all() as unknown as { version: number }[];
+  const applied = new Set(appliedRows.map((r) => r.version));
+  const migrations: { version: number; name: string; up: () => void }[] = [
+    { version: 1, name: "baseline-legacy-fixes", up: baselineLegacyFixes },
+    { version: 2, name: "task-fts5", up: initTaskFts },
+  ];
+  for (const m of migrations) {
+    if (applied.has(m.version)) continue;
+    db.exec("BEGIN");
+    try {
+      m.up();
+      db.prepare("INSERT INTO schema_migration(version, name, applied_at) VALUES(?, ?, ?)").run(
+        m.version,
+        m.name,
+        new Date().toISOString(),
+      );
+      db.exec("COMMIT");
+    } catch (err) {
+      db.exec("ROLLBACK");
+      throw err;
+    }
+  }
+}
+
+runMigrations();
 
 export interface UserRow {
   id: number;

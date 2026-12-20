@@ -637,6 +637,7 @@ test("JSON 导入恢复：覆盖当前账号数据并校验确认文字", async 
   assert.equal((await u.post(`/instances/${inst.id}/done`, { by: "web" })).status, 200);
   const exported = await u.get("/export.json");
   assert.equal(exported.status, 200);
+  assert.equal(exported.data.schemaVersion, 2);
 
   // 清空后再导入，数据应完整恢复
   assert.equal((await u.post("/me/clear", { scope: "tasks", confirm: "importer" })).status, 200);
@@ -663,6 +664,20 @@ test("JSON 导入恢复：覆盖当前账号数据并校验确认文字", async 
   const restored = after.instances.items.find((i: any) => i.taskId === after.tasks[0].id);
   assert.equal(restored?.status, "done");
   assert.equal((await new Client().post("/import", { confirm: "importer", data: exported.data })).status, 401);
+
+  // 合并导入：保留现有数据，同名项目归并，不改设置
+  assert.equal((await u.patch("/settings", { overduePromptDays: 5 })).status, 200);
+  const merged = await u.post("/import", { mode: "merge", data: exported.data });
+  assert.equal(merged.status, 200, merged.text);
+  assert.equal(merged.data.mode, "merge");
+  assert.equal(merged.data.imported.projects, 0);
+  assert.equal(merged.data.imported.tasks, 1);
+  assert.equal(merged.data.imported.instances, 1);
+  const afterMerge = await bootstrap(u);
+  assert.equal(afterMerge.projects.length, 1);
+  assert.equal(afterMerge.tasks.length, 2);
+  assert.equal((await u.get("/settings")).data.overduePromptDays, 5);
+  assert.equal((await u.post("/import", { mode: "weird", data: exported.data })).status, 400);
 });
 
 test("TOTP 两步验证：开启、登录校验、动态码登录与关闭", async () => {

@@ -2092,20 +2092,21 @@ function SettingsView() {
 
 function ImportDialog({ file, onClose }: { file: unknown; onClose: () => void }) {
   const { notify, me, reload } = useStore();
+  const [mode, setMode] = useState<"merge" | "replace">("merge");
   const [typed, setTyped] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const word = me?.username ?? "";
-  const ok = typed.trim() === word;
+  const ok = mode === "merge" || typed.trim() === word;
   const obj = (file ?? {}) as { projects?: unknown[]; tasks?: unknown[]; instances?: unknown[] };
 
   async function submit() {
     setBusy(true);
     setError("");
     try {
-      const r = await api.importData(typed.trim(), file);
+      const r = await api.importData(mode, mode === "replace" ? typed.trim() : "", file);
       notify(
-        `已导入 ${r.imported.projects} 个项目、${r.imported.tasks} 个任务、${r.imported.instances} 条记录`,
+        `${mode === "merge" ? "已合并" : "已导入"} ${r.imported.projects} 个项目、${r.imported.tasks} 个任务、${r.imported.instances} 条记录`,
       );
       await reload();
       onClose();
@@ -2119,25 +2120,41 @@ function ImportDialog({ file, onClose }: { file: unknown; onClose: () => void })
   return (
     <div className="modal-wrap" onMouseDown={onClose}>
       <div className="proj-card" onMouseDown={(e) => e.stopPropagation()}>
-        <h3>从备份导入恢复？</h3>
+        <h3>导入数据</h3>
         <p className="hint">
           文件包含 {obj.projects?.length ?? 0} 个项目、{obj.tasks?.length ?? 0} 个任务、
           {obj.instances?.length ?? 0} 条实例记录。
         </p>
-        <p className="hint">
-          导入会<strong>覆盖当前账号的全部项目、任务、历史记录与设置</strong>，账号、设备与登录状态保留。
-          <strong>不可恢复</strong>，建议先导出当前数据备份。
-        </p>
-        <label className="auth-label">
-          输入用户名 <strong>{word}</strong> 确认
-        </label>
-        <input
-          className="control"
-          autoFocus
-          value={typed}
-          placeholder={word}
-          onChange={(e) => setTyped(e.target.value)}
-        />
+        <div className="seg" style={{ marginBottom: 10 }}>
+          <button className={mode === "merge" ? "on" : ""} onClick={() => setMode("merge")}>
+            合并追加
+          </button>
+          <button className={mode === "replace" ? "on" : ""} onClick={() => setMode("replace")}>
+            覆盖恢复
+          </button>
+        </div>
+        {mode === "merge" ? (
+          <p className="hint">
+            保留当前全部数据，追加导入文件里的任务与历史记录；同名项目会自动归并到已有项目；不覆盖现有设置。
+          </p>
+        ) : (
+          <>
+            <p className="hint">
+              会<strong>覆盖当前账号的全部项目、任务、历史记录与设置</strong>，账号、设备与登录状态保留。
+              <strong>不可恢复</strong>，建议先导出当前数据备份。
+            </p>
+            <label className="auth-label">
+              输入用户名 <strong>{word}</strong> 确认
+            </label>
+            <input
+              className="control"
+              autoFocus
+              value={typed}
+              placeholder={word}
+              onChange={(e) => setTyped(e.target.value)}
+            />
+          </>
+        )}
         {error && <div className="field-error">{error}</div>}
         <div className="proj-foot">
           <span />
@@ -2145,8 +2162,12 @@ function ImportDialog({ file, onClose }: { file: unknown; onClose: () => void })
             <button className="ghost sm" onClick={onClose}>
               取消
             </button>
-            <button className="ghost sm danger" disabled={!ok || busy} onClick={() => void submit()}>
-              确认覆盖导入
+            <button
+              className={`ghost sm${mode === "replace" ? " danger" : ""}`}
+              disabled={!ok || busy}
+              onClick={() => void submit()}
+            >
+              {mode === "merge" ? "确认合并导入" : "确认覆盖导入"}
             </button>
           </div>
         </div>

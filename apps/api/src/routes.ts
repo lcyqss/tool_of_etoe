@@ -1234,18 +1234,42 @@ export async function registerRoutes(app: FastifyInstance) {
     const q = String((req.query as Record<string, unknown>)?.q ?? "").trim().slice(0, 60);
     if (!q) return { q: "", tasks: [], instances: [] };
     const like = `%${q.replace(/[\\%_]/g, "\\$&")}%`;
-    const taskRows = db
-      .prepare(
-        `SELECT t.*, p.name AS project_name
-           FROM task t
-           LEFT JOIN project p ON p.id = t.project_id
-          WHERE t.user_id = ?
-            AND (t.title LIKE ? ESCAPE '\\' OR t.notes LIKE ? ESCAPE '\\'
-                 OR t.tags LIKE ? ESCAPE '\\' OR p.name LIKE ? ESCAPE '\\')
-          ORDER BY (t.status = 'archived'), t.updated_at DESC
-          LIMIT 20`,
-      )
-      .all(user.id, like, like, like, like) as unknown as (TaskRow & { project_name: string | null })[];
+    const likeTaskRows = () =>
+      db
+        .prepare(
+          `SELECT t.*, p.name AS project_name
+             FROM task t
+             LEFT JOIN project p ON p.id = t.project_id
+            WHERE t.user_id = ?
+              AND (t.title LIKE ? ESCAPE '\\' OR t.notes LIKE ? ESCAPE '\\'
+                   OR t.tags LIKE ? ESCAPE '\\' OR p.name LIKE ? ESCAPE '\\')
+            ORDER BY (t.status = 'archived'), t.updated_at DESC
+            LIMIT 20`,
+        )
+        .all(user.id, like, like, like, like) as unknown as (TaskRow & { project_name: string | null })[];
+    let taskRows: (TaskRow & { project_name: string | null })[];
+    if ([...q].length >= 3) {
+      try {
+        const ftsQuery = `"${q.replace(/"/g, '""')}"`;
+        taskRows = db
+          .prepare(
+            `SELECT t.*, p.name AS project_name
+               FROM task t
+               LEFT JOIN project p ON p.id = t.project_id
+              WHERE t.user_id = ?
+                AND (t.id IN (SELECT rowid FROM task_fts WHERE task_fts MATCH ?)
+                     OR p.name LIKE ? ESCAPE '\\')
+              ORDER BY (t.status = 'archived'), t.updated_at DESC
+              LIMIT 20`,
+          )
+          .all(user.id, ftsQuery, like) as unknown as (TaskRow & { project_name: string | null })[];
+      } catch {
+        // 极老 SQLite 不支持 FTS5 trigram 时退回 LIKE
+        taskRows = likeTaskRows();
+      }
+    } else {
+      taskRows = likeTaskRows();
+    }
     const instanceRows = db
       .prepare(
         `SELECT i.id, i.task_id, i.due_date, i.status, i.title_snapshot,
@@ -1452,6 +1476,7 @@ export async function registerRoutes(app: FastifyInstance) {
     const projects = db.prepare("SELECT * FROM project WHERE user_id = ?").all(user.id);
     reply.header("Content-Disposition", 'attachment; filename="etoe-export.json"');
     return {
+      schemaVersion: 2,
       exportedAt: nowIso(),
       user: { username: user.username, timezone: user.timezone },
       projects,
@@ -1466,8 +1491,12 @@ export async function registerRoutes(app: FastifyInstance) {
   app.post("/api/v1/import", async (req) => {
     const user = requireUser(req);
     const body = (req.body ?? {}) as Record<string, unknown>;
+    const mode = body.mode === undefined ? "replace" : body.mode;
+    if (mode !== "replace" && mode !== "merge") {
+      throw bad("导入模式只能是 replace 或 merge", "mode");
+    }
     const confirm = typeof body.confirm === "string" ? body.confirm : "";
-    if (confirm !== user.username) {
+    if (mode === "replace" && confirm !== user.username) {
       throw new ApiError(400, "CONFIRM_MISMATCH", "确认文字不匹配", "confirm");
     }
     const data = body.data;
@@ -1487,12 +1516,22 @@ export async function registerRoutes(app: FastifyInstance) {
     const isoOrNull = (v: unknown) => (typeof v === "string" && v && !Number.isNaN(Date.parse(v)) ? new Date(v).toISOString() : null);
 
     const counts = { projects: 0, tasks: 0, instances: 0 };
+    const merge = mode === "merge";
     db.exec("BEGIN");
     try {
-      db.prepare("DELETE FROM task_instance WHERE user_id = ?").run(user.id);
-      db.prepare("DELETE FROM task WHERE user_id = ?").run(user.id);
-      db.prepare("DELETE FROM project WHERE user_id = ?").run(user.id);
+      if (!merge) {
+        db.prepare("DELETE FROM task_instance WHERE user_id = ?").run(user.id);
+        db.prepare("DELETE FROM task WHERE user_id = ?").run(user.id);
+        db.prepare("DELETE FROM project WHERE user_id = ?").run(user.id);
+      }
 
+      const existingProjects = new Map<string, number>();
+      if (merge) {
+        const rows = db
+          .prepare("SELECT id, name FROM project WHERE user_id = ? AND deleted_at IS NULL")
+          .all(user.id) as unknown as { id: number; name: string }[];
+        for (const r of rows) existingProjects.set(r.name.toLowerCase(), r.id);
+      }
       const projectMap = new Map<number, number>();
       const insertProject = db.prepare(
         "INSERT INTO project(user_id, name, color, icon, sort, created_at, updated_at, deleted_at) VALUES(?,?,?,?,?,?,?,?)",
@@ -1500,6 +1539,14 @@ export async function registerRoutes(app: FastifyInstance) {
       for (const raw of rawProjects) {
         if (!isPlainObject(raw)) throw bad("项目数据格式不对", "projects");
         const name = str(raw.name, "projects.name", 1, 20);
+        const deletedAt = ts(raw.deleted_at ?? raw.deletedAt, "") || null;
+        if (merge && !deletedAt) {
+          const existingId = existingProjects.get(name.toLowerCase());
+          if (existingId) {
+            if (typeof raw.id === "number") projectMap.set(raw.id, existingId);
+            continue;
+          }
+        }
         const info = insertProject.run(
           user.id,
           name,
@@ -1508,9 +1555,10 @@ export async function registerRoutes(app: FastifyInstance) {
           num(raw.sort, 0),
           ts(raw.created_at ?? raw.createdAt, now),
           ts(raw.updated_at ?? raw.updatedAt, now),
-          ts(raw.deleted_at ?? raw.deletedAt, "") || null,
+          deletedAt,
         );
         const newId = Number(info.lastInsertRowid);
+        if (!deletedAt) existingProjects.set(name.toLowerCase(), newId);
         if (typeof raw.id === "number") projectMap.set(raw.id, newId);
         counts.projects++;
       }
@@ -1619,7 +1667,7 @@ export async function registerRoutes(app: FastifyInstance) {
         counts.instances++;
       }
 
-      if (data.settings !== undefined && isPlainObject(data.settings)) {
+      if (!merge && data.settings !== undefined && isPlainObject(data.settings)) {
         const normalized = normalizeSettingsPatch(data.settings, DEFAULT_SETTINGS);
         db.prepare("DELETE FROM setting WHERE user_id = ?").run(user.id);
         putSettings(user.id, normalized);
@@ -1636,7 +1684,7 @@ export async function registerRoutes(app: FastifyInstance) {
     }
     materialize(user);
     bumpPlan(user.id);
-    return { ok: true, imported: counts };
+    return { ok: true, mode, imported: counts };
   });
 
   // ---------- 自助：修改自己的密码 ----------
