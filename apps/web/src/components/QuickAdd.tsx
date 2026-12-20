@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "../store";
 import { parseQuickAdd } from "../lib/quickparse";
 import { relativeDay } from "../lib/date";
-import { repeatLabel } from "../lib/recurrence";
+import { remindLabel, repeatLabel } from "../lib/recurrence";
 import type { Task } from "../types";
 
 export function QuickAdd({ onClose, initial = "" }: { onClose: () => void; initial?: string }) {
@@ -15,8 +15,12 @@ export function QuickAdd({ onClose, initial = "" }: { onClose: () => void; initi
     inputRef.current?.focus();
   }, []);
 
-  const parsed = useMemo(() => parseQuickAdd(text, today), [text, today]);
+  const projectNames = useMemo(() => state.projects.map((p) => p.name), [state.projects]);
+  const parsed = useMemo(() => parseQuickAdd(text, today, projectNames), [text, today, projectNames]);
   const hasTitle = parsed.title.length > 0;
+  const project = parsed.project
+    ? state.projects.find((p) => p.name.toLowerCase() === parsed.project!.toLowerCase()) ?? null
+    : null;
 
   function submit() {
     if (!hasTitle) {
@@ -27,7 +31,7 @@ export function QuickAdd({ onClose, initial = "" }: { onClose: () => void; initi
     const task: Task = {
       id: -Date.now(),
       title: parsed.title,
-      projectId: null,
+      projectId: project?.id ?? null,
       notes: "",
       priority: parsed.priority,
       tags: parsed.tags.slice(0, 5),
@@ -36,7 +40,7 @@ export function QuickAdd({ onClose, initial = "" }: { onClose: () => void; initi
       startDate: parsed.date ?? today,
       dueTime: parsed.time,
       remindAt: state.settings.allDayRemindAt || "09:00",
-      remindOffsets: [0],
+      remindOffsets: parsed.remindOffsets ?? [0],
       remindMax: 3,
       status: "active",
       version: 1,
@@ -59,7 +63,7 @@ export function QuickAdd({ onClose, initial = "" }: { onClose: () => void; initi
           <input
             ref={inputRef}
             value={text}
-            placeholder="明天 9点 交周报 #工作"
+            placeholder="明天 9点 交周报 @工作 #汇报 提前1小时"
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.nativeEvent.isComposing) submit();
@@ -70,17 +74,31 @@ export function QuickAdd({ onClose, initial = "" }: { onClose: () => void; initi
         <div className="quick-parse">
           {parsed.date && <span className="pill">{relativeDay(parsed.date, today)}</span>}
           {parsed.time && <span className="pill">{parsed.time}</span>}
+          {project && (
+            <span className="pill">
+              <i className="dot" style={{ background: project.color }} />@{project.name}
+            </span>
+          )}
           {parsed.repeat && <span className="pill">{repeatLabel(parsed.repeat)}</span>}
           {parsed.tags.map((t) => (
             <span key={t} className="pill">
               #{t}
             </span>
           ))}
+          {parsed.remindOffsets && parsed.remindOffsets.length > 0 && (
+            <span className="pill">{remindLabel(parsed.remindOffsets)}</span>
+          )}
+          {parsed.remindOffsets && parsed.remindOffsets.length === 0 && <span className="pill">不提醒</span>}
           {parsed.priority === 2 && <span className="pill warn">高优先级</span>}
           {parsed.priority === 0 && <span className="pill">低优先级</span>}
-          {!parsed.date && !parsed.time && !parsed.repeat && parsed.tags.length === 0 && (
-            <span className="hint">可以写「明天 9点 交周报 #工作」</span>
-          )}
+          {!parsed.date &&
+            !parsed.time &&
+            !parsed.repeat &&
+            parsed.tags.length === 0 &&
+            !parsed.project &&
+            parsed.remindOffsets === null && (
+              <span className="hint">可以写「明天 9点 交周报 @工作 #汇报 提前1小时」</span>
+            )}
         </div>
         <div className="quick-foot">
           <span className="hint">Enter 创建 · Esc 取消</span>

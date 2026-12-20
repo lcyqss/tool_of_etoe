@@ -73,6 +73,8 @@ interface StoreValue {
   skip: (id: number) => void;
   snooze: (id: number, minutes: number) => void;
   postpone: (id: number) => void;
+  /** 把某条实例改期到指定日期（YYYY-MM-DD） */
+  reschedule: (id: number, dueDate: string) => void;
   /** 批量：一次处理多条 */
   bulkAction: (ids: number[], action: "done" | "skip" | "postpone") => void;
   /** 实例级「今天不再提醒」 */
@@ -381,7 +383,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const skip = useCallback(
     (id: number) => {
       setSkipped(id, true);
-      notify("今天不做了", { label: "撤销", run: () => setSkipped(id, false) });
+      notify("已跳过", { label: "撤销", run: () => setSkipped(id, false) });
     },
     [setSkipped, notify],
   );
@@ -438,6 +440,19 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         .catch((err: Error) => notify(err.message));
     },
     [today, notify, reload],
+  );
+
+  const reschedule = useCallback(
+    (id: number, dueDate: string) => {
+      api
+        .patchInstance(id, { dueDate })
+        .then(() => {
+          notify("已改期");
+          return reload();
+        })
+        .catch((err: Error) => notify(err.message));
+    },
+    [notify, reload],
   );
 
   const abandon = useCallback(
@@ -608,6 +623,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     skip,
     snooze,
     postpone,
+    reschedule,
     abandon,
     saveTask,
     archiveTask,

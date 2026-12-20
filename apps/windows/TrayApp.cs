@@ -33,13 +33,27 @@ public sealed class TrayApp : ApplicationContext
     private Point _hoverAt;
     private DateTime _suppressUntil = DateTime.MinValue;
     private ToolStripMenuItem? _hoverItem;
-    /// <summary>后台线程回调切回 UI 线程用的消息泵锚点（NotifyIcon 不是 Control，没法直接 BeginInvoke）</summary>
-    private readonly Control _invoker = new();
+    /// <summary>后台线程回调切回 UI 线程用的消息泵锚点（NotifyIcon 不是 Control，没法直接 BeginInvoke）；也用来接收全局热键消息</summary>
+    private readonly HotkeyControl _invoker = new();
+    private bool _quickAddOpen;
+    private const int HotkeyQuickAddId = 0xE70E;
+    private const uint MOD_ALT = 0x0001;
+    private const uint MOD_CONTROL = 0x0002;
+    private const uint MOD_NOREPEAT = 0x4000;
+    private const uint VK_N = 0x4E;
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
 
     public TrayApp()
     {
         _state = AppState.Load();
         _ = _invoker.Handle; // 在 UI 线程强制创建句柄，之后后台线程才能 BeginInvoke
+        _invoker.HotkeyPressed += () => OpenQuickAdd();
+        RegisterHotKey(_invoker.Handle, HotkeyQuickAddId, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_N);
 
         // 实时通道：别的设备改了就立刻同步，不用等下一个定时周期
         _realtime = new Realtime(() =>
@@ -59,6 +73,7 @@ public sealed class TrayApp : ApplicationContext
 
         var menu = new ContextMenuStrip();
         menu.Items.Add("打开今日", null, (_, _) => ToastHandler.OpenToday(_state.Server));
+        menu.Items.Add("快速添加…  Ctrl+Alt+N", null, (_, _) => OpenQuickAdd());
         menu.Items.Add("立即同步", null, async (_, _) => await SyncAsync());
         menu.Items.Add("设置…", null, (_, _) => OpenSettings());
         menu.Items.Add("重新登录", null, (_, _) => BeginLogin());
@@ -149,6 +164,73 @@ public sealed class TrayApp : ApplicationContext
 
         if (string.IsNullOrEmpty(_state.Token)) BeginLogin();
         else _ = SyncAsync();
+    }
+
+    // ---------- 全局热键快速添加 ----------
+
+    private async void OpenQuickAdd()
+    {
+        if (string.IsNullOrEmpty(_state.Token) || _quickAddOpen) return;
+        _quickAddOpen = true;
+        try
+        {
+            var projectNames = new List<string>();
+            try
+            {
+                var projects = await _api.GetProjectsAsync(_state.Server, _state.Token!);
+                projectNames = projects.Select(p => p.Name).ToList();
+            }
+            catch
+            {
+                // 网络异常时仍可快速添加，只是 @项目 会留在标题里
+            }
+            using var form = new QuickAddForm(projectNames, AddQuickTaskAsync);
+            if (form.ShowDialog() == DialogResult.OK)
+            {
+                _tray.ShowBalloonTip(1500, "eToe", "已快速添加一件待办", ToolTipIcon.Info);
+                await SyncThenRefreshPanelAsync();
+            }
+        }
+        finally
+        {
+            _quickAddOpen = false;
+        }
+    }
+
+    private async Task AddQuickTaskAsync(QuickAddInput input)
+    {
+        long? projectId = null;
+        if (!string.IsNullOrWhiteSpace(input.ProjectName))
+        {
+            try
+            {
+                var projects = await _api.GetProjectsAsync(_state.Server, _state.Token!);
+                projectId = projects.FirstOrDefault(p => string.Equals(p.Name, input.ProjectName, StringComparison.OrdinalIgnoreCase))?.Id;
+            }
+            catch
+            {
+                // 匹配不到项目就放收件箱
+            }
+        }
+        var today = DateTime.Today.ToString("yyyy-MM-dd");
+        var recurring = input.Repeat != null && input.Repeat.Kind != "once";
+        var payload = new Dictionary<string, object?>
+        {
+            ["title"] = input.Title,
+            ["projectId"] = projectId,
+            ["notes"] = "",
+            ["priority"] = input.Priority,
+            ["tags"] = input.Tags,
+            ["checklist"] = Array.Empty<object>(),
+            ["kind"] = recurring ? "recurring" : "once",
+            ["startDate"] = input.Date ?? today,
+            ["dueTime"] = input.Time,
+            ["remindAt"] = "09:00",
+            ["rrule"] = recurring ? input.Repeat!.ToRrule() : null,
+            ["remindOffsets"] = input.RemindOffsets ?? new List<int> { 0 },
+            ["remindMax"] = 3,
+        };
+        await _api.CreateTaskAsync(_state.Server, _state.Token!, payload);
     }
 
     private bool _loggingIn;
@@ -718,6 +800,7 @@ public sealed class TrayApp : ApplicationContext
     private void Quit()
     {
         _realtime.Stop();
+        try { UnregisterHotKey(_invoker.Handle, HotkeyQuickAddId); } catch { }
         _timer.Stop();
         _hoverTimer.Stop();
         SystemEvents.PowerModeChanged -= OnPowerModeChanged;
@@ -727,6 +810,22 @@ public sealed class TrayApp : ApplicationContext
         _tray.Dispose();
         _invoker.Dispose();
         ExitThread();
+    }
+}
+
+/// <summary>隐藏消息窗口：转发全局热键 WM_HOTKEY，同时当后台线程 BeginInvoke 的锚点</summary>
+internal sealed class HotkeyControl : Control
+{
+    public event Action? HotkeyPressed;
+
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == 0x0312)
+        {
+            HotkeyPressed?.Invoke();
+            return;
+        }
+        base.WndProc(ref m);
     }
 }
 

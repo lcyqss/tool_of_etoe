@@ -794,8 +794,8 @@ export async function registerRoutes(app: FastifyInstance) {
     const q = req.query as Record<string, string | undefined>;
     const today = localDate(user.timezone);
     const from = q.from ?? addDays(today, -10);
-    // 网页首屏只用到"今天 + 逾期"，往后给 2 天余量就够（跨午夜、明天顺延）
-    const to = q.to ?? addDays(today, 2);
+    // 网页首屏包含今日/逾期和「接下来 7 天」视图（明天 ~ 今天+7）
+    const to = q.to ?? addDays(today, 7);
     materialize(user);
 
     const projects = db

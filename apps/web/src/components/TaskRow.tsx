@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { Row } from "../types";
 import { useStore } from "../store";
 import { isOverdue, repeatLabel } from "../lib/recurrence";
@@ -20,11 +21,14 @@ export function TaskRow({
   onOpen,
   compact,
   selected,
+  action,
 }: {
   row: Row;
   onOpen: () => void;
   compact?: boolean;
   selected?: boolean;
+  /** 可选的轻盈行内操作（例如即将到来视图的改期/跳过） */
+  action?: ReactNode;
 }) {
   const { toggle, today, mute } = useStore();
   const { inst, task, project } = row;
@@ -106,6 +110,7 @@ export function TaskRow({
       </button>
 
       <div className="row-side">
+        {action}
         {overdue && !compact && <span className="overdue-pill">{overdueText(row)}</span>}
         {task.remindOffsets.length > 0 && (
           <button

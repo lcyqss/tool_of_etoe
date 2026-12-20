@@ -88,6 +88,15 @@ public sealed class PlanClient
     public DigestRule? DigestEvening { get; set; }
 }
 
+public sealed class ProjectBrief
+{
+    [JsonPropertyName("id")]
+    public long Id { get; set; }
+
+    [JsonPropertyName("name")]
+    public string Name { get; set; } = "";
+}
+
 public sealed class DigestRule
 {
     [JsonPropertyName("enabled")]

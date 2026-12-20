@@ -547,6 +547,25 @@ test("/bootstrap 返回历史一次性实例、movedFrom、导出与 ETag", asyn
   assert.ok(etag);
   const cached = await admin.get("/plan", { "If-None-Match": etag! });
   assert.equal(cached.status, 304);
+
+  // /bootstrap 默认窗口包含「接下来 7 天」（明天 ~ 今天+7），不包含第 8 天
+  const day7 = addDays(today, 7);
+  const day8 = addDays(today, 8);
+  const t7 = await createTask(admin, {
+    title: "七天后的任务",
+    kind: "recurring",
+    startDate: day7,
+    rrule: { type: "daily", interval: 1 },
+  });
+  const t8 = await createTask(admin, {
+    title: "八天后的任务",
+    kind: "recurring",
+    startDate: day8,
+    rrule: { type: "daily", interval: 1 },
+  });
+  const upcomingBoot = await bootstrap(admin);
+  assert.ok(upcomingBoot.instances.items.some((i: any) => i.taskId === t7.id && i.dueDate === day7));
+  assert.ok(!upcomingBoot.instances.items.some((i: any) => i.taskId === t8.id));
 });
 
 test("设备令牌（Bearer）鉴权与吊销", async () => {

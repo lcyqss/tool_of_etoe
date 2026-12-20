@@ -113,6 +113,23 @@ public sealed class Api
     public async Task PostAsync(string server, string token, string path, string json, CancellationToken ct = default)
         => await SendAsync(HttpMethod.Post, server, token, path, json, ct);
 
+    /// <summary>快速添加用：取项目列表（做 @项目 匹配）</summary>
+    public async Task<List<ProjectBrief>> GetProjectsAsync(string server, string token, CancellationToken ct = default)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Get, BaseOf(server) + "/api/v1/projects");
+        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        var resp = await _http.SendAsync(req, ct);
+        var text = await resp.Content.ReadAsStringAsync(ct);
+        if (!resp.IsSuccessStatusCode) throw new Exception(ErrorMessage(text) ?? $"HTTP {(int)resp.StatusCode}");
+        return JsonSerializer.Deserialize<List<ProjectBrief>>(text) ?? new List<ProjectBrief>();
+    }
+
+    public async Task CreateTaskAsync(string server, string token, object payload, CancellationToken ct = default)
+    {
+        var json = JsonSerializer.Serialize(payload);
+        await PostAsync(server, token, "/tasks", json, ct);
+    }
+
     public async Task PatchAsync(string server, string token, string path, string json, CancellationToken ct = default)
         => await SendAsync(HttpMethod.Patch, server, token, path, json, ct);
 

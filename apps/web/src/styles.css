@@ -1535,6 +1535,26 @@ textarea.control {
   background: var(--warn-weak);
   color: var(--warn);
 }
+.quick-parse .pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.quick-parse .pill .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+}
+.upcoming-actions {
+  gap: 2px;
+}
+.upcoming-actions .ghost.sm {
+  height: 24px;
+  padding: 0 6px;
+  font-size: 11px;
+  color: #6b675d;
+}
 .quick-foot {
   display: flex;
   justify-content: space-between;

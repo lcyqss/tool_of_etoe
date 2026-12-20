@@ -7,7 +7,7 @@ import { TaskDrawer } from "./components/TaskDrawer";
 import { QuickAdd } from "./components/QuickAdd";
 import { NotifyPreview } from "./components/NotifyPreview";
 import { Toast } from "./components/Toast";
-import { Calendar, Chart, Chevron, Gear, Inbox, Menu, Plus, Search, Users, X } from "./components/Icons";
+import { Calendar, Chart, Chevron, Clock, Gear, Inbox, Menu, Plus, Search, Users, X, Zap } from "./components/Icons";
 import { Logo } from "./components/Logo";
 import { AuthScreen, BootScreen, ErrorScreen } from "./components/Auth";
 import { NativePanel } from "./components/NativePanel";
@@ -17,10 +17,11 @@ import { ProjectDialog } from "./components/ProjectDialog";
 import { isNative } from "./native";
 import { bucketToday, nextOccurrence, remindLabel, repeatLabel } from "./lib/recurrence";
 import { api, getBase } from "./lib/api";
-import { atTime, clockOf, dateLabel, diffDays, minutesLabel, relativeDay, todayKey } from "./lib/date";
+import { addDays, atTime, clockOf, dateLabel, diffDays, minutesLabel, relativeDay, todayKey } from "./lib/date";
 
 type View =
   | { kind: "today" }
+  | { kind: "upcoming" }
   | { kind: "inbox" }
   | { kind: "project"; id: number }
   | { kind: "tag"; name: string }
@@ -157,7 +158,9 @@ function Shell() {
   const title =
     view.kind === "today"
       ? "今日"
-      : view.kind === "inbox"
+      : view.kind === "upcoming"
+        ? "接下来 7 天"
+        : view.kind === "inbox"
         ? "收件箱"
         : view.kind === "project"
           ? state.projects.find((p) => p.id === view.id)?.name ?? "项目"
@@ -201,6 +204,10 @@ function Shell() {
                 onKeyDown={(e) => e.key === "Escape" && setQuery("")}
               />
             </div>
+            <button className="ghost quick-btn" onClick={() => setQuick(true)} title="快速添加（Ctrl+K）" aria-label="快速添加">
+              <Zap size={15} />
+              快记
+            </button>
             <button className="primary" onClick={() => setEditing(emptyTask(state.settings.allDayRemindAt))}>
               <Plus size={15} />
               新建
@@ -210,6 +217,7 @@ function Shell() {
 
         <div className="content">
           {view.kind === "today" && <TodayView onOpen={setEditing} query={query} />}
+          {view.kind === "upcoming" && <UpcomingView onOpen={setEditing} query={query} />}
           {view.kind === "inbox" && (
             <TaskList
               tasks={state.tasks.filter((t) => t.status !== "archived" && t.projectId === null)}
@@ -282,10 +290,17 @@ function Sidebar({
   onNewProject: () => void;
   onEditProject: (p: Project) => void;
 }) {
-  const { state, me } = useStore();
+  const { state, me, today } = useStore();
 
   const todayCount = rows.filter(
-    (r) => r.inst.status === "pending" && r.inst.dueDate <= todayKey(),
+    (r) => r.inst.status === "pending" && r.inst.dueDate <= today,
+  ).length;
+  const upcomingEnd = addDays(today, 7);
+  const upcomingCount = rows.filter(
+    (r) =>
+      r.inst.status === "pending" &&
+      r.inst.dueDate > today &&
+      r.inst.dueDate <= upcomingEnd,
   ).length;
   const inboxCount = state.tasks.filter((t) => t.status === "active" && t.projectId === null).length;
   const archivedCount = state.tasks.filter((t) => t.status === "archived").length;
@@ -321,6 +336,11 @@ function Sidebar({
           <Calendar size={16} />
           今日
           {todayCount > 0 && <span className="count">{todayCount}</span>}
+        </button>
+        <button className={`nav${view.kind === "upcoming" ? " on" : ""}`} onClick={() => setView({ kind: "upcoming" })}>
+          <Clock size={16} />
+          接下来 7 天
+          {upcomingCount > 0 && <span className="count">{upcomingCount}</span>}
         </button>
         <button className={`nav${active("inbox") ? " on" : ""}`} onClick={() => setView({ kind: "inbox" })}>
           <Inbox size={16} />
@@ -551,7 +571,7 @@ function TodayView({
               <>
                 今天空着。
                 <br />
-                按 <kbd>Ctrl</kbd> + <kbd>K</kbd> 加一件？
+                点顶部「快记」或按 <kbd>Ctrl</kbd> + <kbd>K</kbd> 加一件？
               </>
             )}
           </div>
@@ -568,7 +588,7 @@ function TodayView({
       </section>
 
       <div className="tip">
-        提示：<kbd>Ctrl</kbd> + <kbd>K</kbd> 快速添加，<kbd>N</kbd> 新建任务。
+        提示：<kbd>Ctrl</kbd> + <kbd>K</kbd> 或顶部「快记」快速添加，<kbd>N</kbd> 新建任务。
       </div>
 
       {selecting && <div style={{ height: 64 }} />}
@@ -592,6 +612,96 @@ function TodayView({
         </div>
       )}
     </>
+  );
+}
+
+/** 接下来 7 天：把未来一周（明天 ~ 今天+7）的待办按天摆出来，方便提前安排 */
+function UpcomingView({ onOpen, query }: { onOpen: (t: Task) => void; query: string }) {
+  const { rows, today, reschedule, skip } = useStore();
+  const tomorrow = addDays(today, 1);
+  const q = query.trim().toLowerCase();
+  const days = useMemo(
+    () =>
+      Array.from({ length: 7 }, (_, i) => {
+        const date = addDays(today, i + 1);
+        const delta = i + 1;
+        const title = delta === 1 ? "明天" : delta === 2 ? "后天" : dateLabel(date);
+        const list = rows
+          .filter(
+            (r) =>
+              r.inst.status === "pending" &&
+              r.inst.dueDate === date &&
+              (!q ||
+                r.task.title.toLowerCase().includes(q) ||
+                r.task.tags.some((tag) => tag.toLowerCase().includes(q)) ||
+                (r.project?.name ?? "").toLowerCase().includes(q)),
+          )
+          .sort((a, b) => (a.inst.dueAt < b.inst.dueAt ? -1 : a.inst.dueAt > b.inst.dueAt ? 1 : 0));
+        return { date, title, list };
+      }),
+    [rows, today, q],
+  );
+  const total = days.reduce((sum, d) => sum + d.list.length, 0);
+
+  return (
+    <div className="upcoming">
+      <div className="day-head">
+        <div>
+          <div className="day-date">接下来 7 天</div>
+          <div className="day-stat">共 {total} 件待办 · 提前看到未来一周的安排</div>
+        </div>
+      </div>
+      {days.map(({ date, title, list }) => (
+        <section className="section upcoming-day" key={date}>
+          <div className="section-head">
+            <span className="section-title">
+              {title}
+              {title !== "明天" && title !== "后天" && (
+                <span className="hint" style={{ marginLeft: 8, fontWeight: 400 }}>{relativeDay(date, today)}</span>
+              )}
+            </span>
+            <span className="section-count">{list.length}</span>
+          </div>
+          {list.length === 0 ? (
+            <div className="empty sm">没有安排</div>
+          ) : (
+            list.map((r) => (
+              <TaskRow
+                key={r.inst.id}
+                row={r}
+                onOpen={() => onOpen(r.task)}
+                action={
+                  <span className="inline upcoming-actions">
+                    {date !== tomorrow && (
+                      <button
+                        className="ghost sm"
+                        title="改到明天"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          reschedule(r.inst.id, tomorrow);
+                        }}
+                      >
+                        →明天
+                      </button>
+                    )}
+                    <button
+                      className="ghost sm"
+                      title="只跳过这一次"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        skip(r.inst.id);
+                      }}
+                    >
+                      跳过
+                    </button>
+                  </span>
+                }
+              />
+            ))
+          )}
+        </section>
+      ))}
+    </div>
   );
 }
 
