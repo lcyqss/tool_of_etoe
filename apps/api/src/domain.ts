@@ -1,0 +1,377 @@
+/**
+ * 领域校验、每用户设置归一化与对外序列化工具。
+ * 从 routes.ts 抽出，避免路由文件继续膨胀；行为保持不变。
+ */
+import { db, type InstanceRow, type TaskRow } from "./db.ts";
+import type { Rrule } from "./recurrence.ts";
+
+export class ApiError extends Error {
+  status: number;
+  code: string;
+  field?: string;
+  constructor(status: number, code: string, message: string, field?: string) {
+    super(message);
+    this.status = status;
+    this.code = code;
+    this.field = field;
+  }
+}
+
+export const bad = (message: string, field?: string) =>
+  new ApiError(400, "VALIDATION_FAILED", message, field);
+
+/** iCal 文本转义：反斜杠、分号、逗号、换行 */
+export function icsEscape(s: string): string {
+  return s
+    .replace(/\\/g, "\\\\")
+    .replace(/;/g, "\\;")
+    .replace(/,/g, "\\,")
+    .replace(/\r?\n/g, "\\n");
+}
+
+export function str(v: unknown, field: string, min: number, max: number): string {
+  if (typeof v !== "string") throw bad("不能为空", field);
+  const s = v.trim();
+  if (s.length < min) throw bad(min > 1 ? `至少 ${min} 个字` : "不能为空", field);
+  if (s.length > max) throw bad(`最多 ${max} 个字`, field);
+  return s;
+}
+
+export function intIn(v: unknown, field: string, min: number, max: number, fallback: number): number {
+  if (v === undefined || v === null) return fallback;
+  if (typeof v !== "number" || !Number.isInteger(v) || v < min || v > max) {
+    throw bad(`取值要在 ${min}–${max}`, field);
+  }
+  return v;
+}
+
+export function dateStr(v: unknown, field: string): string {
+  if (typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(v)) throw bad("日期格式要是 YYYY-MM-DD", field);
+  return v;
+}
+
+export function timeStr(v: unknown, field: string): string {
+  if (typeof v !== "string" || !/^([01]\d|2[0-3]):[0-5]\d$/.test(v)) throw bad("时间格式要是 HH:mm", field);
+  return v;
+}
+
+export function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+export function boolField(v: unknown, field: string): boolean {
+  if (typeof v !== "boolean") throw bad("必须是 true 或 false", field);
+  return v;
+}
+
+export function validTimezone(tz: string): boolean {
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: tz }).format(new Date());
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** 标签：最多 5 个、每个最多 12 字、去重（去掉开头的 #） */
+export function tagsField(v: unknown, field: string): string[] {
+  if (!Array.isArray(v)) throw bad("标签格式不对", field);
+  if (v.length > 5) throw bad("最多 5 个标签", field);
+  const out: string[] = [];
+  for (const raw of v) {
+    if (typeof raw !== "string") throw bad("标签必须是文字", field);
+    const tag = raw.trim().replace(/^#/, "");
+    if (!tag) continue;
+    if (tag.length > 12) throw bad("每个标签最多 12 个字", field);
+    if (!out.includes(tag)) out.push(tag);
+  }
+  return out;
+}
+
+/** 检查清单：最多 20 项、每项最多 60 字 */
+export function checklistField(v: unknown, field: string): { text: string; done: boolean }[] {
+  if (!Array.isArray(v)) throw bad("检查清单格式不对", field);
+  if (v.length > 20) throw bad("检查清单最多 20 项", field);
+  const out: { text: string; done: boolean }[] = [];
+  for (const item of v) {
+    if (!isPlainObject(item)) throw bad("检查清单项格式不对", field);
+    if (typeof item.text !== "string") throw bad("检查清单内容必须是文字", field);
+    const text = item.text.trim();
+    if (text.length > 60) throw bad("检查清单每项最多 60 个字", field);
+    if (!text) continue;
+    out.push({ text, done: item.done === true });
+  }
+  return out;
+}
+
+/** 提醒偏移：最多 5 档，整数分钟，范围 -1440..1440，去重 */
+export function offsetsField(v: unknown, field: string): number[] {
+  if (!Array.isArray(v)) throw bad("提醒偏移格式不对", field);
+  if (v.length > 5) throw bad("最多 5 档提醒", field);
+  const out: number[] = [];
+  for (const o of v) {
+    if (typeof o !== "number" || !Number.isInteger(o) || o < -1440 || o > 1440) {
+      throw bad("提醒偏移不合法", field);
+    }
+    if (!out.includes(o)) out.push(o);
+  }
+  return out;
+}
+
+export function positiveIntArrayField(v: unknown, field: string, maxLen: number, minLen: number): number[] {
+  if (!Array.isArray(v)) throw bad("格式不对", field);
+  if (v.length < minLen || v.length > maxLen) {
+    throw bad(minLen === maxLen ? `需要 ${maxLen} 项` : `项目数要在 ${minLen}–${maxLen}`, field);
+  }
+  const out: number[] = [];
+  for (const m of v) {
+    if (typeof m !== "number" || !Number.isInteger(m) || m < 1 || m > 1440) {
+      throw bad("取值要在 1–1440 分钟", field);
+    }
+    if (!out.includes(m)) out.push(m);
+  }
+  return out;
+}
+
+export const DEFAULT_SETTINGS = {
+  quietHours: { enabled: true, from: "23:00", to: "07:30" },
+  digestMorning: { enabled: true, time: "07:30" },
+  digestEvening: { enabled: true, time: "21:30" },
+  allDayRemindAt: "09:00",
+  muteUntil: null as string | null,
+  snoozeOptions: [10, 30, 60],
+  overduePromptDays: 7,
+  // 逾期催促：过点没做就再追两次（+30 / +90 分钟），
+  // 不占用"每天最多响几次"的额度，23:00 之后不再催
+  overdueNudge: { enabled: true, offsets: [30, 90] },
+};
+
+export type Settings = typeof DEFAULT_SETTINGS;
+
+export function projectOut(p: Record<string, unknown> & { task_count?: number }) {
+  return {
+    id: p.id as number,
+    name: p.name as string,
+    color: p.color as string,
+    icon: (p.icon as string) ?? null,
+    sort: p.sort as number,
+    taskCount: p.task_count ?? 0,
+  };
+}
+
+export function deviceOut(d: Record<string, unknown>) {
+  return {
+    id: d.id,
+    name: d.name,
+    platform: d.platform,
+    appVersion: d.app_version,
+    lastSeenAt: d.last_seen_at,
+    muteUntil: d.mute_until,
+    createdAt: d.created_at,
+    expiresAt: d.expires_at,
+  };
+}
+
+/** 通知上「N 分钟后」用哪一档：取用户设置 snoozeOptions 的第一个（默认 10） */
+export function snoozeMinutesFor(userId: number): number {
+  const list = getSettings(userId).snoozeOptions;
+  const first = Array.isArray(list) ? Number(list[0]) : NaN;
+  return Number.isFinite(first) && first >= 1 && first <= 1440 ? first : 10;
+}
+
+export function getSettings(userId: number): Settings {
+  const rows = db.prepare("SELECT key, value FROM setting WHERE user_id = ?").all(userId) as unknown as {
+    key: string;
+    value: string;
+  }[];
+  const out: Settings = { ...DEFAULT_SETTINGS };
+  for (const r of rows) {
+    try {
+      (out as Record<string, unknown>)[r.key] = JSON.parse(r.value);
+    } catch {
+      /* 坏值忽略 */
+    }
+  }
+  return out;
+}
+
+export function putSettings(userId: number, patch: Record<string, unknown>) {
+  const stmt = db.prepare(
+    "INSERT INTO setting(user_id, key, value) VALUES(?, ?, ?) ON CONFLICT(user_id, key) DO UPDATE SET value = excluded.value",
+  );
+  for (const [k, v] of Object.entries(patch)) stmt.run(userId, k, JSON.stringify(v));
+}
+
+const SETTING_KEYS = [
+  "quietHours",
+  "digestMorning",
+  "digestEvening",
+  "allDayRemindAt",
+  "muteUntil",
+  "snoozeOptions",
+  "overduePromptDays",
+  "overdueNudge",
+] as const;
+
+/** 白名单校验并归一化设置补丁：拒绝未知字段，嵌套结构按当前值合并后校验 */
+export function normalizeSettingsPatch(input: unknown, current: Settings): Partial<Settings> {
+  if (!isPlainObject(input)) throw bad("设置格式不对");
+  for (const key of Object.keys(input)) {
+    if (!(SETTING_KEYS as readonly string[]).includes(key)) {
+      throw new ApiError(400, "VALIDATION_FAILED", `不支持的设置项：${key}`, key);
+    }
+  }
+  const out: Partial<Settings> = {};
+
+  if (input.quietHours !== undefined) {
+    const v = input.quietHours;
+    if (!isPlainObject(v)) throw bad("免打扰设置格式不对", "quietHours");
+    const next = { ...current.quietHours };
+    if (v.enabled !== undefined) next.enabled = boolField(v.enabled, "quietHours.enabled");
+    if (v.from !== undefined) next.from = timeStr(v.from, "quietHours.from");
+    if (v.to !== undefined) next.to = timeStr(v.to, "quietHours.to");
+    out.quietHours = next;
+  }
+
+  for (const key of ["digestMorning", "digestEvening"] as const) {
+    const raw = input[key];
+    if (raw === undefined) continue;
+    if (!isPlainObject(raw)) throw bad("汇总设置格式不对", key);
+    const next = { ...current[key] };
+    if (raw.enabled !== undefined) next.enabled = boolField(raw.enabled, `${key}.enabled`);
+    if (raw.time !== undefined) next.time = timeStr(raw.time, `${key}.time`);
+    out[key] = next;
+  }
+
+  if (input.allDayRemindAt !== undefined) {
+    out.allDayRemindAt = timeStr(input.allDayRemindAt, "allDayRemindAt");
+  }
+
+  if (input.muteUntil !== undefined) {
+    if (input.muteUntil === null) out.muteUntil = null;
+    else {
+      if (typeof input.muteUntil !== "string" || Number.isNaN(Date.parse(input.muteUntil))) {
+        throw bad("静默截止时间格式不对", "muteUntil");
+      }
+      out.muteUntil = new Date(input.muteUntil).toISOString();
+    }
+  }
+
+  if (input.snoozeOptions !== undefined) {
+    out.snoozeOptions = positiveIntArrayField(input.snoozeOptions, "snoozeOptions", 3, 1);
+  }
+
+  if (input.overduePromptDays !== undefined) {
+    const n = input.overduePromptDays;
+    if (typeof n !== "number" || !Number.isInteger(n) || n < 1 || n > 30) {
+      throw bad("取值要在 1–30 天", "overduePromptDays");
+    }
+    out.overduePromptDays = n;
+  }
+
+  if (input.overdueNudge !== undefined) {
+    const v = input.overdueNudge;
+    if (!isPlainObject(v)) throw bad("逾期催促设置格式不对", "overdueNudge");
+    const next = { ...current.overdueNudge };
+    if (v.enabled !== undefined) next.enabled = boolField(v.enabled, "overdueNudge.enabled");
+    if (v.offsets !== undefined) {
+      next.offsets = positiveIntArrayField(v.offsets, "overdueNudge.offsets", 3, 0).sort((a, b) => a - b);
+    }
+    out.overdueNudge = next;
+  }
+
+  return out;
+}
+
+export function repeatLabel(kind: string, rrule: string | null): string {
+  if (kind === "once") return "不循环";
+  let r: Rrule | null = null;
+  try {
+    r = rrule ? (JSON.parse(rrule) as Rrule) : null;
+  } catch {
+    return "";
+  }
+  if (!r) return "";
+  if (r.type === "daily") return (r.interval ?? 1) === 1 ? "每天" : `每 ${r.interval} 天`;
+  if (r.type === "weekly") {
+    const days = [...(r.days ?? [])].sort((a, b) => a - b);
+    if (days.length === 7) return "每天";
+    if (days.length === 5 && days.every((d) => d <= 5)) return "工作日";
+    return `每周${days.map((d) => "日一二三四五六"[d % 7]).join("、")}`;
+  }
+  return `每月 ${r.day} 号`;
+}
+
+export function taskOut(t: TaskRow) {
+  return {
+    id: t.id,
+    projectId: t.project_id,
+    title: t.title,
+    notes: t.notes ?? "",
+    priority: t.priority,
+    tags: JSON.parse(t.tags) as string[],
+    checklist: JSON.parse(t.checklist) as { text: string; done: boolean }[],
+    kind: t.kind,
+    startDate: t.start_date,
+    dueTime: t.due_time,
+    remindAt: t.remind_at,
+    rrule: t.rrule ? (JSON.parse(t.rrule) as Rrule) : null,
+    remindOffsets: JSON.parse(t.remind_offsets) as number[],
+    remindMax: t.remind_max,
+    status: t.status,
+    version: t.version,
+    effectiveFrom: t.effective_from,
+    createdAt: t.created_at,
+    updatedAt: t.updated_at,
+  };
+}
+
+export type JoinedInstance = InstanceRow & {
+  task_title: string;
+  kind: string;
+  rrule: string | null;
+  remind_max: number;
+  project_id: number | null;
+  project_name: string | null;
+  project_color: string | null;
+};
+
+export function instanceOut(i: JoinedInstance) {
+  return {
+    id: i.id,
+    taskId: i.task_id,
+    dueDate: i.due_date,
+    dueAt: i.due_at,
+    status: i.status,
+    doneAt: i.done_at,
+    doneBy: i.done_by,
+    skipReason: i.skip_reason,
+    snoozeUntil: i.snooze_until,
+    snoozeCount: i.snooze_count,
+    muteUntil: i.mute_until,
+    fireCount: i.fire_count,
+    remindCount: i.remind_count,
+    remindMax: i.remind_max,
+    promptedAt: i.prompted_at,
+    isOverridden: i.is_overridden === 1,
+    movedFrom: i.moved_from ? i.moved_from.split(",").filter(Boolean) : [],
+    title: i.title_snapshot || i.task_title,
+    projectId: i.project_id,
+    projectName: i.project_name,
+    projectColor: i.project_color,
+    repeatLabel: repeatLabel(i.kind, i.rrule),
+  };
+}
+
+export function instanceById(id: number, userId: number): JoinedInstance | undefined {
+  return db
+    .prepare(
+      `SELECT i.*, t.title AS task_title, t.kind AS kind, t.rrule AS rrule, t.remind_max AS remind_max,
+              p.id AS project_id, p.name AS project_name, p.color AS project_color
+         FROM task_instance i
+         JOIN task t ON t.id = i.task_id
+         LEFT JOIN project p ON p.id = t.project_id
+        WHERE i.id = ? AND i.user_id = ?`,
+    )
+    .get(id, userId) as unknown as JoinedInstance | undefined;
+}
