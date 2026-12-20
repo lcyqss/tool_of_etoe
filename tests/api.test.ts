@@ -282,6 +282,17 @@ test("设置白名单校验、立即生效与按用户隔离的 planVersion", as
   const inst = await findInstance(admin, task.id);
   const expected = new Date(`${today}T07:15:00+08:00`).toISOString();
   assert.equal(inst.dueAt, expected);
+
+  // /plan 的 client 下发早间汇总/晚间复盘的开关与时间
+  const digestPatch = await admin.patch("/settings", {
+    digestMorning: { enabled: false, time: "08:05" },
+    digestEvening: { enabled: true, time: "22:10" },
+  });
+  assert.equal(digestPatch.status, 200);
+  const planRes = await admin.get("/plan");
+  assert.equal(planRes.status, 200);
+  assert.deepEqual(planRes.data.client.digestMorning, { enabled: false, time: "08:05" });
+  assert.deepEqual(planRes.data.client.digestEvening, { enabled: true, time: "22:10" });
 });
 
 test("任务校验、kind/rrule 一致性与乐观锁", async () => {

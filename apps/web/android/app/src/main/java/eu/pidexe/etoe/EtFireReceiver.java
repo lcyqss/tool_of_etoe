@@ -3,8 +3,16 @@ package eu.pidexe.etoe;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.text.TextUtils;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
+
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.List;
+import java.util.Locale;
 
 /**
  * 闹钟到点：
@@ -30,6 +38,11 @@ public class EtFireReceiver extends BroadcastReceiver {
         final Context app = context.getApplicationContext();
         new Thread(() -> {
             try {
+                // 早间汇总 / 晚间复盘：到点读本地缓存的实例快照生成文案
+                if ("digest_morning".equals(kind) || "digest_evening".equals(kind)) {
+                    showDigest(app, kind);
+                    return;
+                }
                 // 状态核对：完成/跳过/已被推迟/今天不再，都不应该再弹
                 if (instanceId > 0 && !stillWorthFiring(app, instanceId)) return;
                 showIt(app, instanceId, title, body, last, canSnooze, kind);
@@ -50,6 +63,68 @@ public class EtFireReceiver extends BroadcastReceiver {
             return true;
         } catch (Exception e) {
             return true;
+        }
+    }
+
+    /** 汇总文案模板（docs/spec/02 §3）：内容来自本地缓存的 /instances，断网也能发 */
+    private static void showDigest(Context context, String kind) {
+        try {
+            long nowMs = System.currentTimeMillis();
+            // 汇总时刻落在免打扰区间内：当天不发
+            if (EtStore.inQuiet(context, nowMs)) return;
+
+            String raw = EtStore.today(context);
+            if (raw == null || raw.isEmpty()) return;
+            JSONObject root = new JSONObject(raw);
+            JSONArray items = root.optJSONArray("items");
+            if (items == null) return;
+
+            String today = new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date());
+            int todayCount = 0;
+            int overdueCount = 0;
+            List<String> todayTitles = new ArrayList<>();
+            List<String> overdueTitles = new ArrayList<>();
+            for (int i = 0; i < items.length(); i++) {
+                JSONObject it = items.optJSONObject(i);
+                if (it == null) continue;
+                if (!"pending".equals(it.optString("status", ""))) continue;
+                String due = it.optString("dueDate", "");
+                String itemTitle = it.optString("title", "");
+                if (today.equals(due)) {
+                    todayCount++;
+                    if (!itemTitle.isEmpty() && todayTitles.size() < 2) todayTitles.add(itemTitle);
+                } else if (due.compareTo(today) < 0) {
+                    overdueCount++;
+                    if (!itemTitle.isEmpty() && overdueTitles.size() < 2) overdueTitles.add(itemTitle);
+                }
+            }
+
+            String title;
+            String body;
+            if ("digest_morning".equals(kind)) {
+                if (todayCount == 0 && overdueCount == 0) return;
+                title = "今天 " + todayCount + " 件事";
+                List<String> parts = new ArrayList<>();
+                boolean useToday = todayCount > 0;
+                List<String> shown = useToday ? todayTitles : overdueTitles;
+                int shownCount = useToday ? todayCount : overdueCount;
+                if (!shown.isEmpty()) {
+                    String joined = TextUtils.join("、", shown);
+                    parts.add(shownCount > 2 ? joined + " 等" : joined);
+                }
+                if (overdueCount > 0) parts.add("逾期 " + overdueCount + " 件");
+                body = TextUtils.join(" · ", parts);
+            } else {
+                if (todayCount == 0) return;
+                title = "还有 " + todayCount + " 件没完成";
+                String joined = TextUtils.join("、", todayTitles);
+                body = todayCount > 2 && !joined.isEmpty() ? joined + " 等" : joined;
+            }
+
+            int id = "digest_morning".equals(kind) ? EtScheduler.DIGEST_MORNING_ID : EtScheduler.DIGEST_EVENING_ID;
+            EtNotify.showDigest(context, id, title, body);
+        } catch (Exception ignored) {
+            // 缓存损坏/解析失败：安静跳过，不打断其他提醒
         }
     }
 

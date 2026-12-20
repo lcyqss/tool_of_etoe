@@ -1529,15 +1529,19 @@ export async function registerRoutes(app: FastifyInstance) {
       )
       .all(user.id, from, to) as unknown as (JoinedInstance & { remind_offsets: string; remind_max: number })[];
 
+    const settings = getSettings(user.id);
     return reply.header("ETag", etag).send({
       planVersion: version,
       client: {
         syncMinutes: syncMinutes(),
-        quietHours: getSettings(user.id).quietHours,
+        quietHours: settings.quietHours,
         // 通知上「N 分钟后」用哪一档：取用户设置里的第一个
         snoozeMinutes: snoozeMinutesFor(user.id),
         // 逾期催促的规则（客户端据此排闹钟）：[30, 90] 分钟，到 23:00 为止
-        overdueNudge: getSettings(user.id).overdueNudge ?? { enabled: true, offsets: [30, 90] },
+        overdueNudge: settings.overdueNudge ?? { enabled: true, offsets: [30, 90] },
+        // 早间汇总 / 晚间复盘：客户端按这两个开关在本地生成通知
+        digestMorning: settings.digestMorning,
+        digestEvening: settings.digestEvening,
       },
       serverTime: nowIso(),
       generatedAt: nowIso(),

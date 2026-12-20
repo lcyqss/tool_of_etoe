@@ -23,6 +23,9 @@ public final class EtScheduler {
     private static final long HORIZON_MS = 3L * 24 * 3600 * 1000;
     /** 推迟提醒用的通知 id 槽位，避开 offsets（分钟数） */
     private static final int SNOOZE_SLOT = 9000;
+    /** 早间汇总 / 晚间复盘的通知 id & PendingIntent requestCode（大于任务通知取值范围，避免冲突） */
+    public static final int DIGEST_MORNING_ID = 2_000_100_001;
+    public static final int DIGEST_EVENING_ID = 2_000_100_002;
 
     private EtScheduler() {}
 
@@ -142,6 +145,18 @@ public final class EtScheduler {
             // 解析失败就用默认
         }
 
+        // 早间汇总 / 晚间复盘：按服务端下发的开关和时间在本地排闹钟，内容到点再从缓存实例生成
+        try {
+            JSONObject client = new JSONObject(json).optJSONObject("client");
+            if (client != null) {
+                count += scheduleDigest(c, am, client.optJSONObject("digestMorning"),
+                        DIGEST_MORNING_ID, "digest_morning", "07:30", ids, now);
+                count += scheduleDigest(c, am, client.optJSONObject("digestEvening"),
+                        DIGEST_EVENING_ID, "digest_evening", "21:30", ids, now);
+            }
+        } catch (Exception ignored) {
+        }
+
         for (int i = 0; i < items.length(); i++) {
             JSONObject item = items.getJSONObject(i);
             long due = parseIso(item.optString("dueAt", ""));
@@ -241,6 +256,36 @@ public final class EtScheduler {
         cal.set(java.util.Calendar.MILLISECOND, 0);
         return cal.getTimeInMillis();
     }
+    /** 排下一次汇总闹钟（今天还没到点就排今天，已过点则排明天）；返回排程数量 */
+    private static int scheduleDigest(
+        Context c, AlarmManager am, JSONObject rule, int id, String kind, String defaultTime,
+        Set<String> ids, long now
+    ) {
+        if (rule == null || !rule.optBoolean("enabled", true)) return 0;
+        String time = rule.optString("time", defaultTime);
+        String[] parts = time == null ? new String[0] : time.split(":");
+        if (parts.length != 2) parts = defaultTime.split(":");
+        int hour;
+        int minute;
+        try {
+            hour = Integer.parseInt(parts[0].trim());
+            minute = Integer.parseInt(parts[1].trim());
+        } catch (Exception e) {
+            return 0;
+        }
+        if (hour < 0 || hour > 23 || minute < 0 || minute > 59) return 0;
+        java.util.Calendar cal = java.util.Calendar.getInstance();
+        cal.set(java.util.Calendar.HOUR_OF_DAY, hour);
+        cal.set(java.util.Calendar.MINUTE, minute);
+        cal.set(java.util.Calendar.SECOND, 0);
+        cal.set(java.util.Calendar.MILLISECOND, 0);
+        if (cal.getTimeInMillis() <= now) cal.add(java.util.Calendar.DAY_OF_MONTH, 1);
+        long at = cal.getTimeInMillis();
+        scheduleOne(am, c, id, at, 0, "", "", false, kind, false);
+        ids.add(String.valueOf(id));
+        return 1;
+    }
+
     private static void scheduleOne(
         AlarmManager am, Context c, int id, long at, long instanceId, String title, String body, boolean last
     ) {

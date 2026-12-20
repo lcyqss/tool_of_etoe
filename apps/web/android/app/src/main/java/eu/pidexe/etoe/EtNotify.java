@@ -14,8 +14,43 @@ import androidx.core.app.NotificationCompat;
 /** 通知渠道 + 通知构建。渠道必须是 HIGH，否则锁屏不亮、没声音。 */
 public final class EtNotify {
     public static final String CHANNEL = "etoe_due";
+    public static final String CHANNEL_DIGEST = "etoe_digest";
 
     private EtNotify() {}
+
+    /** 汇总通知用低打扰渠道：只显示在通知栏，不震动不响铃 */
+    public static void ensureDigestChannel(Context c) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
+        NotificationManager nm = c.getSystemService(NotificationManager.class);
+        if (nm == null) return;
+        if (nm.getNotificationChannel(CHANNEL_DIGEST) != null) return;
+        NotificationChannel ch = new NotificationChannel(CHANNEL_DIGEST, "每日汇总", NotificationManager.IMPORTANCE_LOW);
+        ch.setDescription("早间汇总与晚间复盘");
+        ch.setShowBadge(false);
+        ch.setSound(null, null);
+        nm.createNotificationChannel(ch);
+    }
+
+    /** 早间汇总 / 晚间复盘通知：没有「完成/推迟/今天不再」按钮，点击打开今日页 */
+    public static void showDigest(Context c, int id, String title, String body) {
+        ensureDigestChannel(c);
+        Intent open = new Intent(c, MainActivity.class);
+        open.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        PendingIntent openPi = PendingIntent.getActivity(
+            c, id, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        );
+        Notification n = new NotificationCompat.Builder(c, CHANNEL_DIGEST)
+            .setSmallIcon(R.drawable.ic_stat_etoe)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(new NotificationCompat.BigTextStyle().bigText(body))
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setAutoCancel(true)
+            .setContentIntent(openPi)
+            .build();
+        NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm != null) nm.notify(id, n);
+    }
 
     public static void ensureChannel(Context c) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;

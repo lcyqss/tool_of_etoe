@@ -1245,6 +1245,60 @@ function SettingsView() {
 
         <div className="setting-row">
           <div>
+            <div className="setting-title">早间汇总</div>
+            <div className="hint">今天有几件事、有没有逾期；客户端本地生成，断网也发（落在免打扰时段当天不发）</div>
+          </div>
+          <div className="inline">
+            <input
+              className="control time"
+              type="time"
+              value={state.settings.digestMorning.time}
+              onChange={(e) =>
+                updateSettings({ digestMorning: { ...state.settings.digestMorning, time: e.target.value || "07:30" } })
+              }
+            />
+            <label className="switch">
+              <input
+                type="checkbox"
+                checked={state.settings.digestMorning.enabled}
+                onChange={(e) =>
+                  updateSettings({ digestMorning: { ...state.settings.digestMorning, enabled: e.target.checked } })
+                }
+              />
+              <span>开启</span>
+            </label>
+          </div>
+        </div>
+
+        <div className="setting-row">
+          <div>
+            <div className="setting-title">晚间复盘</div>
+            <div className="hint">还有几件没完成；本地生成，没有未完成事项时当天不打扰</div>
+          </div>
+          <div className="inline">
+            <input
+              className="control time"
+              type="time"
+              value={state.settings.digestEvening.time}
+              onChange={(e) =>
+                updateSettings({ digestEvening: { ...state.settings.digestEvening, time: e.target.value || "21:30" } })
+              }
+            />
+            <label className="switch">
+              <input
+                type="checkbox"
+                checked={state.settings.digestEvening.enabled}
+                onChange={(e) =>
+                  updateSettings({ digestEvening: { ...state.settings.digestEvening, enabled: e.target.checked } })
+                }
+              />
+              <span>开启</span>
+            </label>
+          </div>
+        </div>
+
+        <div className="setting-row">
+          <div>
             <div className="setting-title">逾期待处理提示</div>
             <div className="hint">逾期超过 {state.settings.overduePromptDays ?? 7} 天的待办，在今日页顶部提示「顺延到今天 / 放弃」</div>
           </div>

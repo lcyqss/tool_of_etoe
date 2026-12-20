@@ -78,6 +78,37 @@ public sealed class PlanClient
     /// <summary>服务端（网页设置里）的免打扰时段</summary>
     [JsonPropertyName("quietHours")]
     public QuietHours? QuietHours { get; set; }
+
+    /// <summary>早间汇总：客户端本地生成通知</summary>
+    [JsonPropertyName("digestMorning")]
+    public DigestRule? DigestMorning { get; set; }
+
+    /// <summary>晚间复盘：客户端本地生成通知</summary>
+    [JsonPropertyName("digestEvening")]
+    public DigestRule? DigestEvening { get; set; }
+}
+
+public sealed class DigestRule
+{
+    [JsonPropertyName("enabled")]
+    public bool Enabled { get; set; } = true;
+
+    /// <summary>HH:mm（本地时间）</summary>
+    [JsonPropertyName("time")]
+    public string Time { get; set; } = "07:30";
+}
+
+/// <summary>/instances 里生成本地汇总只需要的最小字段</summary>
+public sealed class InstanceBrief
+{
+    [JsonPropertyName("dueDate")]
+    public string DueDate { get; set; } = "";
+
+    [JsonPropertyName("status")]
+    public string Status { get; set; } = "";
+
+    [JsonPropertyName("title")]
+    public string Title { get; set; } = "";
 }
 
 public sealed class NudgeRule
@@ -109,6 +140,8 @@ public sealed class AppState
     public string? Token { get; set; }
     public long PlanVersion { get; set; }
     public List<PlanItem> Items { get; set; } = new();
+    /// <summary>最近一次 /instances 的简要快照，用于本地生成早间汇总/晚间复盘（离线也能发）</summary>
+    public List<InstanceBrief> DigestItems { get; set; } = new();
     public HashSet<string> Fired { get; set; } = new();
     public DateTimeOffset LastSync { get; set; }
 

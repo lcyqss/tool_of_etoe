@@ -41,6 +41,31 @@ public sealed class Api
         return JsonSerializer.Deserialize<PlanResponse>(text) ?? new PlanResponse();
     }
 
+    /// <summary>拉实例列表（只取汇总需要的 dueDate/status/title），用于本地生成早间/晚间汇总</summary>
+    public async Task<List<InstanceBrief>> GetInstancesAsync(string server, string token, CancellationToken ct = default)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Get, BaseOf(server) + "/api/v1/instances");
+        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        var resp = await _http.SendAsync(req, ct);
+        var text = await resp.Content.ReadAsStringAsync(ct);
+        if (!resp.IsSuccessStatusCode) throw new Exception(ErrorMessage(text) ?? $"HTTP {(int)resp.StatusCode}");
+        using var doc = JsonDocument.Parse(text);
+        var list = new List<InstanceBrief>();
+        if (doc.RootElement.TryGetProperty("items", out var items) && items.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var it in items.EnumerateArray())
+            {
+                list.Add(new InstanceBrief
+                {
+                    DueDate = it.TryGetProperty("dueDate", out var dd) ? dd.GetString() ?? "" : "",
+                    Status = it.TryGetProperty("status", out var st) ? st.GetString() ?? "" : "",
+                    Title = it.TryGetProperty("title", out var ti) ? ti.GetString() ?? "" : "",
+                });
+            }
+        }
+        return list;
+    }
+
     /// <summary>
     /// 弹通知前的核对：别的设备可能已经完成/推迟/静音。
     /// 超时就当"还能响"，宁可多响一次也不漏。

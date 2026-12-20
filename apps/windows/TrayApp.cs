@@ -22,6 +22,9 @@ public sealed class TrayApp : ApplicationContext
     private Task? _syncDebounce;
     // 逾期催促规则（服务端下发，默认 +30 / +90 分钟，23:00 后不催）
     private NudgeRule _nudgeRule = new();
+    // 早间汇总 / 晚间复盘（服务端下发开关与时间，内容本地根据缓存的实例快照生成）
+    private DigestRule _digestMorning = new() { Time = "07:30" };
+    private DigestRule _digestEvening = new() { Time = "21:30" };
     /// <summary>提醒队列里 offset >= NudgeBase 表示「逾期催促」，不是正常提前量</summary>
     private const int NudgeBase = 8000;
     private readonly TaskPanel _panel;
@@ -209,12 +212,23 @@ public sealed class TrayApp : ApplicationContext
             }
             // 逾期催促规则：服务端说了算
             _nudgeRule = plan.Client?.OverdueNudge ?? new NudgeRule();
+            _digestMorning = plan.Client?.DigestMorning ?? new DigestRule { Time = "07:30" };
+            _digestEvening = plan.Client?.DigestEvening ?? new DigestRule { Time = "21:30" };
             // 网页端设的免打扰是"用户设置"，默认以它为准；本地勾了自定义才不管
             if (_state.UseServerQuiet && plan.Client?.QuietHours is { } quiet)
             {
                 _state.QuietEnabled = quiet.Enabled;
                 _state.QuietFrom = quiet.From;
                 _state.QuietTo = quiet.To;
+            }
+            // 汇总用的实例快照：失败时保留上次缓存，离线也能按旧数据生成
+            try
+            {
+                _state.DigestItems = await _api.GetInstancesAsync(_state.Server, _state.Token!);
+            }
+            catch
+            {
+                // 保留旧缓存
             }
             _state.LastSync = DateTimeOffset.Now;
             _state.Save();
@@ -237,6 +251,7 @@ public sealed class TrayApp : ApplicationContext
                 _realtime.Stop();
                 _state.Token = null;
                 _state.Items.Clear();
+                _state.DigestItems.Clear();
                 _state.Save();
                 _tray.Text = "eToe · 登录已过期";
                 _tray.BalloonTipTitle = "需要重新登录";
@@ -261,9 +276,98 @@ public sealed class TrayApp : ApplicationContext
     private void Tick()
     {
         CheckDue();
+        CheckDigests();
         // 30 秒一跳；间隔按生效值换算成跳数
         var every = Math.Max(1, _state.EffectiveSyncMinutes * 2);
         if (++_ticks % every == 0) _ = SyncAsync();
+    }
+
+    // ---------- 早间汇总 / 晚间复盘（本地生成，不占 plan 条目） ----------
+
+    private void CheckDigests()
+    {
+        if (string.IsNullOrEmpty(_state.Token) || !_state.Notify) return;
+        var now = DateTimeOffset.Now;
+        CheckOneDigest(_digestMorning, "morning", now);
+        CheckOneDigest(_digestEvening, "evening", now);
+    }
+
+    private void CheckOneDigest(DigestRule rule, string which, DateTimeOffset now)
+    {
+        if (!rule.Enabled) return;
+        if (!TimeSpan.TryParse(rule.Time, out var time)) return;
+
+        var localNow = now.ToLocalTime();
+        var nowLocal = localNow.DateTime;
+        var scheduled = nowLocal.Date + time;
+        if (nowLocal < scheduled) return;
+        // 睡醒/启动时只补发一个窗口内的汇总，太晚就不补了
+        if (nowLocal > scheduled.AddHours(CatchupHours())) return;
+        // 汇总时刻落在免打扰区间内（或当前正处于免打扰）：当天不发
+        if (InQuietAt(time) || InQuiet(now)) return;
+
+        var key = $"digest:{which}:{nowLocal:yyyyMMdd}";
+        if (_state.Fired.Contains(key)) return;
+        _state.Fired.Add(key);
+
+        var todayKey = nowLocal.ToString("yyyy-MM-dd");
+        var todayPending = _state.DigestItems
+            .Where(i => i.Status == "pending" && i.DueDate == todayKey)
+            .ToList();
+        var overduePending = _state.DigestItems
+            .Where(i => i.Status == "pending" && string.CompareOrdinal(i.DueDate, todayKey) < 0)
+            .ToList();
+
+        string title;
+        string body;
+        if (which == "morning")
+        {
+            if (todayPending.Count == 0 && overduePending.Count == 0)
+            {
+                _state.Save();
+                return;
+            }
+            title = $"今天 {todayPending.Count} 件事";
+            var parts = new List<string>();
+            var shown = todayPending.Count > 0 ? todayPending : overduePending;
+            var shownCount = todayPending.Count > 0 ? todayPending.Count : overduePending.Count;
+            var titles = shown.Select(i => i.Title).Where(t => !string.IsNullOrWhiteSpace(t)).Take(2).ToList();
+            if (titles.Count > 0)
+                parts.Add(string.Join("、", titles) + (shownCount > 2 ? " 等" : ""));
+            if (overduePending.Count > 0)
+                parts.Add($"逾期 {overduePending.Count} 件");
+            body = string.Join(" · ", parts);
+        }
+        else
+        {
+            if (todayPending.Count == 0)
+            {
+                _state.Save();
+                return;
+            }
+            title = $"还有 {todayPending.Count} 件没完成";
+            var titles = todayPending.Select(i => i.Title).Where(t => !string.IsNullOrWhiteSpace(t)).Take(2).ToList();
+            body = string.Join("、", titles) + (todayPending.Count > 2 ? " 等" : "");
+        }
+
+        _state.Save();
+        ShowDigestToast(title, body, key);
+    }
+
+    private void ShowDigestToast(string title, string body, string key)
+    {
+        var content = new ToastContentBuilder()
+            .AddArgument("action", "open")
+            .AddText(title)
+            .AddText(body)
+            .AddButton(new ToastButton().SetContent("打开今日").AddArgument("action", "open"))
+            .GetToastContent();
+        var toast = new Windows.UI.Notifications.ToastNotification(content.GetXml())
+        {
+            Tag = "etoe-" + key.Replace(':', '-'),
+            Group = "etoe",
+        };
+        ToastNotificationManagerCompat.CreateToastNotifier().Show(toast);
     }
 
     private void OpenSettings()
@@ -320,13 +424,15 @@ public sealed class TrayApp : ApplicationContext
     }
 
     /// <summary>现在是否在免打扰时段内</summary>
-    private bool InQuiet(DateTimeOffset now)
+    private bool InQuiet(DateTimeOffset now) => InQuietAt(now.ToLocalTime().TimeOfDay);
+
+    /// <summary>指定的本地时刻是否落在免打扰区间内（跨零点也能判断）</summary>
+    private bool InQuietAt(TimeSpan t)
     {
         if (!_state.QuietEnabled) return false;
         if (!TimeSpan.TryParse(_state.QuietFrom, out var from)) return false;
         if (!TimeSpan.TryParse(_state.QuietTo, out var to)) return false;
         if (from == to) return false;
-        var t = now.ToLocalTime().TimeOfDay;
         return from < to ? t >= from && t < to : t >= from || t < to;
     }
 
