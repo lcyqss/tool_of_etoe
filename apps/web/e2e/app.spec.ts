@@ -1,0 +1,60 @@
+import { test, expect } from "@playwright/test";
+
+test("核心日常流程：初始化 → 快记 → 单次改期 → 完成 → 搜索 → 回顾", async ({ page }) => {
+  // 1. 首次初始化管理员
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "先建个账号" })).toBeVisible();
+  const authInputs = page.locator(".auth-card input");
+  await authInputs.nth(0).fill("e2eadmin");
+  await authInputs.nth(1).fill("password123");
+  await authInputs.nth(2).fill("password123");
+  await page.locator(".auth-card button[type=submit]").click();
+  await expect(page.locator(".sidebar")).toBeVisible();
+
+  // 2. 顶栏可见「快记」：创建明天的任务
+  await page.locator(".quick-btn").click();
+  await expect(page.locator(".quick")).toBeVisible();
+  await page.locator(".quick input").fill("明天 9点 测试任务 #工作");
+  await page.locator(".quick input").press("Enter");
+  await expect(page.locator(".quick")).toBeHidden();
+
+  // 3. 接下来 7 天视图能看到明天任务
+  await page.locator(".sidebar .nav", { hasText: "接下来 7 天" }).click();
+  await expect(page.locator(".row-title", { hasText: "测试任务" })).toBeVisible();
+
+  // 4. 行尾 ⋯ 打开「仅改这一次」，改到今天
+  await page.locator('.row:has-text("测试任务") button[aria-label="仅改这一次"]').click();
+  await expect(page.getByRole("heading", { name: "仅改这一次" })).toBeVisible();
+  await page.getByRole("button", { name: "改到今天" }).click();
+  await expect(page.getByRole("heading", { name: "仅改这一次" })).toBeHidden();
+
+  // 5. 今日页出现该任务，再快速添加一条今天的任务并勾选完成
+  await page.locator(".sidebar .nav", { hasText: "今日" }).click();
+  await expect(page.locator(".row-title", { hasText: "测试任务" })).toBeVisible();
+  await page.keyboard.press("Control+K");
+  await expect(page.locator(".quick")).toBeVisible();
+  await page.locator(".quick input").fill("今天 10点 今日任务");
+  await page.locator(".quick input").press("Enter");
+  const todayRow = page.locator('.row:has-text("今日任务")');
+  await expect(todayRow).toBeVisible();
+  await todayRow.locator("button.circle").click();
+  await expect(todayRow).toHaveClass(/is-done/);
+
+  // 6. 全局搜索命令面板（Ctrl+P）
+  await page.keyboard.press("Control+P");
+  await expect(page.locator(".palette")).toBeVisible();
+  await page.locator(".palette-input input").fill("测试任务");
+  await expect(page.locator(".palette-item", { hasText: "测试任务" }).first()).toBeVisible();
+  await page.locator(".palette-input input").press("Escape");
+  await expect(page.locator(".palette")).toBeHidden();
+
+  // 7. 回顾页能看到今天的完成记录
+  await page.locator(".sidebar .nav", { hasText: "回顾" }).click();
+  await expect(page.locator(".day-date", { hasText: "回顾" })).toBeVisible();
+  await expect(page.locator(".row-title", { hasText: "今日任务" }).first()).toBeVisible();
+
+  // 8. 设置页能看到导入恢复与自动备份状态
+  await page.locator(".sidebar .nav", { hasText: "设置" }).click();
+  await expect(page.getByText("导入恢复")).toBeVisible();
+  await expect(page.getByText("自动备份")).toBeVisible();
+});

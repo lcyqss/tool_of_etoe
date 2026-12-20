@@ -24,6 +24,8 @@ jobs:
         run: pnpm --filter web test
       - name: Web build
         run: pnpm --filter web build
+      - name: Web browser E2E (Chrome)
+        run: pnpm --filter web test:e2e
       - name: API regression tests
         run: pnpm test
 

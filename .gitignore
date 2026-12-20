@@ -30,3 +30,6 @@ apps/web/android/keystore.properties
 
 # 本机凭据（服务器/账号/密钥路径），不随仓库走
 凭据.md
+
+apps/web/test-results/
+apps/web/playwright-report/
