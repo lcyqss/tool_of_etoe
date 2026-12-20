@@ -18,6 +18,7 @@ import { StatsView } from "./components/StatsView";
 import { CalendarView } from "./components/CalendarView";
 import { GoalsView } from "./components/GoalsView";
 import { ReviewDialog } from "./components/ReviewDialog";
+import { FocusTimer } from "./components/FocusTimer";
 import { ProjectDialog } from "./components/ProjectDialog";
 import { isNative } from "./native";
 import { bucketToday, nextOccurrence, remindLabel, repeatLabel } from "./lib/recurrence";
@@ -228,6 +229,7 @@ function Shell() {
               <span className="search-placeholder">搜索或跳转…</span>
               <kbd>Ctrl P</kbd>
             </button>
+            <FocusTimer />
             <button className="ghost quick-btn" onClick={() => setQuick(true)} title="快速添加（Ctrl+K）" aria-label="快速添加">
               <Zap size={15} />
               快记
@@ -2420,7 +2422,7 @@ function ImportDialog({ file, onClose }: { file: unknown; onClose: () => void })
     try {
       const r = await api.importData(mode, mode === "replace" ? typed.trim() : "", file);
       notify(
-        `${mode === "merge" ? "已合并" : "已导入"} ${r.imported.projects} 个项目、${r.imported.tasks} 个任务、${r.imported.instances} 条记录${r.imported.inbox ? `、${r.imported.inbox} 条速记` : ""}${r.imported.goals ? `、${r.imported.goals} 个目标` : ""}`,
+        `${mode === "merge" ? "已合并" : "已导入"} ${r.imported.projects} 个项目、${r.imported.tasks} 个任务、${r.imported.instances} 条记录${r.imported.inbox ? `、${r.imported.inbox} 条速记` : ""}${r.imported.goals ? `、${r.imported.goals} 个目标` : ""}${r.imported.focusSessions ? `、${r.imported.focusSessions} 条专注记录` : ""}`,
       );
       await reload();
       onClose();

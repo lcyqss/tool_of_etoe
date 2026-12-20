@@ -29,7 +29,7 @@ import {
   revokeAll,
   startSession,
 } from "./session.ts";
-import { ApiError, bad, icsEscape, str, intIn, dateStr, timeStr, isPlainObject, boolField, validTimezone, tagsField, checklistField, offsetsField, positiveIntArrayField, DEFAULT_SETTINGS, normalizeSettingsPatch, getSettings, putSettings, projectOut, goalOut, deviceOut, snoozeMinutesFor, repeatLabel, taskOut, instanceOut, instanceById, type JoinedInstance } from "./domain.ts";
+import { ApiError, bad, icsEscape, str, intIn, dateStr, timeStr, isPlainObject, boolField, validTimezone, tagsField, checklistField, offsetsField, positiveIntArrayField, DEFAULT_SETTINGS, normalizeSettingsPatch, getSettings, putSettings, projectOut, goalOut, focusSessionOut, deviceOut, snoozeMinutesFor, repeatLabel, taskOut, instanceOut, instanceById, type JoinedInstance } from "./domain.ts";
 
 export async function registerRoutes(app: FastifyInstance) {
   app.setErrorHandler((err, req, reply) => {
@@ -1667,6 +1667,18 @@ export async function registerRoutes(app: FastifyInstance) {
       .sort((a, b) => a[0].localeCompare(b[0]))
       .map(([hour, n]) => ({ hour, n }));
 
+    const focus = db
+      .prepare(
+        `SELECT COALESCE(SUM(duration_seconds), 0) AS seconds, COUNT(*) AS n
+           FROM focus_session
+          WHERE user_id = ? AND started_at >= ? AND started_at < ?`,
+      )
+      .get(
+        user.id,
+        zonedToUtc(from, "00:00", user.timezone),
+        zonedToUtc(addDays(today, 1), "00:00", user.timezone),
+      ) as { seconds: number; n: number };
+
     return {
       days,
       from,
@@ -1678,12 +1690,112 @@ export async function registerRoutes(app: FastifyInstance) {
       onTimeRate: doneTotal > 0 ? Math.round((onTime / doneTotal) * 100) : 0,
       byProject,
       byHour,
+      focusSeconds: Number(focus.seconds ?? 0),
+      focusSessions: Number(focus.n ?? 0),
       activeTasks: (
         db.prepare("SELECT COUNT(*) AS n FROM task WHERE user_id = ? AND status = 'active'").get(user.id) as { n: number }
       ).n,
       archived: (
         db.prepare("SELECT COUNT(*) AS n FROM task WHERE user_id = ? AND status = 'archived'").get(user.id) as { n: number }
       ).n,
+    };
+  });
+
+  // ---------- 专注计时 / 耗时记录 ----------
+  app.post("/api/v1/focus/sessions", async (req, reply) => {
+    const user = requireUser(req);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const mode = body.mode;
+    if (mode !== "pomodoro" && mode !== "stopwatch") {
+      throw bad("专注模式只能是 pomodoro 或 stopwatch", "mode");
+    }
+    const durationRaw = Number(body.durationSeconds);
+    if (!Number.isInteger(durationRaw) || durationRaw < 1 || durationRaw > 86400) {
+      throw bad("专注时长要在 1–86400 秒之间", "durationSeconds");
+    }
+    let targetMinutes: number | null = null;
+    if (mode === "pomodoro") {
+      const t = body.targetMinutes === undefined || body.targetMinutes === null ? 25 : Number(body.targetMinutes);
+      if (!Number.isInteger(t) || t < 1 || t > 180) throw bad("番茄钟时长要在 1–180 分钟之间", "targetMinutes");
+      targetMinutes = t;
+    }
+    const startedDate = new Date(typeof body.startedAt === "string" ? body.startedAt : "");
+    const endedDate = new Date(typeof body.endedAt === "string" ? body.endedAt : "");
+    if (Number.isNaN(startedDate.getTime())) throw bad("开始时间格式不对", "startedAt");
+    if (Number.isNaN(endedDate.getTime())) throw bad("结束时间格式不对", "endedAt");
+    if (endedDate.getTime() < startedDate.getTime()) throw bad("结束时间不能早于开始时间", "endedAt");
+
+    let taskId: number | null = null;
+    let title = "";
+    if (body.taskId !== undefined && body.taskId !== null && body.taskId !== "") {
+      const id = Number(body.taskId);
+      if (!Number.isInteger(id) || id <= 0) throw bad("任务不合法", "taskId");
+      const task = db.prepare("SELECT id, title FROM task WHERE id = ? AND user_id = ?").get(id, user.id) as
+        | { id: number; title: string }
+        | undefined;
+      if (!task) throw bad("关联的任务不存在", "taskId");
+      taskId = task.id;
+      title = task.title;
+    } else {
+      title = typeof body.title === "string" ? body.title.trim().slice(0, 80) : "";
+      if (!title) title = "自由专注";
+    }
+    const ts = nowIso();
+    const info = db
+      .prepare(
+        `INSERT INTO focus_session(user_id, task_id, title, mode, target_minutes, started_at, ended_at, duration_seconds, created_at)
+         VALUES(?,?,?,?,?,?,?,?,?)`,
+      )
+      .run(
+        user.id,
+        taskId,
+        title,
+        mode,
+        targetMinutes,
+        startedDate.toISOString(),
+        endedDate.toISOString(),
+        durationRaw,
+        ts,
+      );
+    const row = db.prepare("SELECT * FROM focus_session WHERE id = ?").get(Number(info.lastInsertRowid)) as unknown as Record<
+      string,
+      unknown
+    >;
+    return reply.status(201).send(focusSessionOut(row));
+  });
+
+  app.get("/api/v1/focus/sessions", async (req) => {
+    const user = requireUser(req);
+    const q = (req.query ?? {}) as Record<string, string | undefined>;
+    const today = localDate(user.timezone);
+    const from = q.from ? dateStr(q.from, "from") : today;
+    const to = q.to ? dateStr(q.to, "to") : today;
+    const span = diffDays(from, to);
+    if (span < 0 || span > 366) throw bad("专注记录范围要在 0–366 天内", "from");
+    const startUtc = zonedToUtc(from, "00:00", user.timezone);
+    const endUtc = zonedToUtc(addDays(to, 1), "00:00", user.timezone);
+    const totals = db
+      .prepare(
+        `SELECT COALESCE(SUM(duration_seconds), 0) AS seconds, COUNT(*) AS n
+           FROM focus_session
+          WHERE user_id = ? AND started_at >= ? AND started_at < ?`,
+      )
+      .get(user.id, startUtc, endUtc) as { seconds: number; n: number };
+    const rows = db
+      .prepare(
+        `SELECT * FROM focus_session
+          WHERE user_id = ? AND started_at >= ? AND started_at < ?
+          ORDER BY started_at DESC
+          LIMIT 500`,
+      )
+      .all(user.id, startUtc, endUtc) as unknown as Record<string, unknown>[];
+    return {
+      from,
+      to,
+      today,
+      totalSeconds: Number(totals.seconds ?? 0),
+      totalSessions: Number(totals.n ?? 0),
+      sessions: rows.map(focusSessionOut),
     };
   });
 
@@ -2013,6 +2125,9 @@ export async function registerRoutes(app: FastifyInstance) {
     const goals = db
       .prepare("SELECT * FROM goal WHERE user_id = ? AND deleted_at IS NULL ORDER BY (status = 'done'), sort, id")
       .all(user.id) as unknown as Record<string, unknown>[];
+    const focusRows = db
+      .prepare("SELECT * FROM focus_session WHERE user_id = ? ORDER BY started_at")
+      .all(user.id) as unknown as Record<string, unknown>[];
     reply.header("Content-Disposition", 'attachment; filename="etoe-export.json"');
     return {
       schemaVersion: 2,
@@ -2023,6 +2138,7 @@ export async function registerRoutes(app: FastifyInstance) {
       instances,
       inbox: inbox.map(inboxItemOut),
       goals: goals.map(goalOut),
+      focusSessions: focusRows.map(focusSessionOut),
       settings: getSettings(user.id),
       serverTime: localTime(user.timezone),
     };
@@ -2050,12 +2166,14 @@ export async function registerRoutes(app: FastifyInstance) {
     const rawInstances = data.instances;
     const rawInbox = Array.isArray(data.inbox) ? data.inbox : [];
     const rawGoals = Array.isArray(data.goals) ? data.goals : [];
+    const rawFocus = Array.isArray(data.focusSessions) ? data.focusSessions : [];
     if (
       rawProjects.length > 500 ||
       rawTasks.length > 5000 ||
       rawInstances.length > 100000 ||
       rawInbox.length > 5000 ||
-      rawGoals.length > 1000
+      rawGoals.length > 1000 ||
+      rawFocus.length > 50000
     ) {
       throw bad("导入数据量过大", "data");
     }
@@ -2064,12 +2182,13 @@ export async function registerRoutes(app: FastifyInstance) {
     const num = (v: unknown, fallback: number) => (typeof v === "number" && Number.isFinite(v) ? Math.trunc(v) : fallback);
     const isoOrNull = (v: unknown) => (typeof v === "string" && v && !Number.isNaN(Date.parse(v)) ? new Date(v).toISOString() : null);
 
-    const counts = { projects: 0, tasks: 0, instances: 0, inbox: 0, goals: 0 };
+    const counts = { projects: 0, tasks: 0, instances: 0, inbox: 0, goals: 0, focusSessions: 0 };
     const merge = mode === "merge";
     let importedTz: string | null = null;
     db.exec("BEGIN");
     try {
       if (!merge) {
+        db.prepare("DELETE FROM focus_session WHERE user_id = ?").run(user.id);
         db.prepare("DELETE FROM goal WHERE user_id = ?").run(user.id);
         db.prepare("DELETE FROM inbox_item WHERE user_id = ?").run(user.id);
         db.prepare("DELETE FROM task_instance WHERE user_id = ?").run(user.id);
@@ -2275,6 +2394,47 @@ export async function registerRoutes(app: FastifyInstance) {
           null,
         );
         counts.goals++;
+      }
+
+      const insertFocus = db.prepare(
+        `INSERT INTO focus_session(user_id, task_id, title, mode, target_minutes, started_at, ended_at, duration_seconds, created_at)
+         VALUES(?,?,?,?,?,?,?,?,?)`,
+      );
+      for (const raw of rawFocus) {
+        if (!isPlainObject(raw)) throw bad("专注记录格式不对", "focusSessions");
+        const mode = raw.mode === "stopwatch" ? "stopwatch" : raw.mode === "pomodoro" ? "pomodoro" : null;
+        if (!mode) throw bad("专注模式不合法", "focusSessions.mode");
+        const startedDate = new Date(String(raw.startedAt ?? raw.started_at ?? ""));
+        const endedDate = new Date(String(raw.endedAt ?? raw.ended_at ?? ""));
+        if (Number.isNaN(startedDate.getTime())) throw bad("专注开始时间不合法", "focusSessions.startedAt");
+        if (Number.isNaN(endedDate.getTime())) throw bad("专注结束时间不合法", "focusSessions.endedAt");
+        const durationSeconds = Math.round(Number(raw.durationSeconds ?? raw.duration_seconds));
+        if (!Number.isFinite(durationSeconds) || durationSeconds < 1 || durationSeconds > 86400) {
+          throw bad("专注时长不合法", "focusSessions.durationSeconds");
+        }
+        const targetRaw = raw.targetMinutes ?? raw.target_minutes;
+        let targetMinutes: number | null = null;
+        if (mode === "pomodoro") {
+          const t = Number(targetRaw ?? 25);
+          targetMinutes = Number.isFinite(t) ? Math.min(180, Math.max(1, Math.trunc(t))) : 25;
+        }
+        const titleRaw = typeof raw.title === "string" ? raw.title.trim().slice(0, 80) : "";
+        const title = titleRaw || "自由专注";
+        const oldTaskId = raw.taskId ?? raw.task_id;
+        const taskId = typeof oldTaskId === "number" ? taskMap.get(oldTaskId) ?? null : null;
+        const createdAt = ts(raw.createdAt ?? raw.created_at, startedDate.toISOString());
+        insertFocus.run(
+          user.id,
+          taskId,
+          title,
+          mode,
+          targetMinutes,
+          startedDate.toISOString(),
+          endedDate.toISOString(),
+          durationSeconds,
+          createdAt,
+        );
+        counts.focusSessions++;
       }
 
       if (!merge && data.settings !== undefined && isPlainObject(data.settings)) {
@@ -2530,6 +2690,7 @@ export async function registerRoutes(app: FastifyInstance) {
     db.exec("BEGIN");
     try {
       db.prepare("DELETE FROM setting WHERE user_id = ?").run(id);
+      db.prepare("DELETE FROM focus_session WHERE user_id = ?").run(id);
       db.prepare("DELETE FROM goal WHERE user_id = ?").run(id);
       db.prepare("DELETE FROM inbox_item WHERE user_id = ?").run(id);
       db.prepare("DELETE FROM task_instance WHERE user_id = ?").run(id);

@@ -131,6 +131,19 @@ CREATE TABLE IF NOT EXISTS goal (
   deleted_at    TEXT
 );
 
+CREATE TABLE IF NOT EXISTS focus_session (
+  id               INTEGER PRIMARY KEY,
+  user_id          INTEGER NOT NULL,
+  task_id          INTEGER,
+  title            TEXT NOT NULL,
+  mode             TEXT NOT NULL DEFAULT 'pomodoro' CHECK (mode IN ('pomodoro','stopwatch')),
+  target_minutes   INTEGER,
+  started_at       TEXT NOT NULL,
+  ended_at         TEXT NOT NULL,
+  duration_seconds INTEGER NOT NULL,
+  created_at       TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS setting (
   user_id INTEGER NOT NULL,
   key     TEXT NOT NULL,
@@ -150,3 +163,4 @@ CREATE INDEX IF NOT EXISTS ix_task_user_status ON task(user_id, status, deleted_
 CREATE UNIQUE INDEX IF NOT EXISTS ux_project_name ON project(user_id, name) WHERE deleted_at IS NULL;
 CREATE INDEX IF NOT EXISTS ix_inbox_user ON inbox_item(user_id, deleted_at, created_at);
 CREATE INDEX IF NOT EXISTS ix_goal_user ON goal(user_id, deleted_at, status, sort);
+CREATE INDEX IF NOT EXISTS ix_focus_user_time ON focus_session(user_id, started_at);

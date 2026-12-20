@@ -517,6 +517,106 @@ test("目标任务 CRUD、项目解绑与周/月复盘报告", async () => {
   assert.ok(!(await c.get("/goals")).data.items.some((g: any) => g.id === goal.id));
 });
 
+test("专注计时记录：番茄/正计时、今日汇总、统计与用户隔离", async () => {
+  const c = new Client();
+  assert.equal((await c.post("/auth/login", { username: "tzuser", password: "password123" })).status, 200);
+  const boot = await bootstrap(c);
+  const today = boot.today as string;
+  const task = boot.tasks.find((t: any) => t.title === "日历任务");
+  assert.ok(task, "应存在之前测试创建的循环任务");
+  const started = new Date(Date.now() - 5_000).toISOString();
+  const ended = new Date().toISOString();
+
+  const s1 = await c.post("/focus/sessions", {
+    taskId: task.id,
+    mode: "pomodoro",
+    targetMinutes: 25,
+    startedAt: started,
+    endedAt: ended,
+    durationSeconds: 90,
+  });
+  assert.equal(s1.status, 201, s1.text);
+  assert.equal(s1.data.title, "日历任务");
+  assert.equal(s1.data.mode, "pomodoro");
+  assert.equal(s1.data.targetMinutes, 25);
+  assert.equal(s1.data.durationSeconds, 90);
+
+  const s2 = await c.post("/focus/sessions", {
+    title: "自由专注测试",
+    mode: "stopwatch",
+    startedAt: started,
+    endedAt: ended,
+    durationSeconds: 60,
+  });
+  assert.equal(s2.status, 201, s2.text);
+  assert.equal(s2.data.title, "自由专注测试");
+  assert.equal(s2.data.targetMinutes, null);
+
+  // 校验
+  assert.equal((await c.post("/focus/sessions", { mode: "bad" })).status, 400);
+  assert.equal(
+    (await c.post("/focus/sessions", { mode: "stopwatch", startedAt: started, endedAt: ended, durationSeconds: 0 }))
+      .status,
+    400,
+  );
+  assert.equal(
+    (await c.post("/focus/sessions", { mode: "stopwatch", startedAt: "bad", endedAt: ended, durationSeconds: 10 }))
+      .status,
+    400,
+  );
+  assert.equal(
+    (await c.post("/focus/sessions", { mode: "stopwatch", startedAt: ended, endedAt: started, durationSeconds: 10 }))
+      .status,
+    400,
+  );
+  assert.equal(
+    (
+      await c.post("/focus/sessions", {
+        mode: "stopwatch",
+        startedAt: started,
+        endedAt: ended,
+        durationSeconds: 10,
+        taskId: 999999,
+      })
+    ).status,
+    400,
+  );
+  assert.equal(
+    (
+      await c.post("/focus/sessions", {
+        mode: "pomodoro",
+        targetMinutes: 0,
+        startedAt: started,
+        endedAt: ended,
+        durationSeconds: 10,
+      })
+    ).status,
+    400,
+  );
+
+  // 用户隔离
+  const sAdmin = await admin.post("/focus/sessions", {
+    title: "管理员专注",
+    mode: "stopwatch",
+    startedAt: started,
+    endedAt: ended,
+    durationSeconds: 30,
+  });
+  assert.equal(sAdmin.status, 201);
+  const range = await c.get(`/focus/sessions?from=${today}&to=${today}`);
+  assert.equal(range.status, 200, range.text);
+  assert.equal(range.data.totalSessions, 2);
+  assert.equal(range.data.totalSeconds, 150);
+  assert.ok(!range.data.sessions.some((s: any) => s.title === "管理员专注"));
+  assert.equal((await c.get(`/focus/sessions?from=${today}&to=${addDays(today, -1)}`)).status, 400);
+  assert.equal((await new Client().get("/focus/sessions")).status, 401);
+
+  const stats = await c.get("/stats?days=7");
+  assert.equal(stats.status, 200);
+  assert.ok(stats.data.focusSeconds >= 150);
+  assert.ok(stats.data.focusSessions >= 2);
+});
+
 test("任务校验、kind/rrule 一致性与乐观锁", async () => {
   const today = (await bootstrap(admin)).today as string;
 
@@ -882,11 +982,20 @@ test("JSON 导入恢复：覆盖当前账号数据并校验确认文字", async 
     projectId: proj.data.id,
   });
   assert.equal(goal.status, 201, goal.text);
+  const focus = await u.post("/focus/sessions", {
+    title: "导入专注",
+    mode: "stopwatch",
+    startedAt: new Date(Date.now() - 10_000).toISOString(),
+    endedAt: new Date().toISOString(),
+    durationSeconds: 120,
+  });
+  assert.equal(focus.status, 201, focus.text);
   const exported = await u.get("/export.json");
   assert.equal(exported.status, 200);
   assert.equal(exported.data.schemaVersion, 2);
   assert.equal(exported.data.inbox.length, 1);
   assert.equal(exported.data.goals.length, 1);
+  assert.equal(exported.data.focusSessions.length, 1);
 
   // 清空后再导入，数据应完整恢复
   assert.equal((await u.post("/me/clear", { scope: "tasks", confirm: "importer" })).status, 200);
@@ -906,6 +1015,11 @@ test("JSON 导入恢复：覆盖当前账号数据并校验确认文字", async 
   assert.equal(imported.data.imported.instances, 1);
   assert.equal(imported.data.imported.inbox, 1);
   assert.equal(imported.data.imported.goals, 1);
+  assert.equal(imported.data.imported.focusSessions, 1);
+  const restoredFocus = await u.get(`/focus/sessions?from=${today}&to=${today}`);
+  assert.equal(restoredFocus.status, 200);
+  assert.equal(restoredFocus.data.totalSessions, 1);
+  assert.equal(restoredFocus.data.sessions[0].title, "导入专注");
 
   const after = await bootstrap(u);
   assert.equal(after.projects.length, 1);
@@ -936,6 +1050,9 @@ test("JSON 导入恢复：覆盖当前账号数据并校验确认文字", async 
   assert.equal(merged.data.imported.instances, 1);
   assert.equal(merged.data.imported.inbox, 1);
   assert.equal(merged.data.imported.goals, 1);
+  assert.equal(merged.data.imported.focusSessions, 1);
+  const mergedFocus = await u.get(`/focus/sessions?from=${today}&to=${today}`);
+  assert.equal(mergedFocus.data.totalSessions, 2);
   const afterMerge = await bootstrap(u);
   assert.equal(afterMerge.projects.length, 1);
   assert.equal(afterMerge.tasks.length, 2);

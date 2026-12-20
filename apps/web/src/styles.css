@@ -2792,6 +2792,120 @@ textarea.control {
   background: #fff;
 }
 
+/* ---------- 专注计时 ---------- */
+.focus-btn.is-on {
+  border-color: #9dc0b4;
+  background: var(--accent-weak);
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+.focus-modal {
+  width: 480px;
+  max-width: 100%;
+  background: #fff;
+  border-radius: 16px;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.18);
+  overflow: hidden;
+}
+.focus-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--line);
+}
+.focus-head h3 {
+  margin: 0;
+  font-size: 15px;
+}
+.focus-config {
+  padding: 14px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.focus-mode {
+  align-self: flex-start;
+}
+.focus-config .auth-label {
+  margin-top: 4px;
+}
+.focus-minutes {
+  align-items: center;
+}
+.focus-start {
+  margin-top: 10px;
+  justify-content: center;
+  height: 38px;
+}
+.focus-stage {
+  padding: 20px 18px 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+.focus-run-meta {
+  text-align: center;
+}
+.focus-time {
+  font-size: 46px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+  line-height: 1.2;
+}
+.focus-time.done {
+  color: var(--accent);
+}
+.focus-status {
+  min-height: 20px;
+}
+.focus-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: center;
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+.focus-today {
+  border-top: 1px solid var(--line);
+  padding: 12px 18px 14px;
+  background: #fcfbf8;
+}
+.focus-today-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+}
+.focus-today-head span {
+  color: var(--muted);
+}
+.focus-sessions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+.focus-session {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12.5px;
+}
+.focus-session-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.focus-session .hint {
+  white-space: nowrap;
+}
+
 @media (max-width: 640px) {
   .cal-grid {
     min-width: 620px;

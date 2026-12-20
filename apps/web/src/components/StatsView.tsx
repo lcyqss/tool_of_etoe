@@ -35,6 +35,9 @@ export function StatsView() {
   const last7 = stats.daily.slice(-7).reduce((s, d) => s + d.done, 0);
   const prev7 = stats.daily.slice(-14, -7).reduce((s, d) => s + d.done, 0);
   const diff = last7 - prev7;
+  const focusMin = Math.round((stats.focusSeconds ?? 0) / 60);
+  const focusValue = focusMin >= 120 ? Math.round((focusMin / 60) * 10) / 10 : focusMin;
+  const focusUnit = focusMin >= 120 ? "小时" : "分钟";
 
   return (
     <div className="stats">
@@ -70,6 +73,16 @@ export function StatsView() {
           </div>
           <div className="board-sub">
             本周 {last7} · 上周 {prev7}
+          </div>
+        </div>
+        <div className="board-card">
+          <div className="board-label">专注时长</div>
+          <div className="board-value">
+            {focusValue}
+            <span className="board-unit">{focusUnit}</span>
+          </div>
+          <div className="board-sub">
+            近 {stats.days} 天 · {stats.focusSessions ?? 0} 次专注
           </div>
         </div>
       </section>

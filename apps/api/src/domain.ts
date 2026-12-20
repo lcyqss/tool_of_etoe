@@ -159,6 +159,20 @@ export function projectOut(p: Record<string, unknown> & { task_count?: number })
   };
 }
 
+export function focusSessionOut(f: Record<string, unknown>) {
+  return {
+    id: f.id as number,
+    taskId: (f.task_id as number) ?? null,
+    title: f.title as string,
+    mode: f.mode as "pomodoro" | "stopwatch",
+    targetMinutes: (f.target_minutes as number) ?? null,
+    startedAt: f.started_at as string,
+    endedAt: f.ended_at as string,
+    durationSeconds: Number(f.duration_seconds),
+    createdAt: f.created_at as string,
+  };
+}
+
 export function goalOut(g: Record<string, unknown>) {
   return {
     id: g.id as number,

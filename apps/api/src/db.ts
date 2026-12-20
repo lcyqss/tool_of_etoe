@@ -120,6 +120,24 @@ function initGoalTable(): void {
   `);
 }
 
+function initFocusTable(): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS focus_session (
+      id               INTEGER PRIMARY KEY,
+      user_id          INTEGER NOT NULL,
+      task_id          INTEGER,
+      title            TEXT NOT NULL,
+      mode             TEXT NOT NULL DEFAULT 'pomodoro' CHECK (mode IN ('pomodoro','stopwatch')),
+      target_minutes   INTEGER,
+      started_at       TEXT NOT NULL,
+      ended_at         TEXT NOT NULL,
+      duration_seconds INTEGER NOT NULL,
+      created_at       TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS ix_focus_user_time ON focus_session(user_id, started_at);
+  `);
+}
+
 function runMigrations(): void {
   db.exec("CREATE TABLE IF NOT EXISTS schema_migration (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)");
   const appliedRows = db.prepare("SELECT version FROM schema_migration").all() as unknown as { version: number }[];
@@ -129,6 +147,7 @@ function runMigrations(): void {
     { version: 2, name: "task-fts5", up: initTaskFts },
     { version: 3, name: "inbox-items", up: initInboxTable },
     { version: 4, name: "goals", up: initGoalTable },
+    { version: 5, name: "focus-sessions", up: initFocusTable },
   ];
   for (const m of migrations) {
     if (applied.has(m.version)) continue;

@@ -131,8 +131,31 @@ export interface ApiStats {
   onTimeRate: number;
   byProject: { name: string; color: string; done: number }[];
   byHour: { hour: string; n: number }[];
+  focusSeconds?: number;
+  focusSessions?: number;
   activeTasks: number;
   archived: number;
+}
+
+export interface ApiFocusSession {
+  id: number;
+  taskId: number | null;
+  title: string;
+  mode: "pomodoro" | "stopwatch";
+  targetMinutes: number | null;
+  startedAt: string;
+  endedAt: string;
+  durationSeconds: number;
+  createdAt: string;
+}
+
+export interface ApiFocusRange {
+  from: string;
+  to: string;
+  today: string;
+  totalSeconds: number;
+  totalSessions: number;
+  sessions: ApiFocusSession[];
 }
 
 export interface ApiDevice {
@@ -447,6 +470,20 @@ export const api = {
   review: (from: string, to: string) =>
     request<ApiReview>(`/review?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`),
 
+  focusSessions: (from: string, to: string) =>
+    request<ApiFocusRange>(
+      `/focus/sessions?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
+    ),
+  createFocus: (payload: {
+    taskId: number | null;
+    title?: string;
+    mode: "pomodoro" | "stopwatch";
+    targetMinutes: number | null;
+    startedAt: string;
+    endedAt: string;
+    durationSeconds: number;
+  }) => request<ApiFocusSession>("/focus/sessions", { method: "POST", body: JSON.stringify(payload) }),
+
   me: () =>
     request<{
       user: ApiUser;
@@ -544,7 +581,14 @@ export const api = {
     request<{
       ok: true;
       mode: "replace" | "merge";
-      imported: { projects: number; tasks: number; instances: number; inbox: number; goals: number };
+      imported: {
+        projects: number;
+        tasks: number;
+        instances: number;
+        inbox: number;
+        goals: number;
+        focusSessions: number;
+      };
     }>("/import", {
       method: "POST",
       body: JSON.stringify({ mode, confirm, data }),

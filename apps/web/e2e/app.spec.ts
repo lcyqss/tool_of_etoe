@@ -114,6 +114,18 @@ test("核心日常流程：初始化 → 快记 → 单次改期 → 完成 → 
   await goalCard.locator('button[aria-label="进度加一"]').click();
   await expect(goalCard).toContainText("1 / 12 本");
 
+  // 7.8 专注计时：正计时开始 → 结束并记录 → 今日汇总出现 1 次
+  await page.locator(".focus-btn").click();
+  await expect(page.locator(".focus-modal")).toBeVisible();
+  await page.locator(".focus-mode button", { hasText: "正计时" }).click();
+  await page.getByRole("button", { name: "开始专注" }).click();
+  await expect(page.locator(".focus-time")).toBeVisible();
+  await page.waitForTimeout(1200);
+  await page.getByRole("button", { name: "结束并记录" }).click();
+  await expect(page.locator(".focus-today")).toContainText("1 次", { timeout: 10_000 });
+  await page.locator('.focus-modal button[aria-label="关闭专注"]').click();
+  await expect(page.locator(".focus-modal")).toBeHidden();
+
   // 8. 设置页能看到导入恢复、合并/覆盖模式与自动备份状态
   await page.locator(".sidebar .nav", { hasText: "设置" }).click();
   await expect(page.getByText("导入恢复")).toBeVisible();
