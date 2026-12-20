@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+
+jobs:
+  api-web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - uses: pnpm/action-setup@v4
+        with:
+          version: "10.33.2"
+      - run: pnpm install --frozen-lockfile
+      - name: API typecheck
+        run: pnpm --filter api typecheck
+      - name: Web unit tests
+        run: pnpm --filter web test
+      - name: Web build
+        run: pnpm --filter web build
+      - name: API regression tests
+        run: pnpm test
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - name: Build Windows tray client
+        run: dotnet build apps/windows/eToe.csproj -c Release --nologo

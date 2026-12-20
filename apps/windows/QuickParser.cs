@@ -211,7 +211,7 @@ public static class QuickParser
             }
             result.Date = today.AddDays(delta).ToString("yyyy-MM-dd");
         }
-        else if ((m = Cut(@"(?:(下个?|本|这)月)?\s*月底")) != null)
+        else if ((m = Cut(@"(?:(下个?月|本月|这个月|这月|本|这))?\s*月?底")) != null)
         {
             var shift = m.Groups[1].Value.StartsWith("下") ? 1 : 0;
             var firstOfNext = new DateTime(today.Year, today.Month, 1).AddMonths(shift + 1);

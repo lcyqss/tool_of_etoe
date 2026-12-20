@@ -148,7 +148,7 @@ export function parseQuickAdd(raw: string, today: string, projectNames: string[]
       delta += 7;
     }
     out.date = addDays(today, delta);
-  } else if ((m = cut(/(?:(下个?|本|这)月)?\s*月底/))) {
+  } else if ((m = cut(/(?:(下个?月|本月|这个月|这月|本|这))?\s*月?底/))) {
     const y = Number(today.slice(0, 4));
     const mo = Number(today.slice(5, 7));
     const shift = m[1]?.startsWith("下") ? 1 : 0;
