@@ -76,8 +76,8 @@ export function TaskRow({
             <span className={overdue ? "warn" : ""}>{relativeDay(inst.dueDate, today)}</span>
           )}
           {clock && <span className={overdue ? "warn" : "num"}>{clock}</span>}
-          {inst.isOverridden && inst.dueDate !== task.startDate && !done && (
-            <span className="tag">顺延自 {dateLabel(task.startDate)}</span>
+          {inst.isOverridden && (inst.movedFrom?.length ?? 0) > 0 && !done && (
+            <span className="tag">顺延自 {dateLabel(inst.movedFrom![0])}</span>
           )}
           {snoozed && clock !== "" && (
             <span className="tag">推迟到 {clockOf(snoozeUntil!.toISOString())}</span>

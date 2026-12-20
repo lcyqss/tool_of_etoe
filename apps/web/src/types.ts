@@ -57,6 +57,8 @@ export interface Instance {
   remindCount: number;
   promptedAt?: string | null;
   isOverridden?: boolean;
+  /** 顺延来源日期（可多次顺延，按先后顺序） */
+  movedFrom?: string[];
 }
 
 export interface Settings {

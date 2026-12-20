@@ -7,7 +7,12 @@ import { registerRoutes } from "./routes.ts";
 import { materialize } from "./materialize.ts";
 import { nowIso } from "./time.ts";
 
-const app = Fastify({ logger: true, bodyLimit: 1_000_000 });
+// 线上 API 在 Caddy / web 容器反代后面：信任 X-Forwarded-* 才能拿到真实客户端 IP、
+// 识别 https（Secure Cookie）。直接暴露 API 端口时可设 ETOE_TRUST_PROXY=0 关掉。
+const trustProxyEnv = (process.env.ETOE_TRUST_PROXY ?? "").toLowerCase();
+const trustProxy = !["0", "false", "off", "no"].includes(trustProxyEnv);
+
+const app = Fastify({ logger: true, bodyLimit: 1_000_000, trustProxy });
 
 await app.register(cookie);
 // 实时通道：/api/v1/ws。报文只有 {type,version}，不传业务数据

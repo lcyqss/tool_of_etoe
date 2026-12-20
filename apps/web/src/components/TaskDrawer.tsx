@@ -43,6 +43,8 @@ export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void 
   const [priority, setPriority] = useState<Priority>(task.priority);
   const [tags, setTags] = useState<string[]>(task.tags);
   const [tagText, setTagText] = useState("");
+  const [checklist, setChecklist] = useState(task.checklist ?? []);
+  const [checkText, setCheckText] = useState("");
   const [notes, setNotes] = useState(task.notes ?? "");
   const [fromToday, setFromToday] = useState(true);
   const [error, setError] = useState("");
@@ -71,17 +73,20 @@ export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void 
     return `手机最多要等 ${syncMinutes} 分钟才能同步到。这条距离到期只剩 ${Math.max(1, Math.round(leadMinutes))} 分钟，提醒可能来不及。`;
   }, [date, time, syncMinutes]);
 
-  // 这条任务今天的实例被顺延过吗？顺延后模板的 startDate 还是原来那天，
-  // 不说明的话会让人以为"日期已过但没标逾期"
+  // 这条任务被顺延过的实例：只认真正被 override 且记录了来源日期的，
+  // 否则循环任务会被别的日期实例误伤（误显示"已顺延"并把预览带偏）
   const movedInst = useMemo(() => {
     if (!task.id || task.id < 0) return undefined;
-    return state.instances.find(
-      (i) => i.taskId === task.id && i.status === "pending" && i.dueDate !== date,
-    );
-  }, [state.instances, task.id, date]);
+    return state.instances.find((i) => {
+      if (i.taskId !== task.id || i.status !== "pending" || !i.isOverridden) return false;
+      const from = i.movedFrom ?? [];
+      if (!from.length) return false;
+      return from.includes(date) || from.includes(today);
+    });
+  }, [state.instances, task.id, date, today]);
 
   const movedHint = movedInst
-    ? `今天这条已经顺延到 ${dateLabel(movedInst.dueDate)}（模板原定 ${dateLabel(date)}），提醒按顺延后的时间走。`
+    ? `这条待办已经顺延到 ${dateLabel(movedInst.dueDate)}（原定 ${dateLabel((movedInst.movedFrom ?? [])[0] ?? date)}），提醒按顺延后的时间走。`
     : "";
 
   const repeat: Repeat = useMemo(() => {    switch (rType) {
@@ -132,6 +137,13 @@ export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void 
     setTagText("");
   }
 
+  function addCheckItem() {
+    const text = checkText.trim();
+    if (!text || checklist.length >= 20) return;
+    setChecklist([...checklist, { text: text.slice(0, 60), done: false }]);
+    setCheckText("");
+  }
+
   async function save() {
     if (!title.trim()) {
       setError("先写点什么吧");
@@ -144,6 +156,10 @@ export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void 
       notes,
       priority,
       tags,
+      checklist: checklist
+        .map((c) => ({ text: c.text.trim().slice(0, 60), done: c.done === true }))
+        .filter((c) => c.text.length > 0)
+        .slice(0, 20),
       repeat,
       startDate: date,
       effectiveFrom: fromToday || !isEdit ? date : addDays(today, 1),
@@ -352,7 +368,7 @@ export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void 
                   <span>{remindMax}</span>
                   <button onClick={() => setRemindMax(Math.min(5, remindMax + 1))}>+</button>
                 </div>
-                <span className="hint">次（含逾期催办）</span>
+                <span className="hint">次（推迟和逾期催促不占次数）</span>
               </div>
             )}
           </div>
@@ -423,6 +439,67 @@ export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void 
                 ))}
               </div>
             )}
+          </div>
+
+          <div className="field">
+            <label>检查清单</label>
+            <div className="checklist">
+              {checklist.map((item, idx) => (
+                <div key={idx} className="check-item">
+                  <label className="check-box">
+                    <input
+                      type="checkbox"
+                      checked={item.done}
+                      onChange={(e) =>
+                        setChecklist((cur) =>
+                          cur.map((c, i) => (i === idx ? { ...c, done: e.target.checked } : c)),
+                        )
+                      }
+                    />
+                    <span />
+                  </label>
+                  <input
+                    className={`control check-input${item.done ? " done" : ""}`}
+                    value={item.text}
+                    maxLength={60}
+                    placeholder="清单项"
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      setChecklist((cur) => cur.map((c, i) => (i === idx ? { ...c, text: v } : c)));
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="icon-btn tiny"
+                    aria-label="删除清单项"
+                    onClick={() => setChecklist((cur) => cur.filter((_, i) => i !== idx))}
+                  >
+                    <X size={13} />
+                  </button>
+                </div>
+              ))}
+              {checklist.length < 20 && (
+                <div className="check-add">
+                  <input
+                    className="control"
+                    value={checkText}
+                    maxLength={60}
+                    placeholder="添加一项…"
+                    onChange={(e) => setCheckText(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                        e.preventDefault();
+                        addCheckItem();
+                      }
+                    }}
+                  />
+                  <button type="button" className="ghost sm" onClick={addCheckItem} disabled={!checkText.trim()}>
+                    添加
+                  </button>
+                </div>
+              )}
+            </div>
+            <div className="hint mt6">最多 20 项，每项 60 字；勾选状态随任务保存</div>
           </div>
 
           <div className="field">

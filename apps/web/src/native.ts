@@ -100,7 +100,8 @@ export async function syncPlan(): Promise<number> {
   }
 }
 
-export async function refreshStatus(): Promise<NativeStatus> {  try {
+export async function refreshStatus(): Promise<NativeStatus> {
+  try {
     const s = await EtAlarm.status();
     last = {
       scheduled: s.scheduled,

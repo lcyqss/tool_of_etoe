@@ -11,6 +11,8 @@ services:
       ETOE_DB: /data/app.db
       PORT: "3000"
       HOST: 0.0.0.0
+      # 线上走 HTTPS：会话 Cookie 带 Secure 标记
+      ETOE_COOKIE_SECURE: "1"
     volumes:
       - ./data:/data
     healthcheck:

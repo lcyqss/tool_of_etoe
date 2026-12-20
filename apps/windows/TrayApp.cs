@@ -30,10 +30,13 @@ public sealed class TrayApp : ApplicationContext
     private Point _hoverAt;
     private DateTime _suppressUntil = DateTime.MinValue;
     private ToolStripMenuItem? _hoverItem;
+    /// <summary>后台线程回调切回 UI 线程用的消息泵锚点（NotifyIcon 不是 Control，没法直接 BeginInvoke）</summary>
+    private readonly Control _invoker = new();
 
     public TrayApp()
     {
         _state = AppState.Load();
+        _ = _invoker.Handle; // 在 UI 线程强制创建句柄，之后后台线程才能 BeginInvoke
 
         // 实时通道：别的设备改了就立刻同步，不用等下一个定时周期
         _realtime = new Realtime(() =>
@@ -117,12 +120,12 @@ public sealed class TrayApp : ApplicationContext
         _timer.Start();
 
         // 连接状态变了要刷新托盘文字（"实时"/"轮询"）。
-        // StatusChanged 来自后台线程，用 BeginInvoke 切回 UI 线程再改控件。
+        // StatusChanged 来自后台线程，必须 BeginInvoke 切回 UI 线程再改控件。
         _realtime.StatusChanged += (_, _) =>
         {
             try
             {
-                if (_tray.Visible) _tray.Text = BuildTrayText();
+                if (_invoker.IsHandleCreated) _invoker.BeginInvoke(new Action(UpdateTrayText));
             }
             catch
             {
@@ -231,7 +234,9 @@ public sealed class TrayApp : ApplicationContext
             }
             if (ex.Message.Contains("401"))
             {
+                _realtime.Stop();
                 _state.Token = null;
+                _state.Items.Clear();
                 _state.Save();
                 _tray.Text = "eToe · 登录已过期";
                 _tray.BalloonTipTitle = "需要重新登录";
@@ -375,7 +380,7 @@ public sealed class TrayApp : ApplicationContext
             _state.Items.Remove(item);
             _state.Save();
         }
-        _tray.Text = $"eToe · {PendingToday()} 件待办";
+        UpdateTrayText();
     }
 
     /// <summary>告诉服务端"刚响了一次"，否则它不知道今天还剩几次</summary>
@@ -454,12 +459,14 @@ public sealed class TrayApp : ApplicationContext
                     }
                 }
             }
-            // 「每天最多响 N 次」在这里生效：只取前 N 个提前量，且已经响过的要扣掉
+            // 「每天最多响 N 次」在这里生效：按顺序最多触发 remaining 个尚未响过的档位。
+            // 不能先 Take(remaining) 再过滤——已经响过的档位会占掉名额，导致后面的档位永远漏掉。
             var remaining = Math.Max(0, item.RemindMax - item.RemindCount);
-            var offsets = item.RemindOffsets.OrderBy(o => o).Take(remaining).ToList();
-            for (var idx = 0; idx < offsets.Count; idx++)
+            var firedNow = 0;
+            var sortedOffsets = item.RemindOffsets.OrderBy(o => o).ToList();
+            for (var idx = 0; idx < sortedOffsets.Count && firedNow < remaining; idx++)
             {
-                var offset = offsets[idx];
+                var offset = sortedOffsets[idx];
                 var at = item.DueAt.AddMinutes(offset);
                 // 比推迟时刻还早的提醒已经被这次推迟取代了
                 if (snoozeAt != DateTimeOffset.MinValue && at <= snoozeAt) continue;
@@ -468,8 +475,9 @@ public sealed class TrayApp : ApplicationContext
                 var key = $"{item.InstanceId}:{offset}:{at:yyyyMMddHHmm}";
                 if (_state.Fired.Contains(key)) continue;
                 _state.Fired.Add(key);
+                firedNow++;
                 // 「最后一次」看的是每日提醒额度，不是提前量个数：只设了「到点」时额度还剩 2 次，不该标成最后一次
-                var isLastAllowed = item.RemindCount + 1 >= item.RemindMax;
+                var isLastAllowed = item.RemindCount + firedNow >= item.RemindMax;
                 due.Add((item, offset, isLastAllowed));
                 _ = ReportRemindedAsync(item.InstanceId);
             }
@@ -611,6 +619,7 @@ public sealed class TrayApp : ApplicationContext
         _panel.Dispose();
         _tray.Visible = false;
         _tray.Dispose();
+        _invoker.Dispose();
         ExitThread();
     }
 }

@@ -11,7 +11,16 @@ import {
 import type { AppState, Instance, Row, Settings, Task } from "./types";
 import { todayKey } from "./lib/date";
 import { toRows } from "./lib/recurrence";
-import { ApiError, api, getBase, getToken, instanceFromApi, taskFromApi, toPayload } from "./lib/api";
+import {
+  ApiError,
+  api,
+  getBase,
+  getToken,
+  instanceFromApi,
+  setUnauthorizedHandler,
+  taskFromApi,
+  toPayload,
+} from "./lib/api";
 import { isNative, nativeLogout, pushToday, startNativeBridge, syncPlan } from "./native";
 
 const EMPTY_STATE: AppState = {
@@ -261,6 +270,17 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     void boot();
   }, [boot]);
+
+  // 会话过期/设备令牌被吊销：任何接口返回 401（登录/初始化除外）都直接回到登录页
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      setState(EMPTY_STATE);
+      setMe(null);
+      setStatus("anon");
+      if (isNative()) void nativeLogout();
+    });
+    return () => setUnauthorizedHandler(null);
+  }, []);
 
   // 真机：进入应用后注册通知按钮、排闹钟，回到前台时重新同步
   useEffect(() => {
@@ -549,7 +569,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       setState((s) => ({ ...s, settings: { ...s.settings, ...patch } }));
       api
         .patchSettings(patch)
-        .then(() => setSettingsSavedAt(Date.now()))
+        .then((next) => {
+          // 以服务端归一化后的结果为准（时间格式、去重等）
+          setState((s) => ({ ...s, settings: next }));
+          setSettingsSavedAt(Date.now());
+        })
         .catch((err: Error) => {
           notify(err.message);
           void reload();
@@ -604,7 +628,7 @@ export function useStore(): StoreValue {
 }
 
 let seq = 0;
-export function emptyTask(): Task {
+export function emptyTask(allDayRemindAt = "09:00"): Task {
   const today = todayKey();
   return {
     id: -Date.now() - seq++,
@@ -617,7 +641,7 @@ export function emptyTask(): Task {
     repeat: { kind: "once" },
     startDate: today,
     dueTime: null,
-    remindAt: "09:00",
+    remindAt: allDayRemindAt || "09:00",
     remindOffsets: [0],
     remindMax: 3,
     status: "active",

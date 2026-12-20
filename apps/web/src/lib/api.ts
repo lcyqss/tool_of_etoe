@@ -10,6 +10,32 @@ export class ApiError extends Error {
   }
 }
 
+/** 会话失效（401）时的统一回调：由 store 注册，用来回到登录页 */
+let unauthorizedHandler: (() => void) | null = null;
+export function setUnauthorizedHandler(fn: (() => void) | null): void {
+  unauthorizedHandler = fn;
+}
+
+function parseJson(text: string): unknown {
+  if (!text) return null;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+function errorFrom(res: Response, text: string): ApiError {
+  const data = parseJson(text) as { error?: { code?: string; message?: string } } | null | undefined;
+  const message = data?.error?.message ?? `请求失败（HTTP ${res.status}）`;
+  return new ApiError(res.status, data?.error?.code ?? "ERROR", message);
+}
+
+function networkError(err: unknown): ApiError {
+  const detail = err instanceof Error ? err.message : String(err);
+  return new ApiError(0, "NETWORK", `连不上服务器：${detail}`);
+}
+
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const base = getBase();
   const token = getToken();
@@ -22,18 +48,52 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   }
   if (token) headers.Authorization = `Bearer ${token}`;
 
-  const res = await fetch(`${base}/api/v1${path}`, {
-    ...init,
-    headers,
-    // 浏览器里靠同源 Cookie；App 里没有 Cookie，用 Bearer
-    credentials: base ? "omit" : "include",
-  });
+  let res: Response;
+  try {
+    res = await fetch(`${base}/api/v1${path}`, {
+      ...init,
+      headers,
+      // 浏览器里靠同源 Cookie；App 里没有 Cookie，用 Bearer
+      credentials: base ? "omit" : "include",
+    });
+  } catch (err) {
+    throw networkError(err);
+  }
   const text = await res.text();
-  const data = text ? JSON.parse(text) : null;
   if (!res.ok) {
-    throw new ApiError(res.status, data?.error?.code ?? "ERROR", data?.error?.message ?? "请求失败");
+    const err = errorFrom(res, text);
+    // 登录/初始化本身返回 401 是正常的（密码错），不要触发"会话过期"
+    if (res.status === 401 && !path.startsWith("/auth/login") && !path.startsWith("/auth/setup")) {
+      unauthorizedHandler?.();
+    }
+    throw err;
+  }
+  const data = parseJson(text);
+  if (text && data === undefined) {
+    throw new ApiError(res.status, "BAD_RESPONSE", "服务器返回了无法解析的内容");
   }
   return data as T;
+}
+
+/** 取纯文本响应（如 .ics 导出）：同样带 Cookie / Bearer 鉴权 */
+async function requestText(path: string): Promise<string> {
+  const base = getBase();
+  const token = getToken();
+  const headers: Record<string, string> = {};
+  if (token) headers.Authorization = `Bearer ${token}`;
+  let res: Response;
+  try {
+    res = await fetch(`${base}/api/v1${path}`, { headers, credentials: base ? "omit" : "include" });
+  } catch (err) {
+    throw networkError(err);
+  }
+  const text = await res.text();
+  if (!res.ok) {
+    const err = errorFrom(res, text);
+    if (res.status === 401) unauthorizedHandler?.();
+    throw err;
+  }
+  return text;
 }
 
 /** 原生 App：服务器地址 + 设备令牌都存在 localStorage，浏览器里两个都是空 */
@@ -168,6 +228,7 @@ export interface ApiInstance {
   remindCount: number;
   promptedAt: string | null;
   isOverridden: boolean;
+  movedFrom?: string[];
   title: string;
   projectId: number | null;
   projectName: string | null;
@@ -246,6 +307,7 @@ export function instanceFromApi(i: ApiInstance): Instance {
     remindCount: i.remindCount,
     promptedAt: i.promptedAt,
     isOverridden: i.isOverridden,
+    movedFrom: i.movedFrom ?? [],
   };
 }
 
@@ -347,7 +409,10 @@ export const api = {
     }),
   adminOverview: () => request<ApiAdminOverview>("/admin/overview"),
   stats: (days = 30) => request<ApiStats>(`/stats?days=${days}`),
-  icsUrl: () => `${getBase()}/api/v1/export.ics`,
+  /** 服务端全量 JSON 导出（含窗口外的历史记录），带鉴权 */
+  exportJson: () => request<unknown>("/export.json"),
+  /** 日历订阅文本，带鉴权（App 内没有 Cookie 必须走 Bearer） */
+  exportIcs: () => requestText("/export.ics"),
 
   projects: () => request<ApiProject[]>("/projects"),
   createProject: (name: string, color: string) =>

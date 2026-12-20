@@ -95,8 +95,13 @@ export interface DayBuckets {
   prompt: Row[]; // 逾期满 7 天、还没处理过的
 }
 
-/** 今日页需要的四个分组（docs/spec/04 §3.3） */
-export function bucketToday(rows: Row[], today = todayKey(), now = nowMinutes()): DayBuckets {
+/** 今日页需要的四个分组（docs/spec/04 §3.3）；promptDays 为逾期待处理阈值（默认 7 天） */
+export function bucketToday(
+  rows: Row[],
+  today = todayKey(),
+  now = nowMinutes(),
+  promptDays = 7,
+): DayBuckets {
   const overdue: Row[] = [];
   const todayRows: Row[] = [];
   const done: Row[] = [];
@@ -115,7 +120,7 @@ export function bucketToday(rows: Row[], today = todayKey(), now = nowMinutes())
     if (inst.dueDate < today) {
       overdue.push(row);
       const overdueDays = diffDays(inst.dueDate, today);
-      if (overdueDays > 7 && !inst.promptedAt) prompt.push(row);
+      if (overdueDays > promptDays && !inst.promptedAt) prompt.push(row);
     }
   }
 

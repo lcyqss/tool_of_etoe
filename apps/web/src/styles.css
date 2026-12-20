@@ -1816,6 +1816,75 @@ textarea.control {
 .setting-title {
   font-size: 13.5px;
 }
+
+/* ---------- 任务抽屉：检查清单 ---------- */
+.checklist {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.check-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.check-box {
+  position: relative;
+  width: 18px;
+  height: 18px;
+  flex: none;
+  cursor: pointer;
+}
+.check-box input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  margin: 0;
+  cursor: pointer;
+}
+.check-box span {
+  display: block;
+  width: 18px;
+  height: 18px;
+  border: 1.5px solid #cfcabb;
+  border-radius: 5px;
+  background: #fff;
+  transition: 0.15s;
+}
+.check-box input:checked + span {
+  background: #2f6f5e;
+  border-color: #2f6f5e;
+}
+.check-box input:checked + span::after {
+  content: "";
+  position: absolute;
+  left: 6px;
+  top: 3px;
+  width: 5px;
+  height: 9px;
+  border: solid #fff;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+.check-input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 9px;
+  font-size: 13px;
+}
+.check-input.done {
+  color: #9a968c;
+  text-decoration: line-through;
+}
+.check-add {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.check-add .control {
+  flex: 1;
+  min-width: 0;
+}
 .foot-note {
   font-size: 12px;
   color: #a4a096;

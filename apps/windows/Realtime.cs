@@ -23,7 +23,8 @@ public sealed class Realtime : IDisposable
     /// <summary>服务端地址或令牌变了，重连</summary>
     public event Action<string, int>? StatusChanged;
 
-    public bool Connected { get; private set; }
+    private volatile bool _connected;
+    public bool Connected => _connected;
 
     public Realtime(Action onPlanChanged)
     {
@@ -45,7 +46,7 @@ public sealed class Realtime : IDisposable
     {
         try { _cts?.Cancel(); } catch { }
         _cts = null;
-        Connected = false;
+        _connected = false;
     }
 
     private async Task LoopAsync(CancellationToken ct)
@@ -62,7 +63,7 @@ public sealed class Realtime : IDisposable
                 // 心跳：30 秒一次，比默认更省电也比浏览器默认更慢
                 ws.Options.KeepAliveInterval = TimeSpan.FromSeconds(30);
                 await ws.ConnectAsync(new Uri($"{wsUrl}/api/v1/ws"), ct);
-                Connected = true;
+                _connected = true;
                 attempt = 0;
                 StatusChanged?.Invoke("online", 0);
 
@@ -88,7 +89,12 @@ public sealed class Realtime : IDisposable
             }
             finally
             {
-                Connected = false;
+                // 掉线也要通知托盘把「实时」切回「轮询」，不能等下一次同步
+                if (_connected)
+                {
+                    _connected = false;
+                    StatusChanged?.Invoke("offline", 0);
+                }
             }
 
             if (ct.IsCancellationRequested) return;

@@ -6,7 +6,7 @@ import { repeatLabel } from "../lib/recurrence";
 import type { Task } from "../types";
 
 export function QuickAdd({ onClose, initial = "" }: { onClose: () => void; initial?: string }) {
-  const { saveTask, today } = useStore();
+  const { saveTask, today, state } = useStore();
   const [text, setText] = useState(initial);
   const [shake, setShake] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -35,7 +35,7 @@ export function QuickAdd({ onClose, initial = "" }: { onClose: () => void; initi
       repeat: parsed.repeat ?? { kind: "once" },
       startDate: parsed.date ?? today,
       dueTime: parsed.time,
-      remindAt: "09:00",
+      remindAt: state.settings.allDayRemindAt || "09:00",
       remindOffsets: [0],
       remindMax: 3,
       status: "active",

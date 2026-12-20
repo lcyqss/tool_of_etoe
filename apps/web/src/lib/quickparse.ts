@@ -36,7 +36,9 @@ export function parseQuickAdd(raw: string, today: string): Parsed {
   };
 
   s = s.replace(/#([^\s#!！]+)/g, (_, tag: string) => {
-    out.tags.push(tag);
+    // 与服务端校验保持一致：标签最多 12 字、最多 5 个、去重
+    const clean = tag.trim().slice(0, 12);
+    if (clean && !out.tags.includes(clean) && out.tags.length < 5) out.tags.push(clean);
     return " ";
   });
 

@@ -2,9 +2,11 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { readdirSync, statfsSync, statSync } from "node:fs";
 import {
   db,
+  bumpAllPlans,
   bumpPlan,
   dbFile,
   getState,
+  globalPlanVersion,
   planVersion,
   setState,
   type InstanceRow,
@@ -16,6 +18,14 @@ import { materialize } from "./materialize.ts";
 import { validateRrule, type Rrule } from "./recurrence.ts";
 import { addDays, localDate, localTime, nowIso, zonedToUtc } from "./time.ts";
 import { addClient, addStream, clientCount, clientCounts } from "./realtime.ts";
+
+// 线上是「宿主机 Caddy(https) → web 容器 Caddy(http) → api」两跳反代，
+// 内层 Caddy 可能把 X-Forwarded-Proto 覆盖成 http，所以生产 compose 里显式设
+// ETOE_COOKIE_SECURE=1，保证会话 Cookie 一定带 Secure 标记。
+const forceSecureCookie = ["1", "true", "on", "yes"].includes(
+  (process.env.ETOE_COOKIE_SECURE ?? "").toLowerCase(),
+);
+const cookieIsSecure = (req: FastifyRequest): boolean => forceSecureCookie || req.protocol === "https";
 
 class ApiError extends Error {
   status: number;
@@ -64,6 +74,84 @@ function dateStr(v: unknown, field: string): string {
 function timeStr(v: unknown, field: string): string {
   if (typeof v !== "string" || !/^([01]\d|2[0-3]):[0-5]\d$/.test(v)) throw bad("时间格式要是 HH:mm", field);
   return v;
+}
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+function boolField(v: unknown, field: string): boolean {
+  if (typeof v !== "boolean") throw bad("必须是 true 或 false", field);
+  return v;
+}
+
+function validTimezone(tz: string): boolean {
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: tz }).format(new Date());
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** 标签：最多 5 个、每个最多 12 字、去重（去掉开头的 #） */
+function tagsField(v: unknown, field: string): string[] {
+  if (!Array.isArray(v)) throw bad("标签格式不对", field);
+  if (v.length > 5) throw bad("最多 5 个标签", field);
+  const out: string[] = [];
+  for (const raw of v) {
+    if (typeof raw !== "string") throw bad("标签必须是文字", field);
+    const tag = raw.trim().replace(/^#/, "");
+    if (!tag) continue;
+    if (tag.length > 12) throw bad("每个标签最多 12 个字", field);
+    if (!out.includes(tag)) out.push(tag);
+  }
+  return out;
+}
+
+/** 检查清单：最多 20 项、每项最多 60 字 */
+function checklistField(v: unknown, field: string): { text: string; done: boolean }[] {
+  if (!Array.isArray(v)) throw bad("检查清单格式不对", field);
+  if (v.length > 20) throw bad("检查清单最多 20 项", field);
+  const out: { text: string; done: boolean }[] = [];
+  for (const item of v) {
+    if (!isPlainObject(item)) throw bad("检查清单项格式不对", field);
+    if (typeof item.text !== "string") throw bad("检查清单内容必须是文字", field);
+    const text = item.text.trim();
+    if (text.length > 60) throw bad("检查清单每项最多 60 个字", field);
+    if (!text) continue;
+    out.push({ text, done: item.done === true });
+  }
+  return out;
+}
+
+/** 提醒偏移：最多 5 档，整数分钟，范围 -1440..1440，去重 */
+function offsetsField(v: unknown, field: string): number[] {
+  if (!Array.isArray(v)) throw bad("提醒偏移格式不对", field);
+  if (v.length > 5) throw bad("最多 5 档提醒", field);
+  const out: number[] = [];
+  for (const o of v) {
+    if (typeof o !== "number" || !Number.isInteger(o) || o < -1440 || o > 1440) {
+      throw bad("提醒偏移不合法", field);
+    }
+    if (!out.includes(o)) out.push(o);
+  }
+  return out;
+}
+
+function positiveIntArrayField(v: unknown, field: string, maxLen: number, minLen: number): number[] {
+  if (!Array.isArray(v)) throw bad("格式不对", field);
+  if (v.length < minLen || v.length > maxLen) {
+    throw bad(minLen === maxLen ? `需要 ${maxLen} 项` : `项目数要在 ${minLen}–${maxLen}`, field);
+  }
+  const out: number[] = [];
+  for (const m of v) {
+    if (typeof m !== "number" || !Number.isInteger(m) || m < 1 || m > 1440) {
+      throw bad("取值要在 1–1440 分钟", field);
+    }
+    if (!out.includes(m)) out.push(m);
+  }
+  return out;
 }
 
 const DEFAULT_SETTINGS = {
@@ -132,6 +220,87 @@ function putSettings(userId: number, patch: Record<string, unknown>) {
     "INSERT INTO setting(user_id, key, value) VALUES(?, ?, ?) ON CONFLICT(user_id, key) DO UPDATE SET value = excluded.value",
   );
   for (const [k, v] of Object.entries(patch)) stmt.run(userId, k, JSON.stringify(v));
+}
+
+const SETTING_KEYS = [
+  "quietHours",
+  "digestMorning",
+  "digestEvening",
+  "allDayRemindAt",
+  "muteUntil",
+  "snoozeOptions",
+  "overduePromptDays",
+  "overdueNudge",
+] as const;
+
+/** 白名单校验并归一化设置补丁：拒绝未知字段，嵌套结构按当前值合并后校验 */
+function normalizeSettingsPatch(input: unknown, current: Settings): Partial<Settings> {
+  if (!isPlainObject(input)) throw bad("设置格式不对");
+  for (const key of Object.keys(input)) {
+    if (!(SETTING_KEYS as readonly string[]).includes(key)) {
+      throw new ApiError(400, "VALIDATION_FAILED", `不支持的设置项：${key}`, key);
+    }
+  }
+  const out: Partial<Settings> = {};
+
+  if (input.quietHours !== undefined) {
+    const v = input.quietHours;
+    if (!isPlainObject(v)) throw bad("免打扰设置格式不对", "quietHours");
+    const next = { ...current.quietHours };
+    if (v.enabled !== undefined) next.enabled = boolField(v.enabled, "quietHours.enabled");
+    if (v.from !== undefined) next.from = timeStr(v.from, "quietHours.from");
+    if (v.to !== undefined) next.to = timeStr(v.to, "quietHours.to");
+    out.quietHours = next;
+  }
+
+  for (const key of ["digestMorning", "digestEvening"] as const) {
+    const raw = input[key];
+    if (raw === undefined) continue;
+    if (!isPlainObject(raw)) throw bad("汇总设置格式不对", key);
+    const next = { ...current[key] };
+    if (raw.enabled !== undefined) next.enabled = boolField(raw.enabled, `${key}.enabled`);
+    if (raw.time !== undefined) next.time = timeStr(raw.time, `${key}.time`);
+    out[key] = next;
+  }
+
+  if (input.allDayRemindAt !== undefined) {
+    out.allDayRemindAt = timeStr(input.allDayRemindAt, "allDayRemindAt");
+  }
+
+  if (input.muteUntil !== undefined) {
+    if (input.muteUntil === null) out.muteUntil = null;
+    else {
+      if (typeof input.muteUntil !== "string" || Number.isNaN(Date.parse(input.muteUntil))) {
+        throw bad("静默截止时间格式不对", "muteUntil");
+      }
+      out.muteUntil = new Date(input.muteUntil).toISOString();
+    }
+  }
+
+  if (input.snoozeOptions !== undefined) {
+    out.snoozeOptions = positiveIntArrayField(input.snoozeOptions, "snoozeOptions", 3, 1);
+  }
+
+  if (input.overduePromptDays !== undefined) {
+    const n = input.overduePromptDays;
+    if (typeof n !== "number" || !Number.isInteger(n) || n < 1 || n > 30) {
+      throw bad("取值要在 1–30 天", "overduePromptDays");
+    }
+    out.overduePromptDays = n;
+  }
+
+  if (input.overdueNudge !== undefined) {
+    const v = input.overdueNudge;
+    if (!isPlainObject(v)) throw bad("逾期催促设置格式不对", "overdueNudge");
+    const next = { ...current.overdueNudge };
+    if (v.enabled !== undefined) next.enabled = boolField(v.enabled, "overdueNudge.enabled");
+    if (v.offsets !== undefined) {
+      next.offsets = positiveIntArrayField(v.offsets, "overdueNudge.offsets", 3, 0).sort((a, b) => a - b);
+    }
+    out.overdueNudge = next;
+  }
+
+  return out;
 }
 
 function repeatLabel(kind: string, rrule: string | null): string {
@@ -205,6 +374,7 @@ function instanceOut(i: JoinedInstance) {
     remindMax: i.remind_max,
     promptedAt: i.prompted_at,
     isOverridden: i.is_overridden === 1,
+    movedFrom: i.moved_from ? i.moved_from.split(",").filter(Boolean) : [],
     title: i.title_snapshot || i.task_title,
     projectId: i.project_id,
     projectName: i.project_name,
@@ -251,12 +421,19 @@ export async function registerRoutes(app: FastifyInstance) {
       if (!token) return null;
       const row = db
         .prepare(
-          `SELECT u.*, d.id AS device_id FROM device d JOIN user u ON u.id = d.user_id
+          `SELECT u.*, d.id AS device_id, d.last_seen_at AS device_last_seen_at
+             FROM device d JOIN user u ON u.id = d.user_id
             WHERE d.token_hash = ? AND d.revoked_at IS NULL AND d.expires_at > ?`,
         )
-        .get(hashToken(token), nowIso()) as unknown as (UserRow & { device_id: number }) | undefined;
+        .get(hashToken(token), nowIso()) as unknown as
+        | (UserRow & { device_id: number; device_last_seen_at: string | null })
+        | undefined;
       if (!row) return null;
-      db.prepare("UPDATE device SET last_seen_at = ? WHERE id = ?").run(nowIso(), row.device_id);
+      const now = Date.now();
+      // 每个请求都写一次 last_seen_at 会造成无谓的 WAL 写放大：60 秒内只写一次
+      if (!row.device_last_seen_at || now - Date.parse(row.device_last_seen_at) > 60_000) {
+        db.prepare("UPDATE device SET last_seen_at = ? WHERE id = ?").run(new Date(now).toISOString(), row.device_id);
+      }
       assertEnabled(row);
       return row;
     }
@@ -266,12 +443,18 @@ export async function registerRoutes(app: FastifyInstance) {
     if (!token) return null;
     const row = db
       .prepare(
-        `SELECT u.* FROM session s JOIN user u ON u.id = s.user_id
+        `SELECT u.*, s.last_used_at AS session_last_used_at FROM session s JOIN user u ON u.id = s.user_id
           WHERE s.token_hash = ? AND s.revoked_at IS NULL AND s.expires_at > ?`,
       )
-      .get(hashToken(token), nowIso()) as unknown as UserRow | undefined;
+      .get(hashToken(token), nowIso()) as unknown as (UserRow & { session_last_used_at: string | null }) | undefined;
     if (!row) return null;
-    db.prepare("UPDATE session SET last_used_at = ? WHERE token_hash = ?").run(nowIso(), hashToken(token));
+    const now = Date.now();
+    if (!row.session_last_used_at || now - Date.parse(row.session_last_used_at) > 60_000) {
+      db.prepare("UPDATE session SET last_used_at = ? WHERE token_hash = ?").run(
+        new Date(now).toISOString(),
+        hashToken(token),
+      );
+    }
     assertEnabled(row);
     return row;
   }
@@ -313,7 +496,7 @@ export async function registerRoutes(app: FastifyInstance) {
       sameSite: "lax",
       path: "/",
       maxAge: 7 * 24 * 3600,
-      secure: req.protocol === "https",
+      secure: cookieIsSecure(req),
     });
   }
 
@@ -324,7 +507,7 @@ export async function registerRoutes(app: FastifyInstance) {
       version: "0.1.0",
       db: "ok",
       initialized,
-      planVersion: planVersion(),
+      planVersion: globalPlanVersion(),
       lastTickAt: getState("last_tick_at", ""),
       wsClients: clientCount(),
       realtime: clientCounts(),
@@ -375,10 +558,10 @@ export async function registerRoutes(app: FastifyInstance) {
       return;
     }
 
-    const remove = addClient(socket as never);
+    const remove = addClient(socket as never, user.id);
     // 只发版本号，不发业务数据
     try {
-      socket.send(JSON.stringify({ type: "plan", version: planVersion() }));
+      socket.send(JSON.stringify({ type: "plan", version: planVersion(user.id) }));
     } catch {
       /* 忽略 */
     }
@@ -436,9 +619,9 @@ export async function registerRoutes(app: FastifyInstance) {
       "X-Accel-Buffering": "no",
     });
     res.write(`retry: 3000\n\n`);
-    res.write(`data: ${JSON.stringify({ type: "plan", version: planVersion() })}\n\n`);
+    res.write(`data: ${JSON.stringify({ type: "plan", version: planVersion(user.id) })}\n\n`);
 
-    const remove = addStream(res);
+    const remove = addStream(res, user.id);
     // 20 秒一个心跳：既保活又让客户端知道连接还在（不用太频繁，省电）
     const heartbeat = setInterval(() => {
       try {
@@ -464,6 +647,7 @@ export async function registerRoutes(app: FastifyInstance) {
     const username = str(body.username, "username", 3, 32);
     const password = str(body.password, "password", 8, 128);
     const timezone = typeof body.timezone === "string" && body.timezone ? body.timezone : "Asia/Shanghai";
+    if (!validTimezone(timezone)) throw bad("时区不合法", "timezone");
     const createdAt = nowIso();
 
     const info = db
@@ -480,7 +664,7 @@ export async function registerRoutes(app: FastifyInstance) {
   // ---------- 登录限流（内存，重启清零） ----------
   const loginAttempts = new Map<string, { count: number; until: number }>();
   const WINDOW_MS = 15 * 60_000;
-  const MAX_FAILS = 10;
+  const MAX_FAILS = 5;
 
   function throttleKey(req: FastifyRequest, username: string): string {
     return `${req.ip}:${username.toLowerCase()}`;
@@ -569,7 +753,7 @@ export async function registerRoutes(app: FastifyInstance) {
     const user = requireUser(req);
     const body = (req.body ?? {}) as Record<string, unknown>;
     const clientVersion = typeof body.planVersion === "number" ? body.planVersion : 0;
-    const version = planVersion();
+    const version = planVersion(user.id);
     return {
       serverTime: nowIso(),
       planVersion: version,
@@ -582,7 +766,12 @@ export async function registerRoutes(app: FastifyInstance) {
   app.post("/api/v1/auth/logout", async (req, reply) => {
     const token = (req.cookies as Record<string, string | undefined> | undefined)?.sid;
     if (token) db.prepare("UPDATE session SET revoked_at = ? WHERE token_hash = ?").run(nowIso(), hashToken(token));
-    reply.clearCookie("sid", { path: "/" });
+    reply.clearCookie("sid", {
+      path: "/",
+      httpOnly: true,
+      sameSite: "lax",
+      secure: cookieIsSecure(req),
+    });
     return { ok: true };
   });
 
@@ -592,7 +781,7 @@ export async function registerRoutes(app: FastifyInstance) {
       user: { id: user.id, username: user.username, timezone: user.timezone, role: user.role },
       client: { syncMinutes: syncMinutes() },
       settings: getSettings(user.id),
-      planVersion: planVersion(),
+      planVersion: planVersion(user.id),
       serverTime: nowIso(),
     };
   });
@@ -632,7 +821,8 @@ export async function registerRoutes(app: FastifyInstance) {
            LEFT JOIN project p ON p.id = t.project_id
           WHERE i.user_id = ?
             AND (i.due_date BETWEEN ? AND ?
-                 OR (i.status = 'pending' AND i.due_date < ? AND i.due_date >= ?))
+                 OR (i.status = 'pending' AND i.due_date < ? AND i.due_date >= ?)
+                 OR t.kind = 'once')
           ORDER BY i.due_date, i.due_at`,
       )
       .all(user.id, from, to, from, addDays(today, -365)) as unknown as JoinedInstance[];
@@ -645,14 +835,14 @@ export async function registerRoutes(app: FastifyInstance) {
 
     return {
       today,
-      planVersion: planVersion(),
+      planVersion: planVersion(user.id),
       serverTime: nowIso(),
       user: { id: user.id, username: user.username, timezone: user.timezone, role: user.role },
       client: { syncMinutes: syncMinutes() },
       settings: getSettings(user.id),
       projects: projects.map(projectOut),
       tasks: taskRows.map(taskOut),
-      instances: { today, planVersion: planVersion(), items: instanceRows.map(instanceOut) },
+      instances: { today, planVersion: planVersion(user.id), items: instanceRows.map(instanceOut) },
       devices: devices.map(deviceOut),
     };
   });
@@ -686,7 +876,7 @@ export async function registerRoutes(app: FastifyInstance) {
     const info = db
       .prepare("INSERT INTO project(user_id, name, color, icon, sort, created_at, updated_at) VALUES(?,?,?,?,?,?,?)")
       .run(user.id, name, color, icon, 0, ts, ts);
-    bumpPlan();
+    bumpPlan(user.id);
     return reply.status(201).send({ id: Number(info.lastInsertRowid), name, color, icon, sort: 0, taskCount: 0 });
   });
 
@@ -720,13 +910,17 @@ export async function registerRoutes(app: FastifyInstance) {
     sets.push("updated_at = ?");
     vals.push(nowIso(), id, user.id);
     db.prepare(`UPDATE project SET ${sets.join(", ")} WHERE id = ? AND user_id = ?`).run(...(vals as never[]));
-    bumpPlan();
+    bumpPlan(user.id);
     return { ok: true };
   });
 
   app.delete("/api/v1/projects/:id", async (req) => {
     const user = requireUser(req);
     const id = Number((req.params as { id: string }).id);
+    const row = db
+      .prepare("SELECT id FROM project WHERE id = ? AND user_id = ? AND deleted_at IS NULL")
+      .get(id, user.id);
+    if (!row) throw new ApiError(404, "NOT_FOUND", "项目不存在");
     db.prepare("UPDATE task SET project_id = NULL, updated_at = ? WHERE project_id = ? AND user_id = ?").run(
       nowIso(),
       id,
@@ -738,7 +932,7 @@ export async function registerRoutes(app: FastifyInstance) {
       id,
       user.id,
     );
-    bumpPlan();
+    bumpPlan(user.id);
     return { ok: true };
   });
 
@@ -782,7 +976,10 @@ export async function registerRoutes(app: FastifyInstance) {
     const user = requireUser(req);
     const body = (req.body ?? {}) as Record<string, unknown>;
     const title = str(body.title, "title", 1, 80);
-    const kind = body.kind === "recurring" ? "recurring" : "once";
+    if (body.kind !== undefined && body.kind !== "once" && body.kind !== "recurring") {
+      throw bad("循环类型只能是 once 或 recurring", "kind");
+    }
+    const kind: "once" | "recurring" = body.kind === "recurring" ? "recurring" : "once";
     const startDate = body.startDate ? dateStr(body.startDate, "startDate") : localDate(user.timezone);
     const dueTime = body.dueTime === null || body.dueTime === undefined ? null : timeStr(body.dueTime, "dueTime");
     const remindAt = body.remindAt ? timeStr(body.remindAt, "remindAt") : null;
@@ -791,8 +988,9 @@ export async function registerRoutes(app: FastifyInstance) {
       const err = validateRrule(rrule);
       if (err) throw bad(err, "rrule");
     }
-    const offsets = Array.isArray(body.remindOffsets) ? (body.remindOffsets as number[]) : [0];
-    if (offsets.some((o) => typeof o !== "number" || o < -1440 || o > 1440)) throw bad("提醒偏移不合法", "remindOffsets");
+    const offsets = body.remindOffsets === undefined ? [0] : offsetsField(body.remindOffsets, "remindOffsets");
+    const tags = body.tags === undefined ? [] : tagsField(body.tags, "tags");
+    const checklist = body.checklist === undefined ? [] : checklistField(body.checklist, "checklist");
     const projectId = body.projectId === null || body.projectId === undefined ? null : Number(body.projectId);
     if (projectId !== null) {
       const p = db.prepare("SELECT id FROM project WHERE id = ? AND user_id = ? AND deleted_at IS NULL").get(projectId, user.id);
@@ -812,8 +1010,8 @@ export async function registerRoutes(app: FastifyInstance) {
         title,
         typeof body.notes === "string" ? body.notes.slice(0, 2000) : null,
         intIn(body.priority, "priority", 0, 2, 1),
-        JSON.stringify(Array.isArray(body.tags) ? body.tags.slice(0, 5).map(String) : []),
-        JSON.stringify(Array.isArray(body.checklist) ? body.checklist : []),
+        JSON.stringify(tags),
+        JSON.stringify(checklist),
         kind,
         startDate,
         dueTime,
@@ -869,30 +1067,42 @@ export async function registerRoutes(app: FastifyInstance) {
       }
     }
     if (body.priority !== undefined) set("priority", intIn(body.priority, "priority", 0, 2, 1));
-    if (body.tags !== undefined)
-      set("tags", JSON.stringify(Array.isArray(body.tags) ? body.tags.slice(0, 5).map(String) : []));
-    if (body.checklist !== undefined)
-      set("checklist", JSON.stringify(Array.isArray(body.checklist) ? body.checklist : []));
-    if (body.remindOffsets !== undefined)
-      set("remind_offsets", JSON.stringify(Array.isArray(body.remindOffsets) ? body.remindOffsets : [0]));
+    if (body.tags !== undefined) set("tags", JSON.stringify(tagsField(body.tags, "tags")));
+    if (body.checklist !== undefined) set("checklist", JSON.stringify(checklistField(body.checklist, "checklist")));
+    if (body.remindOffsets !== undefined) {
+      set("remind_offsets", JSON.stringify(offsetsField(body.remindOffsets, "remindOffsets")));
+    }
     if (body.remindMax !== undefined) set("remind_max", intIn(body.remindMax, "remindMax", 1, 5, 3));
     if (body.dueTime !== undefined) set("due_time", body.dueTime === null ? null : timeStr(body.dueTime, "dueTime"));
     if (body.remindAt !== undefined) set("remind_at", body.remindAt === null ? null : timeStr(body.remindAt, "remindAt"));
     if (body.startDate !== undefined) set("start_date", dateStr(body.startDate, "startDate"));
 
-    if (body.rrule !== undefined) {
-      const kind = body.kind ?? row.kind;
-      if (kind === "recurring") {
-        const err = validateRrule(body.rrule);
+    // kind 与 rrule 必须保持一致：循环任务必须有合法 rrule，一次性任务清空 rrule
+    if (body.kind !== undefined && body.kind !== "once" && body.kind !== "recurring") {
+      throw bad("循环类型只能是 once 或 recurring", "kind");
+    }
+    if (body.rrule !== undefined || body.kind !== undefined) {
+      let nextKind: "once" | "recurring" = row.kind;
+      if (body.kind !== undefined) nextKind = body.kind as "once" | "recurring";
+      // 只传 rrule 时按它推导循环类型（null 即一次性）
+      if (body.rrule !== undefined && body.kind === undefined) nextKind = body.rrule === null ? "once" : "recurring";
+      if (nextKind === "recurring") {
+        let rrule = body.rrule;
+        if (rrule === undefined) {
+          try {
+            rrule = row.rrule ? JSON.parse(row.rrule) : null;
+          } catch {
+            rrule = null;
+          }
+        }
+        const err = validateRrule(rrule);
         if (err) throw bad(err, "rrule");
-        set("rrule", JSON.stringify(body.rrule));
+        set("rrule", JSON.stringify(rrule));
         set("kind", "recurring");
       } else {
         set("rrule", null);
         set("kind", "once");
       }
-    } else if (body.kind !== undefined) {
-      set("kind", body.kind === "recurring" ? "recurring" : "once");
     }
 
     if (!sets.length) return taskOut(row);
@@ -920,6 +1130,8 @@ export async function registerRoutes(app: FastifyInstance) {
   app.delete("/api/v1/tasks/:id", async (req) => {
     const user = requireUser(req);
     const id = Number((req.params as { id: string }).id);
+    const owned = db.prepare("SELECT id FROM task WHERE id = ? AND user_id = ?").get(id, user.id);
+    if (!owned) throw new ApiError(404, "NOT_FOUND", "任务不存在");
     const ts = nowIso();
     db.prepare("UPDATE task SET status = 'archived', deleted_at = ?, updated_at = ? WHERE id = ? AND user_id = ?").run(
       ts,
@@ -927,8 +1139,9 @@ export async function registerRoutes(app: FastifyInstance) {
       id,
       user.id,
     );
-    db.prepare("DELETE FROM task_instance WHERE task_id = ? AND status = 'pending'").run(id);
-    bumpPlan();
+    // 必须带 user_id：否则传入别人的 task_id 会删掉对方的待办实例
+    db.prepare("DELETE FROM task_instance WHERE task_id = ? AND user_id = ? AND status = 'pending'").run(id, user.id);
+    bumpPlan(user.id);
     return { ok: true };
   });
 
@@ -936,17 +1149,19 @@ export async function registerRoutes(app: FastifyInstance) {
     app.post(`/api/v1/tasks/:id/${action}`, async (req) => {
       const user = requireUser(req);
       const id = Number((req.params as { id: string }).id);
+      const owned = db.prepare("SELECT id FROM task WHERE id = ? AND user_id = ?").get(id, user.id);
+      if (!owned) throw new ApiError(404, "NOT_FOUND", "任务不存在");
       const ts = nowIso();
       if (action === "pause") {
         db.prepare("UPDATE task SET status = 'paused', updated_at = ? WHERE id = ? AND user_id = ?").run(ts, id, user.id);
-        db.prepare("DELETE FROM task_instance WHERE task_id = ? AND status = 'pending'").run(id);
+        db.prepare("DELETE FROM task_instance WHERE task_id = ? AND user_id = ? AND status = 'pending'").run(id, user.id);
       } else {
         db.prepare(
           "UPDATE task SET status = 'active', effective_from = ?, updated_at = ? WHERE id = ? AND user_id = ?",
         ).run(localDate(user.timezone), ts, id, user.id);
       }
       materialize(user);
-      bumpPlan();
+      bumpPlan(user.id);
       return { ok: true };
     });
   }
@@ -954,11 +1169,13 @@ export async function registerRoutes(app: FastifyInstance) {
   app.post("/api/v1/tasks/:id/restore", async (req) => {
     const user = requireUser(req);
     const id = Number((req.params as { id: string }).id);
+    const owned = db.prepare("SELECT id FROM task WHERE id = ? AND user_id = ?").get(id, user.id);
+    if (!owned) throw new ApiError(404, "NOT_FOUND", "任务不存在");
     db.prepare(
       "UPDATE task SET status = 'active', deleted_at = NULL, effective_from = ?, updated_at = ? WHERE id = ? AND user_id = ?",
     ).run(localDate(user.timezone), nowIso(), id, user.id);
     materialize(user);
-    bumpPlan();
+    bumpPlan(user.id);
     return { ok: true };
   });
 
@@ -995,11 +1212,12 @@ export async function registerRoutes(app: FastifyInstance) {
            LEFT JOIN project p ON p.id = t.project_id
           WHERE i.user_id = ?
             AND (i.due_date BETWEEN ? AND ?
-                 OR (i.status = 'pending' AND i.due_date < ? AND i.due_date >= ?))
+                 OR (i.status = 'pending' AND i.due_date < ? AND i.due_date >= ?)
+                 OR t.kind = 'once')
           ORDER BY i.due_date, i.due_at`,
       )
       .all(user.id, from, to, from, staleFloor) as unknown as JoinedInstance[];
-    return { today, planVersion: planVersion(), items: rows.map(instanceOut) };
+    return { today, planVersion: planVersion(user.id), items: rows.map(instanceOut) };
   });
 
   // 批量处理：逾期堆了一屏时，一条条点要发几十个请求
@@ -1018,63 +1236,74 @@ export async function registerRoutes(app: FastifyInstance) {
     const today = localDate(user.timezone);
     let affected = 0;
 
-    for (const id of ids) {
-      const inst = instanceById(id, user.id);
-      if (!inst) continue;
+    db.exec("BEGIN");
+    try {
+      for (const id of ids) {
+        const inst = instanceById(id, user.id);
+        if (!inst) continue;
 
-      if (action === "undone") {
-        db.prepare(
-          `UPDATE task_instance
-              SET status = 'pending', done_at = NULL, done_by = NULL,
-                  skip_reason = NULL, snooze_until = NULL, prompted_at = NULL
-            WHERE id = ?`,
-        ).run(id);
-        affected += 1;
-        continue;
-      }
-
-      // 已经处理过的不再覆盖（和单条接口保持一致）
-      if (inst.status !== "pending") continue;
-
-      if (action === "done") {
-        db.prepare(
-          "UPDATE task_instance SET status = 'done', done_at = ?, done_by = ? WHERE id = ?",
-        ).run(ts, typeof body.by === "string" ? body.by : "web", id);
-        affected += 1;
-      } else if (action === "skip") {
-        db.prepare("UPDATE task_instance SET status = 'skipped', skip_reason = 'user' WHERE id = ?").run(id);
-        affected += 1;
-      } else if (action === "postpone") {
-        if (inst.due_date === today) continue;
-        const clash = db
-          .prepare("SELECT id FROM task_instance WHERE task_id = ? AND due_date = ?")
-          .get(inst.task_id, today) as { id: number } | undefined;
-        if (clash) {
-          // 今天已经有一条了：把旧的合并掉，不报错
+        if (action === "undone") {
           db.prepare(
-            "UPDATE task_instance SET status = 'skipped', skip_reason = 'merged', prompted_at = ? WHERE id = ?",
-          ).run(ts, id);
+            `UPDATE task_instance
+                SET status = 'pending', done_at = NULL, done_by = NULL,
+                    skip_reason = NULL, snooze_until = NULL, prompted_at = NULL,
+                    acted_kind = NULL
+              WHERE id = ?`,
+          ).run(id);
           affected += 1;
           continue;
         }
-        const task = db.prepare("SELECT * FROM task WHERE id = ?").get(inst.task_id) as unknown as TaskRow;
-        const clock = task.due_time ?? task.remind_at ?? user.all_day_remind_at;
-        db.prepare(
-          `UPDATE task_instance
-              SET due_date = ?, due_at = ?, is_overridden = 1, prompted_at = ?,
-                  moved_from = CASE
-                    WHEN moved_from IS NULL OR moved_from = '' THEN ?
-                    ELSE moved_from || ',' || ?
-                  END,
-                  remind_count = 0, last_reminded_at = NULL,
-                  snooze_until = NULL, snooze_count = 0
-            WHERE id = ?`,
-        ).run(today, zonedToUtc(today, clock, user.timezone), ts, inst.due_date, inst.due_date, id);
-        affected += 1;
+
+        // 已经处理过的不再覆盖（和单条接口保持一致）
+        if (inst.status !== "pending") continue;
+
+        if (action === "done") {
+          db.prepare(
+            "UPDATE task_instance SET status = 'done', done_at = ?, done_by = ?, acted_kind = 'done' WHERE id = ?",
+          ).run(ts, typeof body.by === "string" ? body.by : "web", id);
+          affected += 1;
+        } else if (action === "skip") {
+          db.prepare(
+            "UPDATE task_instance SET status = 'skipped', skip_reason = 'user', acted_kind = 'skip' WHERE id = ?",
+          ).run(id);
+          affected += 1;
+        } else if (action === "postpone") {
+          if (inst.due_date === today) continue;
+          const clash = db
+            .prepare("SELECT id FROM task_instance WHERE task_id = ? AND due_date = ?")
+            .get(inst.task_id, today) as { id: number } | undefined;
+          if (clash) {
+            // 今天已经有一条了：把旧的合并掉，不报错
+            db.prepare(
+              "UPDATE task_instance SET status = 'skipped', skip_reason = 'merged', prompted_at = ? WHERE id = ?",
+            ).run(ts, id);
+            affected += 1;
+            continue;
+          }
+          const task = db.prepare("SELECT * FROM task WHERE id = ?").get(inst.task_id) as unknown as TaskRow;
+          const clock = task.due_time ?? task.remind_at ?? user.all_day_remind_at;
+          db.prepare(
+            `UPDATE task_instance
+                SET due_date = ?, due_at = ?, is_overridden = 1, prompted_at = ?,
+                    moved_from = CASE
+                      WHEN moved_from IS NULL OR moved_from = '' THEN ?
+                      ELSE moved_from || ',' || ?
+                    END,
+                    remind_count = 0, last_reminded_at = NULL,
+                    snooze_until = NULL, snooze_count = 0,
+                    mute_until = NULL, acted_kind = NULL
+              WHERE id = ?`,
+          ).run(today, zonedToUtc(today, clock, user.timezone), ts, inst.due_date, inst.due_date, id);
+          affected += 1;
+        }
       }
+      db.exec("COMMIT");
+    } catch (err) {
+      db.exec("ROLLBACK");
+      throw err;
     }
 
-    bumpPlan();
+    if (affected > 0) bumpPlan(user.id);
     return { ok: true, affected };
   });
 
@@ -1160,12 +1389,12 @@ export async function registerRoutes(app: FastifyInstance) {
             ? new Date(zonedToUtc(localDate(user.timezone), "23:59", user.timezone)).toISOString()
             : new Date(Date.now() + minutes * 60_000).toISOString();
         db.prepare("UPDATE task_instance SET mute_until = ?, snooze_until = NULL WHERE id = ?").run(until, id);
-        bumpPlan();
+        bumpPlan(user.id);
         return { ...instanceOut(instanceById(id, user.id)!), mutedUntil: until };
       }
       case "unmute":
         db.prepare("UPDATE task_instance SET mute_until = NULL WHERE id = ?").run(id);
-        bumpPlan();
+        bumpPlan(user.id);
         return instanceOut(instanceById(id, user.id)!);
       case "snooze": {
         const minutes = intIn(body.minutes, "minutes", 1, 1440, snoozeMinutesFor(user.id));
@@ -1175,13 +1404,16 @@ export async function registerRoutes(app: FastifyInstance) {
         // 只顺延时间，不再扣配额（否则一次意图会被记成两次）
         if (activeUntil > nowMs) {
           const extended = new Date(Math.max(activeUntil, nowMs + minutes * 60_000)).toISOString();
-          db.prepare("UPDATE task_instance SET snooze_until = ?, acted_kind = 'snooze' WHERE id = ?").run(extended, id);
+          // 主动推迟一条被静音的实例时，应恢复它，否则状态核对仍认为 muted 不会响
+          db.prepare(
+            "UPDATE task_instance SET snooze_until = ?, acted_kind = 'snooze', mute_until = NULL WHERE id = ?",
+          ).run(extended, id);
           break;
         }
         if (inst.snooze_count >= 3) throw new ApiError(409, "SNOOZE_LIMIT", "已经推迟 3 次了，要不要改到明天？");
         const until = new Date(nowMs + minutes * 60_000).toISOString();
         db.prepare(
-          "UPDATE task_instance SET snooze_until = ?, snooze_count = snooze_count + 1, acted_kind = 'snooze' WHERE id = ?",
+          "UPDATE task_instance SET snooze_until = ?, snooze_count = snooze_count + 1, acted_kind = 'snooze', mute_until = NULL WHERE id = ?",
         ).run(until, id);
         break;
       }
@@ -1207,14 +1439,14 @@ export async function registerRoutes(app: FastifyInstance) {
             WHERE id = ?`,
         ).run(next, nowIso(), id);
         // 计数变了要让其他设备跟着刷新（否则界面上「已提醒 N 次」一直不动）
-        bumpPlan();
+        bumpPlan(user.id);
         return { ...instanceOut(instanceById(id, user.id)!), remindersLeft: Math.max(0, max - next) };
       }
       default:
         throw new ApiError(404, "NOT_FOUND", "没有这个操作");
     }
 
-    bumpPlan();
+    bumpPlan(user.id);
     const updated = instanceById(id, user.id)!;
     return instanceOut(updated);
   });
@@ -1238,14 +1470,19 @@ export async function registerRoutes(app: FastifyInstance) {
         db.prepare(
           "UPDATE task_instance SET status = 'skipped', skip_reason = 'merged', prompted_at = ? WHERE id = ?",
         ).run(nowIso(), id);
-        bumpPlan();
+        bumpPlan(user.id);
         return instanceOut(instanceById(Number(clash.id), user.id)!);
       }
     }
     const clock = task.due_time ?? task.remind_at ?? user.all_day_remind_at;
-    const dueAt = body.dueAt
-      ? new Date(String(body.dueAt)).toISOString()
-      : zonedToUtc(dueDate, clock, user.timezone);
+    let dueAt: string;
+    if (body.dueAt !== undefined && body.dueAt !== null) {
+      const parsed = new Date(String(body.dueAt));
+      if (Number.isNaN(parsed.getTime())) throw bad("时间格式不对", "dueAt");
+      dueAt = parsed.toISOString();
+    } else {
+      dueAt = zonedToUtc(dueDate, clock, user.timezone);
+    }
 
     db.prepare(
       `UPDATE task_instance
@@ -1255,10 +1492,11 @@ export async function registerRoutes(app: FastifyInstance) {
                 ELSE moved_from || ',' || ?
               END,
               remind_count = 0, last_reminded_at = NULL,
-              snooze_until = NULL, snooze_count = 0
+              snooze_until = NULL, snooze_count = 0,
+              mute_until = NULL, acted_kind = NULL
         WHERE id = ?`,
     ).run(dueDate, dueAt, nowIso(), inst.due_date, inst.due_date, id);
-    bumpPlan();
+    bumpPlan(user.id);
     return instanceOut(instanceById(id, user.id)!);
   });
 
@@ -1272,7 +1510,7 @@ export async function registerRoutes(app: FastifyInstance) {
 
     // 先补齐实例，再读版本号，避免返回的版本比实际落后一代
     materialize(user);
-    const version = planVersion();
+    const version = planVersion(user.id);
     const etag = `"plan-${version}"`;
     if (req.headers["if-none-match"] === etag) {
       return reply.status(304).header("ETag", etag).send();
@@ -1332,8 +1570,16 @@ export async function registerRoutes(app: FastifyInstance) {
 
   app.patch("/api/v1/settings", async (req) => {
     const user = requireUser(req);
-    const patch = (req.body ?? {}) as Record<string, unknown>;
+    const body = req.body ?? {};
+    const patch = normalizeSettingsPatch(body, getSettings(user.id));
+    if (Object.keys(patch).length === 0) return getSettings(user.id);
     putSettings(user.id, patch);
+    // allDayRemindAt 是「用户默认全天提醒时刻」，materialize/顺延兜底直接读 user 表
+    if (patch.allDayRemindAt !== undefined) {
+      db.prepare("UPDATE user SET all_day_remind_at = ? WHERE id = ?").run(patch.allDayRemindAt, user.id);
+    }
+    // 免打扰/推迟时长/催促规则等都随 /plan 的 client 字段下发，改完要通知其他设备重拉
+    bumpPlan(user.id);
     return getSettings(user.id);
   });
 
@@ -1603,7 +1849,7 @@ export async function registerRoutes(app: FastifyInstance) {
       throw err;
     }
 
-    bumpPlan();
+    bumpPlan(user.id);
     return { ok: true, removed };
   });
 
@@ -1727,16 +1973,17 @@ export async function registerRoutes(app: FastifyInstance) {
       db.exec("ROLLBACK");
       throw err;
     }
-    bumpPlan();
     return { ok: true };
   });
 
   app.patch("/api/v1/admin/settings", async (req) => {
     requireAdmin(req);
     const body = (req.body ?? {}) as Record<string, unknown>;
+    let syncChanged = false;
 
     if (body.syncMinutes !== undefined) {
       const next = intIn(body.syncMinutes, "syncMinutes", 15, 240, syncMinutes());
+      if (next !== syncMinutes()) syncChanged = true;
       setState("sync_interval_minutes", String(next));
     }
     if (body.maxUsers !== undefined) {
@@ -1745,6 +1992,8 @@ export async function registerRoutes(app: FastifyInstance) {
       if (next < total) throw bad(`当前已经有 ${total} 个账号，上限不能低于这个数`, "maxUsers");
       setState("max_users", String(next));
     }
+    // 同步间隔是全局策略：每个用户都要重拉 /plan 才能拿到新的 client.syncMinutes
+    if (syncChanged) bumpAllPlans();
     return { maxUsers: maxUsers(), syncMinutes: syncMinutes() };
   });
 

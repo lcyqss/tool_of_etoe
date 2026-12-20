@@ -114,6 +114,8 @@ export interface InstanceRow {
   remind_count: number;
   last_reminded_at: string | null;
   prompted_at: string | null;
+  /** 顺延来源日期（逗号分隔，例如 "2026-11-01,2026-11-02"） */
+  moved_from: string | null;
   created_at: string;
 }
 
@@ -130,14 +132,39 @@ export function setState(key: string, value: string): void {
   ).run(key, value);
 }
 
-export function planVersion(): number {
+/** 全局变更计数器：仅用于健康检查/运维观测 */
+export function globalPlanVersion(): number {
   return Number(getState("plan_version", "1"));
 }
 
-export function bumpPlan(): number {
-  const next = planVersion() + 1;
+/**
+ * 每个用户各自的计划版本号：别人改了数据不该让所有在线设备全量重拉。
+ * 老库还没有 per-user 键时以当前全局值为起点并立即落盘固定，
+ * 之后别的用户再改数据也不会影响这个用户的版本号。
+ */
+export function planVersion(userId: number): number {
+  const key = `plan_version:${userId}`;
+  const row = db.prepare("SELECT value FROM server_state WHERE key = ?").get(key) as
+    | { value: string }
+    | undefined;
+  if (row) return Number(row.value);
+  const initial = globalPlanVersion();
+  setState(key, String(initial));
+  return initial;
+}
+
+export function bumpPlan(userId: number): number {
+  const next = Math.max(globalPlanVersion(), planVersion(userId)) + 1;
+  // 注意：planVersion 会先把缺失的 per-user 键固定下来，再参与取大
   setState("plan_version", String(next));
-  // 实时通道：告诉所有在线设备「计划变了」
-  broadcastPlan(next);
+  setState(`plan_version:${userId}`, String(next));
+  // 实时通道：只推给这个用户的在线设备「你的计划变了」
+  broadcastPlan(userId, next);
   return next;
+}
+
+/** 全局设置（如同步间隔）变化时，所有用户都需要重拉计划 */
+export function bumpAllPlans(): void {
+  const users = db.prepare("SELECT id FROM user").all() as unknown as { id: number }[];
+  for (const u of users) bumpPlan(u.id);
 }

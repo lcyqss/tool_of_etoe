@@ -1,0 +1,571 @@
+/**
+ * API 回归测试：临时 SQLite + 随机端口启动真实 API 进程，用 fetch 走完整 HTTP 链路。
+ *
+ *   pnpm test
+ */
+import test, { after, before } from "node:test";
+import assert from "node:assert/strict";
+import { spawn, type ChildProcess } from "node:child_process";
+import { mkdtemp, rm } from "node:fs/promises";
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+interface Resp {
+  status: number;
+  data: any;
+  text: string;
+  headers: Headers;
+}
+
+class Client {
+  cookie = "";
+  bearer: string | null = null;
+
+  async raw(
+    method: string,
+    p: string,
+    body?: unknown,
+    headers: Record<string, string> = {},
+  ): Promise<Resp> {
+    const h: Record<string, string> = { ...headers };
+    if (body !== undefined) h["Content-Type"] = "application/json";
+    if (this.cookie) h.Cookie = this.cookie;
+    if (this.bearer) h.Authorization = `Bearer ${this.bearer}`;
+    const res = await fetch(`${baseUrl}/api/v1${p}`, {
+      method,
+      headers: h,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const setCookies = typeof res.headers.getSetCookie === "function" ? res.headers.getSetCookie() : [];
+    for (const sc of setCookies) {
+      const pair = sc.split(";")[0].trim();
+      if (pair === "sid=") this.cookie = "";
+      else if (pair.startsWith("sid=")) this.cookie = pair;
+    }
+    const text = await res.text();
+    let data: any = null;
+    if (text) {
+      try {
+        data = JSON.parse(text);
+      } catch {
+        data = text;
+      }
+    }
+    return { status: res.status, data, text, headers: res.headers };
+  }
+
+  get(p: string, headers?: Record<string, string>) {
+    return this.raw("GET", p, undefined, headers);
+  }
+  post(p: string, body: unknown = {}, headers?: Record<string, string>) {
+    return this.raw("POST", p, body, headers);
+  }
+  patch(p: string, body: unknown = {}, headers?: Record<string, string>) {
+    return this.raw("PATCH", p, body, headers);
+  }
+  delete(p: string, headers?: Record<string, string>) {
+    return this.raw("DELETE", p, undefined, headers);
+  }
+}
+
+let proc: ChildProcess;
+let baseUrl = "";
+let tmpDir = "";
+let logs = "";
+let admin: Client;
+let alice: Client;
+
+function addDays(key: string, n: number): string {
+  const [y, m, d] = key.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  dt.setUTCDate(dt.getUTCDate() + n);
+  return dt.toISOString().slice(0, 10);
+}
+
+function getFreePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.on("error", reject);
+    srv.listen(0, "127.0.0.1", () => {
+      const addr = srv.address() as net.AddressInfo;
+      const port = addr.port;
+      srv.close(() => resolve(port));
+    });
+  });
+}
+
+async function createTask(client: Client, body: Record<string, unknown>): Promise<any> {
+  const r = await client.post("/tasks", body);
+  assert.equal(r.status, 201, `创建任务失败: ${r.text}`);
+  return r.data;
+}
+
+async function bootstrap(client: Client): Promise<any> {
+  const r = await client.get("/bootstrap");
+  assert.equal(r.status, 200, `bootstrap 失败: ${r.text}`);
+  return r.data;
+}
+
+async function findInstance(client: Client, taskId: number): Promise<any> {
+  const boot = await bootstrap(client);
+  const found = boot.instances.items.find((i: any) => i.taskId === taskId);
+  assert.ok(found, `未找到任务 ${taskId} 的实例`);
+  return found;
+}
+
+before(async () => {
+  tmpDir = await mkdtemp(path.join(os.tmpdir(), "etoe-test-"));
+  const port = await getFreePort();
+  baseUrl = `http://127.0.0.1:${port}`;
+  const apiEntry = path.join(root, "apps/api/src/index.ts");
+  proc = spawn(process.execPath, ["--disable-warning=ExperimentalWarning", apiEntry], {
+    cwd: root,
+    env: {
+      ...process.env,
+      ETOE_DB: path.join(tmpDir, "app.db"),
+      ETOE_BACKUP_DIR: path.join(tmpDir, "backup"),
+      PORT: String(port),
+      HOST: "127.0.0.1",
+      ETOE_TRUST_PROXY: "0",
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  proc.stdout?.on("data", (d) => (logs += d.toString()));
+  proc.stderr?.on("data", (d) => (logs += d.toString()));
+
+  const deadline = Date.now() + 15_000;
+  let up = false;
+  while (Date.now() < deadline) {
+    try {
+      const res = await fetch(`${baseUrl}/api/v1/health`);
+      if (res.ok) {
+        up = true;
+        break;
+      }
+    } catch {
+      /* 还没起来 */
+    }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  if (!up) throw new Error(`API 未能在 15 秒内启动：\n${logs}`);
+
+  admin = new Client();
+  const setup = await admin.post("/auth/setup", { username: "admin", password: "password123" });
+  assert.equal(setup.status, 201, `初始化管理员失败: ${setup.text}`);
+
+  const created = await admin.post("/admin/users", {
+    username: "alice",
+    password: "password123",
+    role: "member",
+  });
+  assert.equal(created.status, 201, `创建 alice 失败: ${created.text}`);
+  alice = new Client();
+  const login = await alice.post("/auth/login", { username: "alice", password: "password123" });
+  assert.equal(login.status, 200, `alice 登录失败: ${login.text}`);
+} );
+
+after(async () => {
+  try {
+    proc?.kill();
+  } catch {
+    /* 忽略 */
+  }
+  // Windows 上进程退出后文件句柄释放略有延迟
+  await new Promise((r) => setTimeout(r, 400));
+  try {
+    await rm(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  } catch {
+    /* 临时目录清不掉不影响测试结果 */
+  }
+});
+
+test("健康检查、初始化与登录限流", async () => {
+  const h = await admin.get("/health");
+  assert.equal(h.status, 200);
+  assert.equal(h.data.ok, true);
+  assert.equal(h.data.initialized, true);
+  assert.ok(typeof h.data.planVersion === "number");
+
+  const again = await new Client().post("/auth/setup", { username: "other", password: "password123" });
+  assert.equal(again.status, 409);
+  assert.equal(again.data.error.code, "SETUP_DONE");
+
+  const me = await admin.get("/auth/me");
+  assert.equal(me.status, 200);
+  assert.equal(me.data.user.username, "admin");
+  assert.equal(me.data.user.role, "admin");
+
+  const bad = await new Client().post("/auth/login", { username: "admin", password: "wrong-password" });
+  assert.equal(bad.status, 401);
+
+  // 连续 5 次失败后第 6 次直接被限流（5 次 / 15 分钟）
+  const brute = new Client();
+  for (let i = 0; i < 5; i++) {
+    const r = await brute.post("/auth/login", { username: "lockme", password: "wrong-password" });
+    assert.equal(r.status, 401);
+  }
+  const locked = await brute.post("/auth/login", { username: "lockme", password: "wrong-password" });
+  assert.equal(locked.status, 429);
+  assert.equal(locked.data.error.code, "TOO_MANY_ATTEMPTS");
+});
+
+test("管理员权限与用户隔离", async () => {
+  const forbidden = await alice.get("/admin/users");
+  assert.equal(forbidden.status, 403);
+
+  const dup = await admin.post("/admin/users", { username: "alice", password: "password123" });
+  assert.equal(dup.status, 409);
+
+  const users = await admin.get("/admin/users");
+  assert.equal(users.status, 200);
+  assert.deepEqual(
+    users.data.items.map((u: any) => u.username),
+    ["admin", "alice"],
+  );
+});
+
+test("设置白名单校验、立即生效与按用户隔离的 planVersion", async () => {
+  const adminBoot = await bootstrap(admin);
+  const aliceBoot = await bootstrap(alice);
+  const vAdmin = adminBoot.planVersion as number;
+  const vAlice = aliceBoot.planVersion as number;
+
+  // 非法设置一律 400，不能写坏数据库
+  const badPatches: Record<string, unknown>[] = [
+    { unknownKey: 1 },
+    { snoozeOptions: [] },
+    { snoozeOptions: [0] },
+    { snoozeOptions: [10, 20, 30, 40] },
+    { quietHours: { from: "25:00" } },
+    { quietHours: "not-object" },
+    { overduePromptDays: 0 },
+    { overduePromptDays: 31 },
+    { overdueNudge: { offsets: [0] } },
+    { overdueNudge: { offsets: [1, 2, 3, 4] } },
+    { allDayRemindAt: "9:00" },
+    { muteUntil: "not-a-date" },
+  ];
+  for (const patch of badPatches) {
+    const r = await alice.patch("/settings", patch);
+    assert.equal(r.status, 400, `应该拒绝非法设置 ${JSON.stringify(patch)}，实际 ${r.status} ${r.text}`);
+  }
+
+  const patched = await alice.patch("/settings", {
+    snoozeOptions: [15, 15, 30],
+    overduePromptDays: 5,
+    quietHours: { from: "22:30" },
+  });
+  assert.equal(patched.status, 200, patched.text);
+  assert.deepEqual(patched.data.snoozeOptions, [15, 30]);
+  assert.equal(patched.data.overduePromptDays, 5);
+  assert.equal(patched.data.quietHours.from, "22:30");
+  assert.equal(patched.data.quietHours.enabled, true);
+  assert.equal(patched.data.quietHours.to, "07:30");
+
+  // 改设置会让自己的 planVersion 递增并推给设备
+  const aliceBoot2 = await bootstrap(alice);
+  assert.ok(aliceBoot2.planVersion > vAlice);
+  // 另一个用户不受影响（版本号按用户隔离）
+  const adminBoot2 = await bootstrap(admin);
+  assert.equal(adminBoot2.planVersion, vAdmin);
+
+  // allDayRemindAt 真正作用于实例生成：没有 dueTime/remindAt 的任务按新时刻生成
+  const setTime = await admin.patch("/settings", { allDayRemindAt: "07:15" });
+  assert.equal(setTime.status, 200);
+  assert.equal(setTime.data.allDayRemindAt, "07:15");
+  const today = (await bootstrap(admin)).today as string;
+  const task = await createTask(admin, { title: "默认全天时刻", startDate: today });
+  const inst = await findInstance(admin, task.id);
+  const expected = new Date(`${today}T07:15:00+08:00`).toISOString();
+  assert.equal(inst.dueAt, expected);
+});
+
+test("任务校验、kind/rrule 一致性与乐观锁", async () => {
+  const today = (await bootstrap(admin)).today as string;
+
+  assert.equal((await admin.post("/tasks", { title: "" })).status, 400);
+  assert.equal(
+    (await admin.post("/tasks", { title: "坏循环", kind: "recurring", rrule: { type: "weekly", days: [] } })).status,
+    400,
+  );
+  assert.equal((await admin.post("/tasks", { title: "坏类型", kind: "weird" })).status, 400);
+  assert.equal(
+    (await admin.post("/tasks", { title: "标签太多", tags: ["a", "b", "c", "d", "e", "f"] })).status,
+    400,
+  );
+  assert.equal((await admin.post("/tasks", { title: "标签太长", tags: ["1234567890123"] })).status, 400);
+  assert.equal(
+    (await admin.post("/tasks", {
+      title: "清单太多",
+      checklist: Array.from({ length: 21 }, (_, i) => ({ text: `项 ${i}`, done: false })),
+    })).status,
+    400,
+  );
+  assert.equal(
+    (await admin.post("/tasks", { title: "偏移太多", remindOffsets: [-60, -30, -10, 0, 5, 10] })).status,
+    400,
+  );
+
+  const task = await createTask(admin, {
+    title: "校验用任务",
+    startDate: today,
+    tags: ["#工作", "工作", " 学习 "],
+    checklist: [{ text: " 第一步 ", done: true }, { text: "", done: false }],
+    remindOffsets: [0, -10, -10],
+  });
+  assert.deepEqual(task.tags, ["工作", "学习"]);
+  assert.deepEqual(task.checklist, [{ text: "第一步", done: true }]);
+  assert.deepEqual(task.remindOffsets, [0, -10]);
+
+  // If-Match 版本冲突
+  const first = await admin.patch(`/tasks/${task.id}`, { title: "校验用任务 改1" }, { "If-Match": String(task.version) });
+  assert.equal(first.status, 200);
+  assert.equal(first.data.version, task.version + 1);
+  const stale = await admin.patch(`/tasks/${task.id}`, { title: "过期写入" }, { "If-Match": String(task.version) });
+  assert.equal(stale.status, 409);
+  assert.equal(stale.data.error.code, "CONFLICT");
+
+  // PATCH 的字段校验同样生效
+  assert.equal((await admin.patch(`/tasks/${task.id}`, { tags: ["1234567890123"] })).status, 400);
+  assert.equal((await admin.patch(`/tasks/${task.id}`, { remindOffsets: [-2000] })).status, 400);
+
+  // kind 与 rrule 联动
+  const rec = await createTask(admin, {
+    title: "循环一致性",
+    kind: "recurring",
+    startDate: today,
+    rrule: { type: "daily", interval: 1 },
+  });
+  assert.equal(rec.kind, "recurring");
+  const onlyOnce = await admin.patch(`/tasks/${rec.id}`, { kind: "once" });
+  assert.equal(onlyOnce.status, 200);
+  assert.equal(onlyOnce.data.kind, "once");
+  assert.equal(onlyOnce.data.rrule, null);
+  const badRecurring = await admin.patch(`/tasks/${rec.id}`, { kind: "recurring" });
+  assert.equal(badRecurring.status, 400);
+  const backRecurring = await admin.patch(`/tasks/${rec.id}`, {
+    kind: "recurring",
+    rrule: { type: "daily", interval: 2 },
+  });
+  assert.equal(backRecurring.status, 200);
+  assert.equal(backRecurring.data.rrule.interval, 2);
+  const rruleNull = await admin.patch(`/tasks/${rec.id}`, { rrule: null });
+  assert.equal(rruleNull.status, 200);
+  assert.equal(rruleNull.data.kind, "once");
+  assert.equal(rruleNull.data.rrule, null);
+});
+
+test("越权防护：不能通过别人的 task id 删除或暂停实例", async () => {
+  const today = (await bootstrap(admin)).today as string;
+  const task = await createTask(admin, { title: "别人的任务", startDate: today });
+  const instBefore = await findInstance(admin, task.id);
+  assert.equal(instBefore.status, "pending");
+
+  // alice 拿着 admin 的 task id 尝试所有写接口
+  assert.equal((await alice.delete(`/tasks/${task.id}`)).status, 404);
+  assert.equal((await alice.post(`/tasks/${task.id}/pause`)).status, 404);
+  assert.equal((await alice.post(`/tasks/${task.id}/resume`)).status, 404);
+  assert.equal((await alice.post(`/tasks/${task.id}/restore`)).status, 404);
+  assert.equal((await alice.patch(`/tasks/${task.id}`, { title: "越权改" })).status, 404);
+  assert.equal((await alice.post(`/instances/${instBefore.id}/done`)).status, 404);
+  assert.equal((await alice.patch(`/instances/${instBefore.id}`, { dueDate: addDays(today, -1) })).status, 404);
+
+  // admin 的实例必须原封不动
+  const instAfter = await findInstance(admin, task.id);
+  assert.equal(instAfter.id, instBefore.id);
+  assert.equal(instAfter.status, "pending");
+
+  // 自己的任务可以正常删除/暂停
+  const mine = await createTask(alice, { title: "alice 自己的任务", startDate: today });
+  assert.equal((await alice.post(`/tasks/${mine.id}/pause`)).status, 200);
+  assert.equal((await alice.post(`/tasks/${mine.id}/resume`)).status, 200);
+  assert.equal((await alice.delete(`/tasks/${mine.id}`)).status, 200);
+});
+
+test("实例状态机：通知仲裁、推迟、静音、提醒计数", async () => {
+  const today = (await bootstrap(admin)).today as string;
+
+  // 首次选择优先
+  const t1 = await createTask(admin, { title: "通知仲裁", startDate: today, remindOffsets: [0] });
+  const i1 = await findInstance(admin, t1.id);
+  const snooze = await admin.post(`/instances/${i1.id}/snooze`, { minutes: 10, via: "notification" });
+  assert.equal(snooze.status, 200);
+  assert.equal(snooze.data.snoozeCount, 1);
+  assert.equal(snooze.data.actedKind, undefined); // acted_kind 不对外暴露，靠行为验证
+  const conflict = await admin.post(`/instances/${i1.id}/done`, { via: "notification" });
+  assert.equal(conflict.status, 409);
+  assert.equal(conflict.data.error.code, "ALREADY_ACTED");
+  // App 内主动操作不受限
+  const done = await admin.post(`/instances/${i1.id}/done`, { by: "web" });
+  assert.equal(done.status, 200);
+  assert.equal(done.data.status, "done");
+  // undone 清掉本轮首次处置
+  assert.equal((await admin.post(`/instances/${i1.id}/undone`)).status, 200);
+  const skip = await admin.post(`/instances/${i1.id}/skip`, { via: "notification" });
+  assert.equal(skip.status, 200);
+  assert.equal(skip.data.status, "skipped");
+
+  // 静音后主动推迟：应清掉 mute_until，否则响前核对仍认为 muted
+  const t2 = await createTask(admin, { title: "静音再推迟", startDate: today, remindOffsets: [0] });
+  const i2 = await findInstance(admin, t2.id);
+  const muted = await admin.post(`/instances/${i2.id}/mute`, {});
+  assert.equal(muted.status, 200);
+  assert.ok(muted.data.muteUntil);
+  assert.equal((await admin.get(`/instances/${i2.id}/state`)).data.muted, true);
+  const snoozed = await admin.post(`/instances/${i2.id}/snooze`, { minutes: 5 });
+  assert.equal(snoozed.status, 200);
+  assert.equal(snoozed.data.snoozeCount, 1);
+  const st = await admin.get(`/instances/${i2.id}/state`);
+  assert.equal(st.data.muted, false);
+  assert.equal(st.data.snoozed, true);
+  // 未到点再次点击：只延长时间，不重复扣次数
+  const extended = await admin.post(`/instances/${i2.id}/snooze`, { minutes: 10 });
+  assert.equal(extended.status, 200);
+  assert.equal(extended.data.snoozeCount, 1);
+
+  // 提醒计数：auto 占每日额度，snooze/nudge 不占，但都累加 fireCount
+  const t3 = await createTask(admin, { title: "提醒计数", startDate: today, remindOffsets: [0], remindMax: 3 });
+  const i3 = await findInstance(admin, t3.id);
+  const r1 = await admin.post(`/instances/${i3.id}/reminded`, { kind: "auto" });
+  assert.equal(r1.status, 200);
+  assert.equal(r1.data.remindCount, 1);
+  assert.equal(r1.data.fireCount, 1);
+  assert.equal(r1.data.remindersLeft, 2);
+  const r2 = await admin.post(`/instances/${i3.id}/reminded`, { kind: "snooze" });
+  assert.equal(r2.data.remindCount, 1);
+  assert.equal(r2.data.fireCount, 2);
+  const r3 = await admin.post(`/instances/${i3.id}/reminded`, { kind: "nudge" });
+  assert.equal(r3.data.remindCount, 1);
+  assert.equal(r3.data.fireCount, 3);
+});
+
+test("批量操作、顺延清理与事务行为", async () => {
+  const today = (await bootstrap(admin)).today as string;
+
+  const badIds = await admin.post("/instances/bulk", { ids: [], action: "done" });
+  assert.equal(badIds.status, 400);
+  const badAction = await admin.post("/instances/bulk", { ids: [1], action: "explode" });
+  assert.equal(badAction.status, 400);
+
+  // 逾期任务批量顺延：清掉 mute_until/acted_kind 并记录 movedFrom
+  const old = await createTask(admin, { title: "逾期顺延", startDate: addDays(today, -2) });
+  const oldInst = await findInstance(admin, old.id);
+  assert.ok(oldInst.dueDate < today);
+  await admin.post(`/instances/${oldInst.id}/mute`, {});
+  const postponed = await admin.post("/instances/bulk", { ids: [oldInst.id], action: "postpone", by: "web" });
+  assert.equal(postponed.status, 200);
+  assert.equal(postponed.data.affected, 1);
+  const moved = await findInstance(admin, old.id);
+  assert.equal(moved.id, oldInst.id);
+  assert.equal(moved.dueDate, today);
+  assert.equal(moved.isOverridden, true);
+  assert.deepEqual(moved.movedFrom, [oldInst.dueDate]);
+  assert.equal(moved.muteUntil, null);
+
+  // 批量完成后再撤销，必须清掉 acted_kind，否则通知栏动作会被误判为「已处置」
+  const bulkDone = await createTask(admin, { title: "批量完成", startDate: today });
+  const inst = await findInstance(admin, bulkDone.id);
+  const done = await admin.post("/instances/bulk", { ids: [inst.id], action: "done", by: "web" });
+  assert.equal(done.status, 200);
+  assert.equal(done.data.affected, 1);
+  assert.equal((await findInstance(admin, bulkDone.id)).status, "done");
+  const undone = await admin.post("/instances/bulk", { ids: [inst.id], action: "undone", by: "web" });
+  assert.equal(undone.status, 200);
+  assert.equal(undone.data.affected, 1);
+  assert.equal((await findInstance(admin, bulkDone.id)).status, "pending");
+  const notifySkip = await admin.post(`/instances/${inst.id}/skip`, { via: "notification" });
+  assert.equal(notifySkip.status, 200);
+
+  // PATCH /instances/:id 校验 dueAt 并记录顺延来源
+  const patchTask = await createTask(admin, { title: "单条改期", startDate: today });
+  const patchInst = await findInstance(admin, patchTask.id);
+  assert.equal((await admin.patch(`/instances/${patchInst.id}`, { dueAt: "not-a-date" })).status, 400);
+  const tomorrow = addDays(today, 1);
+  const patched = await admin.patch(`/instances/${patchInst.id}`, { dueDate: tomorrow });
+  assert.equal(patched.status, 200);
+  assert.equal(patched.data.dueDate, tomorrow);
+  assert.deepEqual(patched.data.movedFrom, [today]);
+  assert.equal(patched.data.muteUntil, null);
+});
+
+test("/bootstrap 返回历史一次性实例、movedFrom、导出与 ETag", async () => {
+  const boot = await bootstrap(admin);
+  const today = boot.today as string;
+
+  // 30 天前完成的一次性任务，默认窗口 [today-10, today+2] 之外的实例也必须返回
+  const oldDate = addDays(today, -30);
+  const oldTask = await createTask(admin, { title: "30 天前一次性", startDate: oldDate });
+  const oldInst = await findInstance(admin, oldTask.id);
+  const oldDone = await admin.post(`/instances/${oldInst.id}/done`, { by: "web" });
+  assert.equal(oldDone.status, 200);
+
+  const boot2 = await bootstrap(admin);
+  const historical = boot2.instances.items.find((i: any) => i.taskId === oldTask.id);
+  assert.ok(historical, "窗口外的一次性任务历史实例应随 bootstrap 返回");
+  assert.equal(historical.status, "done");
+  assert.equal(historical.dueDate, oldDate);
+
+  // /instances 同样包含
+  const instList = await admin.get("/instances");
+  assert.ok(instList.data.items.some((i: any) => i.id === oldInst.id && i.status === "done"));
+
+  // JSON 全量导出
+  const json = await admin.get("/export.json");
+  assert.equal(json.status, 200);
+  assert.ok(Array.isArray(json.data.tasks));
+  assert.ok(json.data.instances.some((i: any) => i.id === oldInst.id));
+  assert.ok(json.data.tasks.some((t: any) => t.id === oldTask.id));
+  assert.match(json.headers.get("content-disposition") ?? "", /etoe-export\.json/);
+
+  // ICS 导出
+  const ics = await admin.get("/export.ics");
+  assert.equal(ics.status, 200);
+  assert.match(ics.headers.get("content-type") ?? "", /text\/calendar/);
+  assert.ok(ics.text.startsWith("BEGIN:VCALENDAR"));
+  assert.ok(ics.text.includes("SUMMARY:30 天前一次性"));
+  assert.ok(ics.text.includes("END:VCALENDAR"));
+
+  // ETag / 304
+  const plan = await admin.get("/plan");
+  assert.equal(plan.status, 200);
+  const etag = plan.headers.get("etag");
+  assert.ok(etag);
+  const cached = await admin.get("/plan", { "If-None-Match": etag! });
+  assert.equal(cached.status, 304);
+});
+
+test("设备令牌（Bearer）鉴权与吊销", async () => {
+  const deviceLogin = await new Client().post("/auth/login", {
+    username: "admin",
+    password: "password123",
+    device: { name: "回归测试手机", platform: "android" },
+  });
+  assert.equal(deviceLogin.status, 200);
+  const token = deviceLogin.data.device.token as string;
+  assert.ok(token);
+
+  const bearer = new Client();
+  bearer.bearer = token;
+  const me = await bearer.get("/auth/me");
+  assert.equal(me.status, 200);
+  assert.equal(me.data.user.username, "admin");
+
+  // App 内 ICS 导出依赖 Bearer（修复前会被 401）
+  const ics = await bearer.get("/export.ics");
+  assert.equal(ics.status, 200);
+  assert.ok(ics.text.includes("BEGIN:VCALENDAR"));
+
+  const devices = await admin.get("/devices");
+  const device = devices.data.find((d: any) => d.name === "回归测试手机");
+  assert.ok(device);
+
+  const removed = await admin.delete(`/devices/${device.id}`);
+  assert.equal(removed.status, 200);
+  const afterRevoke = await bearer.get("/auth/me");
+  assert.equal(afterRevoke.status, 401);
+  assert.equal((await bearer.get("/export.ics")).status, 401);
+});

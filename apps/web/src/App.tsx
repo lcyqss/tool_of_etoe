@@ -112,7 +112,7 @@ function Shell() {
         setQuick(true);
       } else if (!typing && (e.key === "n" || e.key === "N") && !e.metaKey && !e.ctrlKey) {
         e.preventDefault();
-        setEditing(emptyTask());
+        setEditing(emptyTask(state.settings.allDayRemindAt));
       } else if (e.key === "Escape") {
         setQuick(false);
         setNotifyOpen(false);
@@ -120,7 +120,7 @@ function Shell() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [state.settings.allDayRemindAt]);
 
   useEffect(() => {
     const params = new URLSearchParams(location.search);
@@ -131,12 +131,17 @@ function Shell() {
     if (demo === "quick") setQuick(true);
     if (demo === "notify") setNotifyOpen(true);
     if (demo === "phone") setPhoneOpen(true);
-    if (demo === "drawer") setEditing(state.tasks.find((t) => t.title.includes("单词")) ?? state.tasks[0] ?? emptyTask());
-    if (demo === "new") setEditing(emptyTask());
+    if (demo === "drawer")
+      setEditing(
+        state.tasks.find((t) => t.title.includes("单词")) ??
+          state.tasks[0] ??
+          emptyTask(state.settings.allDayRemindAt),
+      );
+    if (demo === "new") setEditing(emptyTask(state.settings.allDayRemindAt));
     if (demo === "soon") {
       const d = new Date(Date.now() + 5 * 60000);
       const hh = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-      setEditing({ ...emptyTask(), dueTime: hh, startDate: todayKey() });
+      setEditing({ ...emptyTask(state.settings.allDayRemindAt), dueTime: hh, startDate: todayKey() });
     }
     if (demo === "nav") setNavOpen(true);
     if (demo === "admin") setView({ kind: "admin" });
@@ -172,7 +177,7 @@ function Shell() {
         view={view}
         setView={setView}
         rows={rows}
-        onNew={() => setEditing(emptyTask())}
+        onNew={() => setEditing(emptyTask(state.settings.allDayRemindAt))}
         onNewProject={() => setProjectDialog("new")}
         onEditProject={(p) => setProjectDialog(p)}
       />
@@ -196,7 +201,7 @@ function Shell() {
                 onKeyDown={(e) => e.key === "Escape" && setQuery("")}
               />
             </div>
-            <button className="primary" onClick={() => setEditing(emptyTask())}>
+            <button className="primary" onClick={() => setEditing(emptyTask(state.settings.allDayRemindAt))}>
               <Plus size={15} />
               新建
             </button>
@@ -309,7 +314,6 @@ function Sidebar({
       <div className="brand">
         <Logo size={26} />
         <span className="brand-name">eToe</span>
-        <span className="brand-badge">原型</span>
       </div>
 
       <nav>
@@ -413,13 +417,17 @@ function TodayView({
   query: string;
   compact?: boolean;
 }) {
-  const { rows, today, bulkAction } = useStore();
+  const { rows, today, bulkAction, state } = useStore();
   const [showDone, setShowDone] = useState(!compact);
   // 批量处理：选中的实例 id
   const demoBulk = new URLSearchParams(window.location.search).get("demo") === "bulk";
   const [selecting, setSelecting] = useState(demoBulk);
   const [selected, setSelected] = useState<Set<number>>(new Set());
-  const buckets = useMemo(() => bucketToday(rows, today), [rows, today]);
+  const promptDays = state.settings.overduePromptDays ?? 7;
+  const buckets = useMemo(
+    () => bucketToday(rows, today, undefined, promptDays),
+    [rows, today, promptDays],
+  );
 
   const match = (r: Row) =>
     !query ||
@@ -589,12 +597,13 @@ function TodayView({
 
 function PromptCard({ rows }: { rows: Row[] }) {
   const { postpone, abandon, state, today } = useStore();
+  const promptDays = state.settings.overduePromptDays ?? 7;
   // 今天的这条已经有了（每天重复的任务），就没必要"顺延到今天"
   const hasToday = (taskId: number) =>
     state.instances.some((i) => i.taskId === taskId && i.dueDate === today && i.status === "pending");
   return (
     <section className="prompt-card">
-      <div className="prompt-head">这几条已经放了 7 天以上，怎么处理？</div>
+      <div className="prompt-head">这几条已经放了 {promptDays} 天以上，怎么处理？</div>
       {rows.slice(0, 3).map((r) => (
         <div key={r.inst.id} className="prompt-row">
           <div className="prompt-main">
@@ -1099,27 +1108,30 @@ function SettingsView() {
     }
   }
 
-  function exportJson() {
-    const blob = new Blob([JSON.stringify(state, null, 2)], { type: "application/json" });
+  function saveBlob(text: string, type: string, filename: string) {
+    const blob = new Blob([text], { type });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
-    a.download = "etoe-export.json";
+    a.download = filename;
     a.click();
     URL.revokeObjectURL(a.href);
   }
 
-  async function exportIcs() {
-    // .ics 需要登录态，先取内容再存成文件（直接跳链接在 App 里拿不到 Cookie）
+  async function exportJson() {
+    // 必须走服务端全量导出：本地 state 只有窗口内的实例，不是完整备份
     try {
-      const res = await fetch(api.icsUrl(), { credentials: api.icsUrl().startsWith("http") ? "omit" : "include", headers: {} });
-      const text = await res.text();
-      if (!res.ok) throw new Error("导出失败");
-      const blob = new Blob([text], { type: "text/calendar" });
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob);
-      a.download = "etoe.ics";
-      a.click();
-      URL.revokeObjectURL(a.href);
+      const data = await api.exportJson();
+      saveBlob(JSON.stringify(data, null, 2), "application/json", "etoe-export.json");
+    } catch (e) {
+      notify(e instanceof Error ? e.message : "导出失败");
+    }
+  }
+
+  async function exportIcs() {
+    // .ics 需要登录态：统一封装里浏览器带 Cookie、App 内带 Bearer
+    try {
+      const text = await api.exportIcs();
+      saveBlob(text, "text/calendar", "etoe.ics");
     } catch (e) {
       notify(e instanceof Error ? e.message : "导出失败");
     }
@@ -1218,54 +1230,34 @@ function SettingsView() {
 
         <div className="setting-row">
           <div>
-            <div className="setting-title">早间汇总</div>
-            <div className="hint">今天有几件事，客户端本地生成，断网也发</div>
+            <div className="setting-title">全天任务默认提醒时刻</div>
+            <div className="hint">新建全天任务、或任务没有单独设置时刻时使用</div>
           </div>
           <div className="inline">
             <input
               className="control time"
               type="time"
-              value={state.settings.digestMorning.time}
-              onChange={(e) =>
-                updateSettings({ digestMorning: { ...state.settings.digestMorning, time: e.target.value } })
-              }
+              value={state.settings.allDayRemindAt ?? "09:00"}
+              onChange={(e) => updateSettings({ allDayRemindAt: e.target.value || "09:00" })}
             />
-            <label className="switch">
-              <input
-                type="checkbox"
-                checked={state.settings.digestMorning.enabled}
-                onChange={(e) =>
-                  updateSettings({ digestMorning: { ...state.settings.digestMorning, enabled: e.target.checked } })
-                }
-              />
-              <span>开启</span>
-            </label>
           </div>
         </div>
+
         <div className="setting-row">
           <div>
-            <div className="setting-title">晚间复盘</div>
-            <div className="hint">还有几件没完成</div>
+            <div className="setting-title">逾期待处理提示</div>
+            <div className="hint">逾期超过 {state.settings.overduePromptDays ?? 7} 天的待办，在今日页顶部提示「顺延到今天 / 放弃」</div>
           </div>
-          <div className="inline">
-            <input
-              className="control time"
-              type="time"
-              value={state.settings.digestEvening.time}
-              onChange={(e) =>
-                updateSettings({ digestEvening: { ...state.settings.digestEvening, time: e.target.value } })
-              }
-            />
-            <label className="switch">
-              <input
-                type="checkbox"
-                checked={state.settings.digestEvening.enabled}
-                onChange={(e) =>
-                  updateSettings({ digestEvening: { ...state.settings.digestEvening, enabled: e.target.checked } })
-                }
-              />
-              <span>开启</span>
-            </label>
+          <div className="chips">
+            {[3, 7, 14, 30].map((d) => (
+              <button
+                key={d}
+                className={`chip${(state.settings.overduePromptDays ?? 7) === d ? " on" : ""}`}
+                onClick={() => updateSettings({ overduePromptDays: d })}
+              >
+                {d} 天
+              </button>
+            ))}
           </div>
         </div>
       </section>

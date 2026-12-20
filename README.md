@@ -46,6 +46,7 @@ cd D:\code\tool_of_eToe
 pnpm install
 pnpm seed          # 仅空库时执行：创建演示账号 etoe / etoe12345 和示例数据
 pnpm dev           # API(3000) + Web(5177)
+pnpm test          # API 回归测试（临时数据库 + 随机端口，不会动本地数据）
 ```
 
 打开 <http://127.0.0.1:5177>，演示账号 **etoe / etoe12345**（也可在首次启动时自己建账号）。

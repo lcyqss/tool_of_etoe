@@ -183,18 +183,25 @@ public final class EtScheduler {
             for (int j = 0; j < offsets.length(); j++) sorted.add(offsets.optInt(j, 0));
             java.util.Collections.sort(sorted);
 
-            for (int j = 0; j < sorted.size() && j < remaining; j++) {
+            // 先过滤掉已经过去/超出窗口/被推迟取代的档位，再取剩余额度内的前 N 个。
+            // 旧写法用 j < remaining 判断，已过期的档位占掉下标后会导致后面的未来提醒漏排。
+            java.util.List<long[]> upcoming = new java.util.ArrayList<>();
+            for (int j = 0; j < sorted.size(); j++) {
                 int offset = sorted.get(j);
                 long at = due + offset * 60_000L;
                 if (at <= now + 5_000 || at > horizon) continue;
                 // 比推迟时刻还早的那些已经被这次推迟取代了
                 if (snoozeAt > 0 && at <= snoozeAt) continue;
-
+                upcoming.add(new long[]{at, offset});
+            }
+            for (int k = 0; k < upcoming.size() && k < remaining; k++) {
+                long at = upcoming.get(k)[0];
+                int offset = (int) upcoming.get(k)[1];
                 int id = notificationId(instanceId, offset);
                 String text = offset == 0 ? title : (-offset) + " 分钟后：" + title;
                 ids.add(String.valueOf(id));
                 // 「最后一次」按每日提醒额度算，不是按提前量个数
-                boolean isLast = (remindCount + j + 1) >= remindMax;
+                boolean isLast = (remindCount + k + 1) >= remindMax;
                 scheduleOne(am, c, id, at, instanceId, text, body, isLast, "auto", canSnooze);
                 count++;
             }

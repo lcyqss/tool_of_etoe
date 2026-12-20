@@ -115,6 +115,6 @@ export function materialize(user: UserRow): number {
     }
   }
 
-  if (changed > 0) bumpPlan();
+  if (changed > 0) bumpPlan(user.id);
   return changed;
 }
