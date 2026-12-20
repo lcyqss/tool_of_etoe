@@ -3091,6 +3091,17 @@ textarea.control {
   flex: none;
 }
 
+.calendar-sub-box {
+  margin: 0 0 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fcfbf8;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
 @media (max-width: 640px) {
   .cal-grid {
     min-width: 620px;

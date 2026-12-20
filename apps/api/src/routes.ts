@@ -2437,12 +2437,32 @@ export async function registerRoutes(app: FastifyInstance) {
     };
   });
 
-  // ---------- 导出 iCalendar ----------
-  app.get("/api/v1/export.ics", async (req, reply) => {
-    const user = requireUser(req);
+  // ---------- 日历订阅与导出 iCalendar ----------
+  function icsUtc(iso: string): string {
+    return iso.replace(/[-:]/g, "").replace(/\.\d{3}/, "");
+  }
+
+  function buildIcsForUser(user: UserRow): string {
     const tasks = db
       .prepare("SELECT * FROM task WHERE user_id = ? AND status = 'active' AND deleted_at IS NULL ORDER BY id")
       .all(user.id) as unknown as TaskRow[];
+    const blocks = db
+      .prepare(
+        `SELECT b.*, p.name AS project_name
+           FROM time_block b
+           LEFT JOIN project p ON p.id = b.project_id
+          WHERE b.user_id = ? AND b.deleted_at IS NULL
+          ORDER BY b.date, b.start_time, b.id`,
+      )
+      .all(user.id) as unknown as {
+      id: number;
+      title: string;
+      notes: string | null;
+      date: string;
+      start_time: string;
+      end_time: string;
+      project_name: string | null;
+    }[];
 
     const stamp = nowIso().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
     const lines: string[] = [
@@ -2462,7 +2482,7 @@ export async function registerRoutes(app: FastifyInstance) {
 
       if (t.due_time) {
         const utc = zonedToUtc(t.start_date, t.due_time, user.timezone);
-        lines.push(`DTSTART:${utc.replace(/[-:]/g, "").replace(/\.\d{3}/, "")}`);
+        lines.push(`DTSTART:${icsUtc(utc)}`);
         lines.push("DURATION:PT15M");
       } else {
         // 全天任务用 DATE，结束日期是第二天（iCal 的约定）
@@ -2478,7 +2498,14 @@ export async function registerRoutes(app: FastifyInstance) {
           parts.push(`BYDAY=${rrule.days.map((d) => map[d % 7]).join(",")}`);
         }
         if (rrule.type === "monthly" && rrule.day) parts.push(`BYMONTHDAY=${rrule.day}`);
-        if (rrule.until) parts.push(`UNTIL=${rrule.until.replace(/-/g, "")}T235959Z`);
+        if (rrule.until) {
+          if (t.due_time) {
+            // 定时事件按 RFC 用 UTC DATE-TIME；全天事件用 DATE
+            parts.push(`UNTIL=${icsUtc(zonedToUtc(rrule.until, t.due_time, user.timezone))}`);
+          } else {
+            parts.push(`UNTIL=${rrule.until.replace(/-/g, "")}`);
+          }
+        }
         lines.push(`RRULE:${parts.join(";")}`);
       }
 
@@ -2491,9 +2518,92 @@ export async function registerRoutes(app: FastifyInstance) {
       lines.push("END:VEVENT");
     }
 
+    for (const b of blocks) {
+      lines.push("BEGIN:VEVENT");
+      lines.push(`UID:etoe-block-${b.id}@etoe`);
+      lines.push(`DTSTAMP:${stamp}`);
+      lines.push(`DTSTART:${icsUtc(zonedToUtc(b.date, b.start_time, user.timezone))}`);
+      lines.push(`DTEND:${icsUtc(zonedToUtc(b.date, b.end_time, user.timezone))}`);
+      lines.push(`SUMMARY:${icsEscape(b.title)}`);
+      const desc = [b.notes?.trim(), b.project_name ? `#${b.project_name}` : ""].filter(Boolean).join(" ");
+      if (desc) lines.push(`DESCRIPTION:${icsEscape(desc)}`);
+      lines.push("TRANSP:OPAQUE");
+      lines.push("END:VEVENT");
+    }
+
     lines.push("END:VCALENDAR");
-    // iCal 要求 CRLF
-    const body = lines.join("\r\n") + "\r\n";
+    return lines.join("\r\n") + "\r\n";
+  }
+
+  app.get("/api/v1/calendar-subscription", async (req) => {
+    const user = requireUser(req);
+    const row = db
+      .prepare("SELECT token, created_at, updated_at, last_accessed_at FROM calendar_subscription WHERE user_id = ?")
+      .get(user.id) as
+      | { token: string; created_at: string; updated_at: string; last_accessed_at: string | null }
+      | undefined;
+    return {
+      url: row ? `/api/v1/calendar.ics?token=${encodeURIComponent(row.token)}` : null,
+      createdAt: row?.created_at ?? null,
+      lastAccessedAt: row?.last_accessed_at ?? null,
+    };
+  });
+
+  app.post("/api/v1/calendar-subscription", async (req) => {
+    const user = requireUser(req);
+    const token = "cal_" + newToken();
+    const ts = nowIso();
+    db.prepare(
+      `INSERT INTO calendar_subscription(user_id, token, created_at, updated_at, last_accessed_at)
+       VALUES(?,?,?,?,NULL)
+       ON CONFLICT(user_id) DO UPDATE SET
+         token = excluded.token,
+         created_at = excluded.created_at,
+         updated_at = excluded.updated_at,
+         last_accessed_at = NULL`,
+    ).run(user.id, token, ts, ts);
+    return {
+      url: `/api/v1/calendar.ics?token=${encodeURIComponent(token)}`,
+      createdAt: ts,
+      lastAccessedAt: null,
+    };
+  });
+
+  app.delete("/api/v1/calendar-subscription", async (req) => {
+    const user = requireUser(req);
+    db.prepare("DELETE FROM calendar_subscription WHERE user_id = ?").run(user.id);
+    return { ok: true };
+  });
+
+  app.get("/api/v1/calendar.ics", async (req, reply) => {
+    const q = (req.query ?? {}) as Record<string, string | undefined>;
+    const token = typeof q.token === "string" ? q.token.trim() : "";
+    if (!token) throw new ApiError(401, "UNAUTHENTICATED", "缺少订阅令牌");
+    const user = db
+      .prepare(
+        `SELECT u.*, c.last_accessed_at AS sub_last_accessed_at
+           FROM calendar_subscription c JOIN user u ON u.id = c.user_id
+          WHERE c.token = ?`,
+      )
+      .get(token) as unknown as (UserRow & { sub_last_accessed_at: string | null }) | undefined;
+    if (!user) throw new ApiError(401, "UNAUTHENTICATED", "订阅地址无效或已停用");
+    if (user.status === "disabled") throw new ApiError(403, "ACCOUNT_DISABLED", "账号已停用");
+    const now = Date.now();
+    if (!user.sub_last_accessed_at || now - Date.parse(user.sub_last_accessed_at) > 60_000) {
+      db.prepare("UPDATE calendar_subscription SET last_accessed_at = ? WHERE user_id = ?").run(
+        new Date(now).toISOString(),
+        user.id,
+      );
+    }
+    reply.header("Content-Type", "text/calendar; charset=utf-8");
+    reply.header("Content-Disposition", 'inline; filename="etoe.ics"');
+    reply.header("Cache-Control", "no-cache");
+    return buildIcsForUser(user);
+  });
+
+  app.get("/api/v1/export.ics", async (req, reply) => {
+    const user = requireUser(req);
+    const body = buildIcsForUser(user);
     reply.header("Content-Type", "text/calendar; charset=utf-8");
     reply.header("Content-Disposition", 'attachment; filename="etoe.ics"');
     return body;
@@ -3122,6 +3232,7 @@ export async function registerRoutes(app: FastifyInstance) {
     db.exec("BEGIN");
     try {
       db.prepare("DELETE FROM setting WHERE user_id = ?").run(id);
+      db.prepare("DELETE FROM calendar_subscription WHERE user_id = ?").run(id);
       db.prepare("DELETE FROM webhook_endpoint WHERE user_id = ?").run(id);
       db.prepare("DELETE FROM api_token WHERE user_id = ?").run(id);
       db.prepare("DELETE FROM time_block WHERE user_id = ?").run(id);

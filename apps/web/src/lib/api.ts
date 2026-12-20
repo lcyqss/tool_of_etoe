@@ -518,6 +518,18 @@ export const api = {
       body: "{}",
     }),
 
+  calendarSubscription: () =>
+    request<{ url: string | null; createdAt: string | null; lastAccessedAt: string | null }>(
+      "/calendar-subscription",
+    ),
+  rotateCalendarSubscription: () =>
+    request<{ url: string; createdAt: string; lastAccessedAt: string | null }>("/calendar-subscription", {
+      method: "POST",
+      body: "{}",
+    }),
+  disableCalendarSubscription: () =>
+    request<{ ok: true }>("/calendar-subscription", { method: "DELETE" }),
+
   review: (from: string, to: string) =>
     request<ApiReview>(`/review?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`),
 

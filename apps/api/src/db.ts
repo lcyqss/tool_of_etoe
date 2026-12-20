@@ -193,6 +193,18 @@ function initWebhookTable(): void {
   `);
 }
 
+function initCalendarSubscriptionTable(): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS calendar_subscription (
+      user_id          INTEGER PRIMARY KEY REFERENCES user(id),
+      token            TEXT NOT NULL UNIQUE,
+      created_at       TEXT NOT NULL,
+      updated_at       TEXT NOT NULL,
+      last_accessed_at TEXT
+    );
+  `);
+}
+
 function runMigrations(): void {
   db.exec("CREATE TABLE IF NOT EXISTS schema_migration (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)");
   const appliedRows = db.prepare("SELECT version FROM schema_migration").all() as unknown as { version: number }[];
@@ -206,6 +218,7 @@ function runMigrations(): void {
     { version: 6, name: "time-blocks", up: initBlockTable },
     { version: 7, name: "api-tokens", up: initApiTokenTable },
     { version: 8, name: "webhooks", up: initWebhookTable },
+    { version: 9, name: "calendar-subscriptions", up: initCalendarSubscriptionTable },
   ];
   for (const m of migrations) {
     if (applied.has(m.version)) continue;

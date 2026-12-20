@@ -154,6 +154,10 @@ test("核心日常流程：初始化 → 快记 → 单次改期 → 完成 → 
   await page.locator(".webhook-url-input").fill("https://example.com/hook");
   await page.getByRole("button", { name: "添加 Webhook" }).click();
   await expect(page.locator(".webhook-row", { hasText: "E2E 自动化" })).toBeVisible();
+  // 8.3 日历订阅：生成 ICS 订阅地址
+  await expect(page.locator(".settings")).toContainText("日历订阅");
+  await page.getByRole("button", { name: "生成订阅地址" }).click();
+  await expect(page.locator(".calendar-sub-url")).toContainText("/api/v1/calendar.ics?token=cal_");
 
   // 9. PWA 离线：等待 Service Worker 就绪并接管页面，断网刷新仍能打开并显示缓存快照
   await page.evaluate(async () => {

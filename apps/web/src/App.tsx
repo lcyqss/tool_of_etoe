@@ -21,6 +21,7 @@ import { ReviewDialog } from "./components/ReviewDialog";
 import { FocusTimer } from "./components/FocusTimer";
 import { TokenPanel } from "./components/TokenPanel";
 import { WebhookPanel } from "./components/WebhookPanel";
+import { CalendarSubscriptionPanel } from "./components/CalendarSubscriptionPanel";
 import { ProjectDialog } from "./components/ProjectDialog";
 import { isNative } from "./native";
 import { bucketToday, nextOccurrence, remindLabel, repeatLabel } from "./lib/recurrence";
@@ -2264,6 +2265,7 @@ function SettingsView() {
 
       <TokenPanel />
       <WebhookPanel />
+      <CalendarSubscriptionPanel />
 
       <section>
         <h3>账号</h3>

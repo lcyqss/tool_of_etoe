@@ -131,6 +131,14 @@ CREATE TABLE IF NOT EXISTS goal (
   deleted_at    TEXT
 );
 
+CREATE TABLE IF NOT EXISTS calendar_subscription (
+  user_id          INTEGER PRIMARY KEY REFERENCES user(id),
+  token            TEXT NOT NULL UNIQUE,
+  created_at       TEXT NOT NULL,
+  updated_at       TEXT NOT NULL,
+  last_accessed_at TEXT
+);
+
 CREATE TABLE IF NOT EXISTS webhook_endpoint (
   id               INTEGER PRIMARY KEY,
   user_id          INTEGER NOT NULL REFERENCES user(id),

@@ -910,6 +910,76 @@ test("出站 Webhook：事件投递、HMAC 签名、筛选、测试与失败记�
   }
 });
 
+test("日历订阅：令牌地址、免头 ICS、时间块导出与 UNTIL 修正", async () => {
+  const c = new Client();
+  assert.equal((await c.post("/auth/login", { username: "tzuser", password: "password123" })).status, 200);
+  assert.equal((await new Client().get("/calendar-subscription")).status, 401);
+  const before = await c.get("/calendar-subscription");
+  assert.equal(before.status, 200);
+  assert.equal(before.data.url, null);
+
+  const generated = await c.post("/calendar-subscription", {});
+  assert.equal(generated.status, 200, generated.text);
+  assert.match(generated.data.url, /^\/api\/v1\/calendar\.ics\?token=cal_/);
+  const url1 = generated.data.url as string;
+  assert.equal((await c.get("/calendar-subscription")).data.url, url1);
+
+  const today = (await bootstrap(c)).today as string;
+  const until = addDays(today, 3);
+  await createTask(c, {
+    title: "全天循环订阅",
+    kind: "recurring",
+    startDate: today,
+    rrule: { type: "daily", interval: 1, until },
+  });
+  const block = await c.post("/blocks", {
+    title: "订阅时间块",
+    date: addDays(today, 20),
+    startTime: "13:00",
+    endTime: "14:00",
+  });
+  assert.equal(block.status, 201, block.text);
+
+  const icsRes = await fetch(`${baseUrl}${url1}`);
+  assert.equal(icsRes.status, 200);
+  assert.match(icsRes.headers.get("content-type") ?? "", /text\/calendar/);
+  const ics = await icsRes.text();
+  assert.match(ics, /BEGIN:VCALENDAR/);
+  assert.match(ics, /SUMMARY:全天循环订阅/);
+  assert.match(ics, /SUMMARY:订阅时间块/);
+  assert.match(ics, /UID:etoe-block-/);
+  assert.match(ics, /TRANSP:OPAQUE/);
+  // 全天循环的 UNTIL 按 RFC 用 DATE（8 位），不能带时间
+  assert.match(ics, new RegExp(`UNTIL=${until.replace(/-/g, "")}\\r?\\n`));
+  assert.ok(!ics.includes(`UNTIL=${until.replace(/-/g, "")}T`));
+
+  const afterAccess = await c.get("/calendar-subscription");
+  assert.ok(afterAccess.data.lastAccessedAt);
+
+  // 缺少/错误令牌
+  assert.equal((await fetch(`${baseUrl}/api/v1/calendar.ics`)).status, 401);
+  assert.equal((await fetch(`${baseUrl}/api/v1/calendar.ics?token=bad`)).status, 401);
+
+  // 重新生成后旧地址立即失效
+  const rotated = await c.post("/calendar-subscription", {});
+  assert.equal(rotated.status, 200);
+  const url2 = rotated.data.url as string;
+  assert.notEqual(url2, url1);
+  assert.equal((await fetch(`${baseUrl}${url1}`)).status, 401);
+  assert.equal((await fetch(`${baseUrl}${url2}`)).status, 200);
+
+  // 停用
+  assert.equal((await c.delete("/calendar-subscription")).status, 200);
+  assert.equal((await c.get("/calendar-subscription")).data.url, null);
+  assert.equal((await fetch(`${baseUrl}${url2}`)).status, 401);
+  assert.equal((await c.delete("/calendar-subscription")).status, 200);
+
+  // 已登录的手动导出也包含时间块
+  const exportIcs = await c.get("/export.ics");
+  assert.equal(exportIcs.status, 200);
+  assert.match(exportIcs.text, /SUMMARY:订阅时间块/);
+});
+
 test("任务校验、kind/rrule 一致性与乐观锁", async () => {
   const today = (await bootstrap(admin)).today as string;
 
