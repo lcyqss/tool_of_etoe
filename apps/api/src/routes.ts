@@ -14,7 +14,7 @@ import {
   type UserRow,
 } from "./db.ts";
 import { hashPassword, hashToken, newToken, verifyPassword } from "./auth.ts";
-import { materialize } from "./materialize.ts";
+import { materialize, rezonePendingInstances } from "./materialize.ts";
 import { validateRrule, type Rrule } from "./recurrence.ts";
 import { addDays, localDate, localTime, nowIso, zonedToUtc } from "./time.ts";
 import { addClient, addStream, clientCount, clientCounts } from "./realtime.ts";
@@ -194,8 +194,9 @@ export async function registerRoutes(app: FastifyInstance) {
 
     const username = str(body.username, "username", 3, 32);
     const password = str(body.password, "password", 8, 128);
-    const timezone = typeof body.timezone === "string" && body.timezone ? body.timezone : "Asia/Shanghai";
-    if (!validTimezone(timezone)) throw bad("时区不合法", "timezone");
+    const timezone =
+      typeof body.timezone === "string" && body.timezone.trim() ? body.timezone.trim() : "Asia/Shanghai";
+    if (timezone.length > 64 || !validTimezone(timezone)) throw bad("时区不合法", "timezone");
     const createdAt = nowIso();
 
     const info = db
@@ -1620,6 +1621,7 @@ export async function registerRoutes(app: FastifyInstance) {
 
     const counts = { projects: 0, tasks: 0, instances: 0, inbox: 0 };
     const merge = mode === "merge";
+    let importedTz: string | null = null;
     db.exec("BEGIN");
     try {
       if (!merge) {
@@ -1792,6 +1794,15 @@ export async function registerRoutes(app: FastifyInstance) {
           db.prepare("UPDATE user SET all_day_remind_at = ? WHERE id = ?").run(normalized.allDayRemindAt, user.id);
         }
       }
+      if (!merge && isPlainObject(data.user)) {
+        const tzRaw = data.user.timezone;
+        if (typeof tzRaw === "string" && tzRaw.trim()) {
+          const tz = tzRaw.trim();
+          if (tz.length > 64 || !validTimezone(tz)) throw bad("时区不合法", "user.timezone");
+          db.prepare("UPDATE user SET timezone = ? WHERE id = ?").run(tz, user.id);
+          importedTz = tz;
+        }
+      }
       db.exec("COMMIT");
     } catch (err) {
       db.exec("ROLLBACK");
@@ -1799,6 +1810,7 @@ export async function registerRoutes(app: FastifyInstance) {
       req.log.warn({ err }, "import failed");
       throw new ApiError(400, "IMPORT_FAILED", "导入失败：数据格式不正确或已损坏");
     }
+    if (importedTz) user.timezone = importedTz;
     materialize(user);
     bumpPlan(user.id);
     return { ok: true, mode, imported: counts };
@@ -1830,6 +1842,26 @@ export async function registerRoutes(app: FastifyInstance) {
       "UPDATE device SET revoked_at = ? WHERE user_id = ? AND token_hash <> ? AND revoked_at IS NULL",
     ).run(ts, user.id, bearer);
     return { ok: true };
+  });
+
+  // ---------- 自助：切换用户时区 ----------
+  app.patch("/api/v1/auth/timezone", async (req) => {
+    const user = requireUser(req);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const tz = typeof body.timezone === "string" ? body.timezone.trim() : "";
+    if (!tz || tz.length > 64 || !validTimezone(tz)) {
+      throw bad("时区不合法，请使用 IANA 时区名（例如 Asia/Shanghai）", "timezone");
+    }
+    if (tz === user.timezone) {
+      return { timezone: user.timezone, today: localDate(user.timezone), changed: false, updatedInstances: 0 };
+    }
+    const oldTz = user.timezone;
+    db.prepare("UPDATE user SET timezone = ? WHERE id = ?").run(tz, user.id);
+    user.timezone = tz;
+    const updatedInstances = rezonePendingInstances(user, oldTz, tz);
+    materialize(user);
+    bumpPlan(user.id);
+    return { timezone: tz, today: localDate(tz), changed: true, updatedInstances };
   });
 
   // ---------- 自助：改用户名 ----------

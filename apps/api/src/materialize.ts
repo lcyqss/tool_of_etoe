@@ -1,6 +1,6 @@
 import { db, bumpPlan, type TaskRow, type UserRow } from "./db.ts";
 import { occursOn } from "./recurrence.ts";
-import { addDays, diffDays, localDate, nowIso, zonedToUtc } from "./time.ts";
+import { addDays, diffDays, localDate, localTime, nowIso, zonedToUtc } from "./time.ts";
 
 export const WINDOW_BACK = 1;
 export const WINDOW_AHEAD = 14;
@@ -116,5 +116,45 @@ export function materialize(user: UserRow): number {
   }
 
   if (changed > 0) bumpPlan(user.id);
+  return changed;
+}
+
+/**
+ * 用户切换时区后，把尚未完成的实例按新的本地墙钟时间重排。
+ * - 普通实例：沿用任务当前时刻（due_time / remind_at / 全天默认提醒时刻），日期不变；
+ * - 「只改这一次」覆盖过时刻的实例：沿用旧时区里的本地时刻，避免自定义时间被重置；
+ * - 已完成/已跳过等历史实例保持原样，不改写历史发生时间。
+ */
+export function rezonePendingInstances(user: UserRow, oldTz: string, newTz: string): number {
+  const rows = db
+    .prepare(
+      `SELECT i.id, i.due_date, i.due_at, i.is_overridden, t.due_time, t.remind_at
+         FROM task_instance i
+         JOIN task t ON t.id = i.task_id
+        WHERE i.user_id = ? AND i.status = 'pending'`,
+    )
+    .all(user.id) as unknown as {
+    id: number;
+    due_date: string;
+    due_at: string;
+    is_overridden: number;
+    due_time: string | null;
+    remind_at: string | null;
+  }[];
+  const upd = db.prepare("UPDATE task_instance SET due_at = ? WHERE id = ?");
+  let changed = 0;
+  for (const r of rows) {
+    const old = new Date(r.due_at);
+    if (Number.isNaN(old.getTime())) continue;
+    const clock =
+      r.is_overridden === 1
+        ? localTime(oldTz, old)
+        : (r.due_time ?? r.remind_at ?? user.all_day_remind_at);
+    const next = zonedToUtc(r.due_date, clock, newTz);
+    if (next !== old.toISOString()) {
+      upd.run(next, r.id);
+      changed += 1;
+    }
+  }
   return changed;
 }

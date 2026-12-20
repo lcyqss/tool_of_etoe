@@ -2,11 +2,10 @@ import type { ReactNode } from "react";
 import type { Row } from "../types";
 import { useStore } from "../store";
 import { isOverdue, repeatLabel } from "../lib/recurrence";
-import { clockOf, dateLabel, diffDays, minutesLabel, nowMinutes, relativeDay, toMinutes, todayKey } from "../lib/date";
+import { clockOf, dateLabel, diffDays, minutesLabel, nowMinutes, relativeDay, toMinutes } from "../lib/date";
 import { Bell, Check, Dots } from "./Icons";
 
-function overdueText(row: Row): string {
-  const today = todayKey();
+function overdueText(row: Row, today: string): string {
   if (row.inst.dueDate < today) {
     return `逾期 ${diffDays(row.inst.dueDate, today)} 天`;
   }
@@ -114,7 +113,7 @@ export function TaskRow({
 
       <div className="row-side">
         {action}
-        {overdue && !compact && <span className="overdue-pill">{overdueText(row)}</span>}
+        {overdue && !compact && <span className="overdue-pill">{overdueText(row, today)}</span>}
         {task.remindOffsets.length > 0 && (
           <button
             className={`icon-btn bellbtn${muted ? " off" : ""}`}

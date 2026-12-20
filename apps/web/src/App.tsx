@@ -19,7 +19,7 @@ import { ProjectDialog } from "./components/ProjectDialog";
 import { isNative } from "./native";
 import { bucketToday, nextOccurrence, remindLabel, repeatLabel } from "./lib/recurrence";
 import { api, getBase, instanceFromApi } from "./lib/api";
-import { addDays, atTime, clockOf, dateLabel, diffDays, minutesLabel, relativeDay, todayKey } from "./lib/date";
+import { addDays, atTime, clockOf, dateLabel, deviceTimezone, diffDays, minutesLabel, relativeDay, todayKey } from "./lib/date";
 import { parseQuickAdd } from "./lib/quickparse";
 
 type View =
@@ -1762,9 +1762,43 @@ function ChangePassword() {
 }
 
 function SettingsView() {
-  const { state, updateSettings, reload, logout, me, notify, settingsSavedAt } = useStore();
+  const { state, updateSettings, reload, logout, me, notify, settingsSavedAt, setTimezone } = useStore();
   const [clearScope, setClearScope] = useState<"tasks" | "archived" | null>(null);
   const [pendingImport, setPendingImport] = useState<unknown | null>(null);
+  const [tzBusy, setTzBusy] = useState(false);
+  const deviceTz = useMemo(() => deviceTimezone(), []);
+  const tzOptions = useMemo(() => {
+    let list: string[] = [];
+    try {
+      const intl = Intl as unknown as { supportedValuesOf?: (key: string) => string[] };
+      list = intl.supportedValuesOf?.("timeZone") ?? [];
+    } catch {
+      list = [];
+    }
+    if (list.length === 0) {
+      list = [
+        "Asia/Shanghai",
+        "Asia/Hong_Kong",
+        "Asia/Taipei",
+        "Asia/Tokyo",
+        "Asia/Singapore",
+        "Europe/London",
+        "Europe/Paris",
+        "America/New_York",
+        "America/Chicago",
+        "America/Denver",
+        "America/Los_Angeles",
+        "Australia/Sydney",
+        "Pacific/Auckland",
+        "UTC",
+      ];
+    }
+    const all = new Set(list);
+    all.add(deviceTz);
+    all.add("Asia/Shanghai");
+    if (me?.timezone) all.add(me.timezone);
+    return [...all].sort((a, b) => a.localeCompare(b));
+  }, [deviceTz, me?.timezone]);
   const [backupStatus, setBackupStatus] = useState<{
     ok: boolean;
     count: number;
@@ -1800,6 +1834,19 @@ function SettingsView() {
   }, [settingsSavedAt]);
 
   const muteUntilMs = state.settings.muteUntil ? new Date(state.settings.muteUntil).getTime() : 0;
+
+  async function applyTimezone(tz: string) {
+    if (!tz || tz === me?.timezone || tzBusy) return;
+    setTzBusy(true);
+    try {
+      await setTimezone(tz);
+    } catch {
+      /* 错误已 toast，下拉框保持原值 */
+    } finally {
+      setTzBusy(false);
+    }
+  }
+
   function setMute(when: number | "morning" | null) {
     if (when === null) {
       updateSettings({ muteUntil: null });
@@ -2091,6 +2138,35 @@ function SettingsView() {
                 {d} 天
               </button>
             ))}
+          </div>
+        </div>
+
+        <div className="setting-row">
+          <div>
+            <div className="setting-title">时区</div>
+            <div className="hint">
+              任务日期与提醒时间按此时区解释（当前 {me?.timezone ?? "Asia/Shanghai"}，本机 {deviceTz}）。切换后未完成实例会按新的本地墙钟时间重排，已完成等历史记录保持不变；推荐使用本机时区。
+            </div>
+          </div>
+          <div className="inline timezone-controls">
+            <select
+              className="control timezone-select"
+              value={me?.timezone ?? "Asia/Shanghai"}
+              disabled={tzBusy}
+              onChange={(e) => void applyTimezone(e.target.value)}
+              aria-label="用户时区"
+            >
+              {tzOptions.map((z) => (
+                <option key={z} value={z}>
+                  {z === deviceTz ? `${z}（本机）` : z}
+                </option>
+              ))}
+            </select>
+            {me?.timezone !== deviceTz && (
+              <button className="ghost sm" disabled={tzBusy} onClick={() => void applyTimezone(deviceTz)}>
+                使用本机时区
+              </button>
+            )}
           </div>
         </div>
       </section>

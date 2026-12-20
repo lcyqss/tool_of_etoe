@@ -13,6 +13,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { totpCode } from "../apps/api/src/totp.ts";
+import { localDate, zonedToUtc } from "../apps/api/src/time.ts";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -314,6 +315,82 @@ test("设置白名单校验、立即生效与按用户隔离的 planVersion", as
   assert.equal((await admin.get("/plan")).data.client.muteUntil, muteUntil);
   assert.equal((await admin.patch("/settings", { muteUntil: null })).status, 200);
   assert.equal((await admin.get("/plan")).data.client.muteUntil, null);
+});
+
+test("时区策略：切换 IANA 时区、重排待办墙钟时间并保留历史", async () => {
+  const created = await admin.post("/admin/users", {
+    username: "tzuser",
+    password: "password123",
+    role: "member",
+  });
+  assert.equal(created.status, 201);
+  const c = new Client();
+  assert.equal((await c.post("/auth/login", { username: "tzuser", password: "password123" })).status, 200);
+  const boot0 = await bootstrap(c);
+  assert.equal(boot0.user.timezone, "Asia/Shanghai");
+  const today = boot0.today as string;
+  const tomorrow = addDays(today, 1);
+
+  // 普通待办 / 只改这一次改成 15:30 的待办 / 已完成历史各一条
+  const normal = await createTask(c, { title: "普通待办", startDate: today, dueTime: "09:00" });
+  const customTask = await createTask(c, { title: "自定义时刻", startDate: tomorrow, dueTime: "09:00" });
+  const instCustom = await findInstance(c, customTask.id);
+  const customPatch = await c.patch(`/instances/${instCustom.id}`, {
+    dueDate: tomorrow,
+    dueAt: zonedToUtc(tomorrow, "15:30", "Asia/Shanghai"),
+  });
+  assert.equal(customPatch.status, 200, customPatch.text);
+  const doneTask = await createTask(c, { title: "已完成历史", startDate: today, dueTime: "10:00" });
+  const instDone = await findInstance(c, doneTask.id);
+  assert.equal((await c.post(`/instances/${instDone.id}/done`, { by: "web" })).status, 200);
+  const doneDueAt = (await findInstance(c, doneTask.id)).dueAt;
+
+  // 校验非法时区与未登录
+  assert.equal((await c.patch("/auth/timezone", { timezone: "Not/AZone" })).status, 400);
+  assert.equal((await c.patch("/auth/timezone", {})).status, 400);
+  assert.equal((await c.patch("/auth/timezone", { timezone: "x".repeat(65) })).status, 400);
+  assert.equal((await new Client().patch("/auth/timezone", { timezone: "UTC" })).status, 401);
+
+  const beforeVersion = (await bootstrap(c)).planVersion;
+  const changed = await c.patch("/auth/timezone", { timezone: "America/Los_Angeles" });
+  assert.equal(changed.status, 200, changed.text);
+  assert.equal(changed.data.changed, true);
+  assert.equal(changed.data.timezone, "America/Los_Angeles");
+  assert.ok(changed.data.updatedInstances >= 2, `应重排未完成实例: ${changed.text}`);
+
+  assert.equal((await c.get("/auth/me")).data.user.timezone, "America/Los_Angeles");
+  const boot1 = await bootstrap(c);
+  assert.ok(boot1.planVersion > beforeVersion);
+  assert.equal(boot1.user.timezone, "America/Los_Angeles");
+  assert.equal(boot1.today, localDate("America/Los_Angeles"));
+  const clockIn = (iso: string, tz: string) =>
+    new Intl.DateTimeFormat("en-US", {
+      timeZone: tz,
+      hourCycle: "h23",
+      hour: "2-digit",
+      minute: "2-digit",
+    }).format(new Date(iso));
+  const normalAfter = boot1.instances.items.find((i: any) => i.taskId === normal.id && i.dueDate === today);
+  assert.equal(clockIn(normalAfter.dueAt, "America/Los_Angeles"), "09:00");
+  const customAfter = boot1.instances.items.find(
+    (i: any) => i.taskId === customTask.id && i.dueDate === tomorrow,
+  );
+  assert.equal(clockIn(customAfter.dueAt, "America/Los_Angeles"), "15:30");
+  const doneAfter = boot1.instances.items.find((i: any) => i.taskId === doneTask.id);
+  assert.equal(new Date(doneAfter.dueAt).toISOString(), new Date(doneDueAt).toISOString());
+
+  // 切到同一时区是幂等的
+  const same = await c.patch("/auth/timezone", { timezone: "America/Los_Angeles" });
+  assert.equal(same.status, 200);
+  assert.equal(same.data.changed, false);
+  assert.equal(same.data.updatedInstances, 0);
+
+  // 导出包含时区；覆盖导入可恢复备份里的时区
+  const exported = await c.get("/export.json");
+  assert.equal(exported.data.user.timezone, "America/Los_Angeles");
+  assert.equal((await c.patch("/auth/timezone", { timezone: "Asia/Tokyo" })).status, 200);
+  assert.equal((await c.post("/import", { confirm: "tzuser", data: exported.data })).status, 200);
+  assert.equal((await c.get("/auth/me")).data.user.timezone, "America/Los_Angeles");
 });
 
 test("任务校验、kind/rrule 一致性与乐观锁", async () => {

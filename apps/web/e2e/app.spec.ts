@@ -68,6 +68,9 @@ test("核心日常流程：初始化 → 快记 → 单次改期 → 完成 → 
   await page.locator(".sidebar .nav", { hasText: "设置" }).click();
   await expect(page.getByText("导入恢复")).toBeVisible();
   await expect(page.getByText("自动备份")).toBeVisible();
+  // 首次初始化采用当前设备时区，设置页时区下拉框与之保持一致
+  const deviceTz = await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
+  await expect(page.locator(".timezone-select")).toHaveValue(deviceTz);
 
   // 9. PWA 离线：等待 Service Worker 就绪并接管页面，断网刷新仍能打开并显示缓存快照
   await page.evaluate(async () => {

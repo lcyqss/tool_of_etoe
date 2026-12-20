@@ -13,6 +13,35 @@ export function todayKey(): string {
   return dateKey(new Date());
 }
 
+/** 当前设备（浏览器/WebView）的 IANA 时区名 */
+export function deviceTimezone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  } catch {
+    return "UTC";
+  }
+}
+
+/** 指定 IANA 时区里“今天”的 YYYY-MM-DD；非法时区退回设备本地日期 */
+export function todayKeyInZone(tz: string): string {
+  try {
+    const parts = new Intl.DateTimeFormat("en-US", {
+      timeZone: tz,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).formatToParts(new Date());
+    const value = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
+    const y = value("year");
+    const m = value("month");
+    const d = value("day");
+    if (y && m && d) return `${y}-${m}-${d}`;
+  } catch {
+    /* 忽略，退回本地日期 */
+  }
+  return todayKey();
+}
+
 export function addDays(key: string, n: number): string {
   const d = parseKey(key);
   d.setDate(d.getDate() + n);

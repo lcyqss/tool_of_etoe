@@ -9,7 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import type { AppState, Instance, Row, Settings, Task } from "./types";
-import { todayKey } from "./lib/date";
+import { deviceTimezone, todayKey, todayKeyInZone } from "./lib/date";
 import { toRows } from "./lib/recurrence";
 import {
   ApiError,
@@ -58,7 +58,7 @@ interface StoreValue {
   state: AppState;
   today: string;
   rows: Row[];
-  me: { username: string; role: "admin" | "member"; totpEnabled: boolean } | null;
+  me: { username: string; role: "admin" | "member"; totpEnabled: boolean; timezone: string } | null;
   /** 服务端建议的同步间隔（分钟） */
   syncMinutes: number;
   /** 当前是否处于离线缓存快照模式（显示上次同步数据） */
@@ -101,12 +101,14 @@ interface StoreValue {
   deleteInboxItem: (id: number) => Promise<void>;
   /** 把速记转成任务：先创建任务，成功后再删除速记 */
   convertInboxItem: (id: number, task: Task) => Promise<void>;
+  /** 切换用户时区（IANA 名称），服务端会重排未完成实例并刷新 */
+  setTimezone: (timezone: string) => Promise<void>;
 }
 
 const Ctx = createContext<StoreValue | null>(null);
 
 const SNAPSHOT_KEY = "etoe.snapshot.v1";
-type MeInfo = { username: string; role: "admin" | "member"; totpEnabled: boolean };
+type MeInfo = { username: string; role: "admin" | "member"; totpEnabled: boolean; timezone: string };
 interface Snapshot {
   state: AppState;
   me: MeInfo;
@@ -129,6 +131,7 @@ function loadSnapshot(): Snapshot | null {
     const o = JSON.parse(raw) as Snapshot;
     if (!o || !o.state || !Array.isArray(o.state.tasks) || !Array.isArray(o.state.instances) || !o.me) return null;
     if (!Array.isArray(o.state.inbox)) o.state.inbox = [];
+    if (typeof o.me.timezone !== "string" || !o.me.timezone) o.me.timezone = "Asia/Shanghai";
     return o;
   } catch {
     return null;
@@ -183,13 +186,16 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [dayKey, setDayKey] = useState(() => todayKey());
   const today = dayKey;
 
+  // “今天”按用户时区计算（默认与服务器一致），跨过用户时区的午夜时自动切换
   useEffect(() => {
+    const current = () => (me?.timezone ? todayKeyInZone(me.timezone) : todayKey());
+    setDayKey(current());
     const id = window.setInterval(() => {
-      const k = todayKey();
+      const k = current();
       setDayKey((prev) => (prev === k ? prev : k));
     }, 30_000);
     return () => window.clearInterval(id);
-  }, []);
+  }, [me?.timezone]);
 
   const notify = useCallback((msg: string, action?: ToastState["action"]) => {
     setToast({ msg, action });
@@ -375,11 +381,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       username: me.user.username,
       role: me.user.role === "admin" ? "admin" : "member",
       totpEnabled: !!me.user.totpEnabled,
+      timezone: me.user.timezone || "Asia/Shanghai",
     };
     const nextSync = me.client?.syncMinutes ?? 15;
     setState(nextState);
     setStatus("ready");
     setMe(nextMe);
+    setDayKey(boot.today || todayKeyInZone(nextMe.timezone));
     setSyncMinutes(nextSync);
     setOffline(false);
     saveSnapshot({ state: nextState, me: nextMe, syncMinutes: nextSync, savedAt: syncedAt });
@@ -415,6 +423,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     if (!snap) return false;
     setState(snap.state);
     setMe(snap.me);
+    setDayKey(todayKeyInZone(snap.me.timezone || "Asia/Shanghai"));
     setSyncMinutes(snap.syncMinutes ?? 15);
     setOffline(true);
     setInitialized(true);
@@ -523,7 +532,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const setup = useCallback(
     async (username: string, password: string) => {
-      await api.setup(username, password);
+      // 首次初始化默认采用当前设备时区，之后可在设置页随时切换
+      await api.setup(username, password, deviceTimezone());
       setInitialized(true);
       await loadAll();
     },
@@ -982,6 +992,24 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [loadAll, notify],
   );
 
+  const setTimezone = useCallback(
+    async (timezone: string) => {
+      try {
+        const r = await api.updateTimezone(timezone);
+        await loadAll();
+        notify(
+          r.changed
+            ? `时区已切换为 ${r.timezone}${r.updatedInstances > 0 ? `，已按新时区调整 ${r.updatedInstances} 条待办时间` : ""}`
+            : `当前时区已经是 ${r.timezone}`,
+        );
+      } catch (err) {
+        notify(err instanceof Error ? err.message : "时区切换失败");
+        throw err;
+      }
+    },
+    [loadAll, notify],
+  );
+
   const rows = useMemo(() => toRows(state.instances, state.tasks, state.projects), [state]);
 
   const value: StoreValue = {
@@ -1024,6 +1052,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     updateInboxItem,
     deleteInboxItem,
     convertInboxItem,
+    setTimezone,
   };
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

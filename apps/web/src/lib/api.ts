@@ -420,8 +420,11 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ password, code }),
     }),
-  setup: (username: string, password: string) =>
-    request<{ user: ApiUser }>("/auth/setup", { method: "POST", body: JSON.stringify({ username, password }) }),
+  setup: (username: string, password: string, timezone?: string) =>
+    request<{ user: ApiUser }>("/auth/setup", {
+      method: "POST",
+      body: JSON.stringify({ username, password, ...(timezone ? { timezone } : {}) }),
+    }),
   logout: () => request<{ ok: true }>("/auth/logout", { method: "POST", body: "{}" }),
   changePassword: (current: string, next: string) =>
     request<{ ok: true }>("/auth/password", { method: "POST", body: JSON.stringify({ current, next }) }),
@@ -429,6 +432,11 @@ export const api = {
     request<{ ok: true; username: string }>("/auth/username", {
       method: "POST",
       body: JSON.stringify({ username, password }),
+    }),
+  updateTimezone: (timezone: string) =>
+    request<{ timezone: string; today: string; changed: boolean; updatedInstances: number }>("/auth/timezone", {
+      method: "PATCH",
+      body: JSON.stringify({ timezone }),
     }),
   devices: () => request<ApiDevice[]>("/devices"),
   removeDevice: (id: number) => request<{ ok: true }>(`/devices/${id}`, { method: "DELETE" }),
