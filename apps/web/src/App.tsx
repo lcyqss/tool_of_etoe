@@ -1854,11 +1854,18 @@ function SettingsView() {
         <div className="setting-row">
           <div>
             <div className="setting-title">Windows</div>
-            <div className="hint">约 22 MB · 需要 .NET 8 桌面运行时，常驻托盘</div>
+            <div className="hint">
+              标准版约 22 MB（需要 .NET 8 桌面运行时）；便携版约 74 MB（自包含免装运行时，首次启动稍慢）
+            </div>
           </div>
-          <a className="btn-link" href={downloadUrl("eToe.exe")}>
-            下载 exe
-          </a>
+          <div className="inline">
+            <a className="btn-link" href={downloadUrl("eToe.exe")}>
+              标准版
+            </a>
+            <a className="btn-link" href={downloadUrl("eToe-standalone.exe")}>
+              便携版
+            </a>
+          </div>
         </div>
       </section>
 

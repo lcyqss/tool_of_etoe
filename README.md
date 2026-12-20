@@ -36,7 +36,7 @@
 | 端 | 下载 |
 |---|---|
 | Android APK（release 签名） | <https://etoe.pidexe.eu.org/download/etoe-release.apk> |
-| Windows exe（需要 .NET 8 Desktop Runtime） | <https://etoe.pidexe.eu.org/download/eToe.exe> |
+| Windows exe（标准版需要 .NET 8 Desktop Runtime；也可从网页设置下载免运行时的便携版 `eToe-standalone.exe`） | <https://etoe.pidexe.eu.org/download/eToe.exe> |
 
 ## 本地跑起来
 
