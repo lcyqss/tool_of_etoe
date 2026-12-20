@@ -2906,9 +2906,52 @@ textarea.control {
   white-space: nowrap;
 }
 
+.cal-block {
+  background: #e8f0fb;
+}
+.cal-block:hover {
+  background: #dbe8f8;
+}
+.cal-block .cal-time {
+  color: #3b5f9e;
+}
+.cal-block .cal-item-title {
+  font-weight: 500;
+}
+.block-dialog .block-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.block-dialog .auth-label {
+  display: block;
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.block-dialog .block-time-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+.block-dialog .block-time-row .control.time {
+  flex: 1;
+  width: auto;
+}
+.block-dialog textarea.control {
+  margin-top: 4px;
+}
+.block-dialog .proj-foot {
+  margin-top: 14px;
+}
+
 @media (max-width: 640px) {
   .cal-grid {
     min-width: 620px;
+  }
+  .block-dialog .block-grid {
+    grid-template-columns: 1fr;
   }
   .cal-cell {
     min-height: 92px;

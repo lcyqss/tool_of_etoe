@@ -617,6 +617,84 @@ test("专注计时记录：番茄/正计时、今日汇总、统计与用户隔�
   assert.ok(stats.data.focusSessions >= 2);
 });
 
+test("时间块日程：CRUD、时间冲突校验、日历聚合与用户隔离", async () => {
+  const c = new Client();
+  assert.equal((await c.post("/auth/login", { username: "tzuser", password: "password123" })).status, 200);
+  const today = (await bootstrap(c)).today as string;
+  const tomorrow = addDays(today, 1);
+
+  const b1 = await c.post("/blocks", {
+    title: "晨会",
+    notes: "同步进度",
+    date: today,
+    startTime: "09:00",
+    endTime: "10:30",
+  });
+  assert.equal(b1.status, 201, b1.text);
+  assert.equal(b1.data.title, "晨会");
+  assert.equal(b1.data.date, today);
+  assert.equal(b1.data.startTime, "09:00");
+  assert.equal(b1.data.endTime, "10:30");
+
+  // 重叠冲突；首尾相接允许
+  const conflict = await c.post("/blocks", {
+    title: "冲突会议",
+    date: today,
+    startTime: "10:00",
+    endTime: "11:00",
+  });
+  assert.equal(conflict.status, 409);
+  assert.equal(conflict.data.error.code, "BLOCK_CONFLICT");
+  assert.match(conflict.data.error.message, /晨会/);
+  const b2 = await c.post("/blocks", { title: "复盘", date: today, startTime: "10:30", endTime: "11:30" });
+  assert.equal(b2.status, 201, b2.text);
+  const b3 = await c.post("/blocks", { title: "明天晨会", date: tomorrow, startTime: "09:00", endTime: "10:30" });
+  assert.equal(b3.status, 201, b3.text);
+
+  // 校验
+  assert.equal(
+    (await c.post("/blocks", { title: "坏时间", date: today, startTime: "10:00", endTime: "10:00" })).status,
+    400,
+  );
+  assert.equal((await c.post("/blocks", { title: "坏日期", date: "2026/12/01", startTime: "08:00", endTime: "09:00" })).status, 400);
+  assert.equal((await c.post("/blocks", { title: "坏格式", date: today, startTime: "8:00", endTime: "09:00" })).status, 400);
+  assert.equal((await c.post("/blocks", { title: "", date: today, startTime: "12:00", endTime: "13:00" })).status, 400);
+  assert.equal(
+    (await c.post("/blocks", { title: "坏项目", date: today, startTime: "12:00", endTime: "13:00", projectId: 999999 }))
+      .status,
+    400,
+  );
+
+  // 列表与日历聚合
+  const list = await c.get(`/blocks?from=${today}&to=${today}`);
+  assert.equal(list.status, 200, list.text);
+  assert.deepEqual(
+    list.data.blocks.map((b: any) => b.title),
+    ["晨会", "复盘"],
+  );
+  const cal = await c.get(`/calendar?from=${today}&to=${tomorrow}`);
+  assert.equal(cal.status, 200, cal.text);
+  assert.equal(cal.data.blocks.length, 3);
+  assert.equal(cal.data.blocks[0].title, "晨会");
+  assert.equal((await new Client().get(`/blocks?from=${today}&to=${today}`)).status, 401);
+  assert.equal((await c.get(`/blocks?from=${today}&to=${addDays(today, 367)}`)).status, 400);
+
+  // PATCH 冲突与成功；跨用户不可改
+  const b1Id = b1.data.id as number;
+  assert.equal((await c.patch(`/blocks/${b1Id}`, { endTime: "11:00" })).status, 409);
+  const patched = await c.patch(`/blocks/${b1Id}`, { title: "晨会改", startTime: "08:00", endTime: "09:30" });
+  assert.equal(patched.status, 200, patched.text);
+  assert.equal(patched.data.title, "晨会改");
+  assert.equal(patched.data.startTime, "08:00");
+  assert.equal(patched.data.endTime, "09:30");
+  assert.equal((await admin.patch(`/blocks/${b1Id}`, { title: "偷改" })).status, 404);
+
+  // DELETE
+  assert.equal((await c.delete(`/blocks/${b1Id}`)).status, 200);
+  assert.equal((await c.delete(`/blocks/${b1Id}`)).status, 404);
+  assert.equal((await c.get(`/blocks?from=${today}&to=${today}`)).data.blocks.length, 1);
+});
+
 test("任务校验、kind/rrule 一致性与乐观锁", async () => {
   const today = (await bootstrap(admin)).today as string;
 
@@ -990,12 +1068,20 @@ test("JSON 导入恢复：覆盖当前账号数据并校验确认文字", async 
     durationSeconds: 120,
   });
   assert.equal(focus.status, 201, focus.text);
+  const block = await u.post("/blocks", {
+    title: "导入时间块",
+    date: today,
+    startTime: "14:00",
+    endTime: "15:00",
+  });
+  assert.equal(block.status, 201, block.text);
   const exported = await u.get("/export.json");
   assert.equal(exported.status, 200);
   assert.equal(exported.data.schemaVersion, 2);
   assert.equal(exported.data.inbox.length, 1);
   assert.equal(exported.data.goals.length, 1);
   assert.equal(exported.data.focusSessions.length, 1);
+  assert.equal(exported.data.timeBlocks.length, 1);
 
   // 清空后再导入，数据应完整恢复
   assert.equal((await u.post("/me/clear", { scope: "tasks", confirm: "importer" })).status, 200);
@@ -1016,6 +1102,11 @@ test("JSON 导入恢复：覆盖当前账号数据并校验确认文字", async 
   assert.equal(imported.data.imported.inbox, 1);
   assert.equal(imported.data.imported.goals, 1);
   assert.equal(imported.data.imported.focusSessions, 1);
+  assert.equal(imported.data.imported.timeBlocks, 1);
+  const restoredBlocks = await u.get(`/blocks?from=${today}&to=${today}`);
+  assert.equal(restoredBlocks.status, 200);
+  assert.equal(restoredBlocks.data.blocks.length, 1);
+  assert.equal(restoredBlocks.data.blocks[0].title, "导入时间块");
   const restoredFocus = await u.get(`/focus/sessions?from=${today}&to=${today}`);
   assert.equal(restoredFocus.status, 200);
   assert.equal(restoredFocus.data.totalSessions, 1);
@@ -1051,6 +1142,9 @@ test("JSON 导入恢复：覆盖当前账号数据并校验确认文字", async 
   assert.equal(merged.data.imported.inbox, 1);
   assert.equal(merged.data.imported.goals, 1);
   assert.equal(merged.data.imported.focusSessions, 1);
+  assert.equal(merged.data.imported.timeBlocks, 1);
+  const mergedBlocks = await u.get(`/blocks?from=${today}&to=${today}`);
+  assert.equal(mergedBlocks.data.blocks.length, 2);
   const mergedFocus = await u.get(`/focus/sessions?from=${today}&to=${today}`);
   assert.equal(mergedFocus.data.totalSessions, 2);
   const afterMerge = await bootstrap(u);

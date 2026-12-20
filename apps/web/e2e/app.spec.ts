@@ -78,6 +78,14 @@ test("核心日常流程：初始化 → 快记 → 单次改期 → 完成 → 
   await page.getByRole("button", { name: "取消" }).click();
   await expect(page.getByRole("heading", { name: "仅改这一次" })).toBeHidden();
 
+  // 5.2 日历时间块：新建后显示在日历上
+  await page.getByRole("button", { name: "新建时间块" }).click();
+  await expect(page.locator(".block-dialog")).toBeVisible();
+  await page.locator(".block-dialog input").nth(0).fill("团队周会");
+  await page.getByRole("button", { name: "创建时间块" }).click();
+  await expect(page.locator(".block-dialog")).toBeHidden();
+  await expect(page.locator('.cal-item.cal-block:has-text("团队周会")')).toBeVisible();
+
   // 6. 全局搜索命令面板（Ctrl+P）
   await page.keyboard.press("Control+P");
   await expect(page.locator(".palette")).toBeVisible();

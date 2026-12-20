@@ -159,6 +159,20 @@ export function projectOut(p: Record<string, unknown> & { task_count?: number })
   };
 }
 
+export function blockOut(b: Record<string, unknown>) {
+  return {
+    id: b.id as number,
+    title: b.title as string,
+    notes: (b.notes as string) ?? "",
+    date: b.date as string,
+    startTime: b.start_time as string,
+    endTime: b.end_time as string,
+    projectId: (b.project_id as number) ?? null,
+    createdAt: b.created_at as string,
+    updatedAt: b.updated_at as string,
+  };
+}
+
 export function focusSessionOut(f: Record<string, unknown>) {
   return {
     id: f.id as number,

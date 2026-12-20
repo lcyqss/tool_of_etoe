@@ -1,4 +1,4 @@
-import type { Goal, GoalInput, Instance, Project, Repeat, Settings, Task } from "../types";
+import type { Goal, GoalInput, Instance, Project, Repeat, Settings, Task, TimeBlock, TimeBlockInput } from "../types";
 
 export class ApiError extends Error {
   status: number;
@@ -467,6 +467,16 @@ export const api = {
     request<Goal>(`/goals/${id}`, { method: "PATCH", body: JSON.stringify(patch) }),
   deleteGoal: (id: number) => request<{ ok: true }>(`/goals/${id}`, { method: "DELETE" }),
 
+  blocks: (from: string, to: string) =>
+    request<{ from: string; to: string; blocks: TimeBlock[] }>(
+      `/blocks?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
+    ),
+  createBlock: (payload: TimeBlockInput) =>
+    request<TimeBlock>("/blocks", { method: "POST", body: JSON.stringify(payload) }),
+  updateBlock: (id: number, patch: Partial<TimeBlockInput>) =>
+    request<TimeBlock>(`/blocks/${id}`, { method: "PATCH", body: JSON.stringify(patch) }),
+  deleteBlock: (id: number) => request<{ ok: true }>(`/blocks/${id}`, { method: "DELETE" }),
+
   review: (from: string, to: string) =>
     request<ApiReview>(`/review?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`),
 
@@ -571,9 +581,14 @@ export const api = {
       `/instances?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
     ),
   calendarRange: (from: string, to: string) =>
-    request<{ from: string; to: string; today: string; planVersion: number; items: ApiInstance[] }>(
-      `/calendar?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
-    ),
+    request<{
+      from: string;
+      to: string;
+      today: string;
+      planVersion: number;
+      items: ApiInstance[];
+      blocks?: TimeBlock[];
+    }>(`/calendar?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`),
   /** 服务端全量 JSON 导出（含窗口外的历史记录），带鉴权 */
   exportJson: () => request<unknown>("/export.json"),
   /** 导入：replace 覆盖当前账号全部数据（需输入用户名确认）；merge 合并追加（同名项目归并，不覆盖设置） */
@@ -588,6 +603,7 @@ export const api = {
         inbox: number;
         goals: number;
         focusSessions: number;
+        timeBlocks: number;
       };
     }>("/import", {
       method: "POST",

@@ -2422,7 +2422,7 @@ function ImportDialog({ file, onClose }: { file: unknown; onClose: () => void })
     try {
       const r = await api.importData(mode, mode === "replace" ? typed.trim() : "", file);
       notify(
-        `${mode === "merge" ? "已合并" : "已导入"} ${r.imported.projects} 个项目、${r.imported.tasks} 个任务、${r.imported.instances} 条记录${r.imported.inbox ? `、${r.imported.inbox} 条速记` : ""}${r.imported.goals ? `、${r.imported.goals} 个目标` : ""}${r.imported.focusSessions ? `、${r.imported.focusSessions} 条专注记录` : ""}`,
+        `${mode === "merge" ? "已合并" : "已导入"} ${r.imported.projects} 个项目、${r.imported.tasks} 个任务、${r.imported.instances} 条记录${r.imported.inbox ? `、${r.imported.inbox} 条速记` : ""}${r.imported.goals ? `、${r.imported.goals} 个目标` : ""}${r.imported.focusSessions ? `、${r.imported.focusSessions} 条专注记录` : ""}${r.imported.timeBlocks ? `、${r.imported.timeBlocks} 个时间块` : ""}`,
       );
       await reload();
       onClose();

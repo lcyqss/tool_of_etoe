@@ -109,6 +109,28 @@ export interface GoalInput {
   projectId: number | null;
 }
 
+/** 时间块：日历上的日程规划（同一天内开始/结束，按用户本地墙钟时间） */
+export interface TimeBlock {
+  id: number;
+  title: string;
+  notes: string;
+  date: string;
+  startTime: string;
+  endTime: string;
+  projectId: number | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TimeBlockInput {
+  title: string;
+  notes: string;
+  date: string;
+  startTime: string;
+  endTime: string;
+  projectId: number | null;
+}
+
 /** 收集箱速记：还没决定时间/项目，稍后再整理成任务 */
 export interface InboxItem {
   id: number;

@@ -131,6 +131,20 @@ CREATE TABLE IF NOT EXISTS goal (
   deleted_at    TEXT
 );
 
+CREATE TABLE IF NOT EXISTS time_block (
+  id         INTEGER PRIMARY KEY,
+  user_id    INTEGER NOT NULL,
+  title      TEXT NOT NULL,
+  notes      TEXT,
+  date       TEXT NOT NULL,
+  start_time TEXT NOT NULL,
+  end_time   TEXT NOT NULL,
+  project_id INTEGER,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  deleted_at TEXT
+);
+
 CREATE TABLE IF NOT EXISTS focus_session (
   id               INTEGER PRIMARY KEY,
   user_id          INTEGER NOT NULL,
@@ -164,3 +178,4 @@ CREATE UNIQUE INDEX IF NOT EXISTS ux_project_name ON project(user_id, name) WHER
 CREATE INDEX IF NOT EXISTS ix_inbox_user ON inbox_item(user_id, deleted_at, created_at);
 CREATE INDEX IF NOT EXISTS ix_goal_user ON goal(user_id, deleted_at, status, sort);
 CREATE INDEX IF NOT EXISTS ix_focus_user_time ON focus_session(user_id, started_at);
+CREATE INDEX IF NOT EXISTS ix_block_user_date ON time_block(user_id, deleted_at, date, start_time);

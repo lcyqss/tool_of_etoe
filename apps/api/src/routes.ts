@@ -29,7 +29,7 @@ import {
   revokeAll,
   startSession,
 } from "./session.ts";
-import { ApiError, bad, icsEscape, str, intIn, dateStr, timeStr, isPlainObject, boolField, validTimezone, tagsField, checklistField, offsetsField, positiveIntArrayField, DEFAULT_SETTINGS, normalizeSettingsPatch, getSettings, putSettings, projectOut, goalOut, focusSessionOut, deviceOut, snoozeMinutesFor, repeatLabel, taskOut, instanceOut, instanceById, type JoinedInstance } from "./domain.ts";
+import { ApiError, bad, icsEscape, str, intIn, dateStr, timeStr, isPlainObject, boolField, validTimezone, tagsField, checklistField, offsetsField, positiveIntArrayField, DEFAULT_SETTINGS, normalizeSettingsPatch, getSettings, putSettings, projectOut, goalOut, blockOut, focusSessionOut, deviceOut, snoozeMinutesFor, repeatLabel, taskOut, instanceOut, instanceById, type JoinedInstance } from "./domain.ts";
 
 export async function registerRoutes(app: FastifyInstance) {
   app.setErrorHandler((err, req, reply) => {
@@ -667,6 +667,11 @@ export async function registerRoutes(app: FastifyInstance) {
       id,
       user.id,
     );
+    db.prepare("UPDATE time_block SET project_id = NULL, updated_at = ? WHERE project_id = ? AND user_id = ?").run(
+      ts,
+      id,
+      user.id,
+    );
     db.prepare("UPDATE project SET deleted_at = ?, updated_at = ? WHERE id = ? AND user_id = ?").run(
       ts,
       ts,
@@ -825,6 +830,126 @@ export async function registerRoutes(app: FastifyInstance) {
       )
       .run(ts, ts, id, user.id);
     if (Number(info.changes) === 0) throw new ApiError(404, "NOT_FOUND", "目标不存在");
+    bumpPlan(user.id);
+    return { ok: true };
+  });
+
+  // ---------- 时间块（日程规划） ----------
+  function assertBlockSlot(
+    userId: number,
+    date: string,
+    startTime: string,
+    endTime: string,
+    excludeId = 0,
+  ): void {
+    if (endTime <= startTime) throw bad("结束时间要晚于开始时间", "endTime");
+    const clash = db
+      .prepare(
+        `SELECT id, title, start_time, end_time FROM time_block
+          WHERE user_id = ? AND deleted_at IS NULL AND date = ? AND id <> ?
+            AND start_time < ? AND end_time > ?
+          LIMIT 1`,
+      )
+      .get(userId, date, excludeId, endTime, startTime) as
+      | { id: number; title: string; start_time: string; end_time: string }
+      | undefined;
+    if (clash) {
+      throw new ApiError(
+        409,
+        "BLOCK_CONFLICT",
+        `与「${clash.title}」（${clash.start_time}–${clash.end_time}）时间冲突`,
+        "startTime",
+      );
+    }
+  }
+
+  function blocksInRange(userId: number, from: string, to: string): Record<string, unknown>[] {
+    return db
+      .prepare(
+        `SELECT * FROM time_block
+          WHERE user_id = ? AND deleted_at IS NULL AND date BETWEEN ? AND ?
+          ORDER BY date, start_time, id`,
+      )
+      .all(userId, from, to) as unknown as Record<string, unknown>[];
+  }
+
+  app.get("/api/v1/blocks", async (req) => {
+    const user = requireUser(req);
+    const q = (req.query ?? {}) as Record<string, string | undefined>;
+    const from = dateStr(q.from, "from");
+    const to = dateStr(q.to, "to");
+    const span = diffDays(from, to);
+    if (span < 0 || span > 366) throw bad("时间块范围要在 0–366 天内", "from");
+    return { from, to, blocks: blocksInRange(user.id, from, to).map(blockOut) };
+  });
+
+  app.post("/api/v1/blocks", async (req, reply) => {
+    const user = requireUser(req);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const title = str(body.title, "title", 1, 60);
+    const notes = typeof body.notes === "string" ? body.notes.trim().slice(0, 1000) : null;
+    const date = dateStr(body.date, "date");
+    const startTime = timeStr(body.startTime, "startTime");
+    const endTime = timeStr(body.endTime, "endTime");
+    const projectId = goalProjectId(body.projectId, user.id);
+    assertBlockSlot(user.id, date, startTime, endTime);
+    const ts = nowIso();
+    const info = db
+      .prepare(
+        `INSERT INTO time_block(user_id, title, notes, date, start_time, end_time, project_id, created_at, updated_at)
+         VALUES(?,?,?,?,?,?,?,?,?)`,
+      )
+      .run(user.id, title, notes, date, startTime, endTime, projectId, ts, ts);
+    bumpPlan(user.id);
+    const row = db.prepare("SELECT * FROM time_block WHERE id = ?").get(Number(info.lastInsertRowid)) as unknown as Record<
+      string,
+      unknown
+    >;
+    return reply.status(201).send(blockOut(row));
+  });
+
+  app.patch("/api/v1/blocks/:id", async (req) => {
+    const user = requireUser(req);
+    const id = Number((req.params as { id: string }).id);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const row = db
+      .prepare("SELECT * FROM time_block WHERE id = ? AND user_id = ? AND deleted_at IS NULL")
+      .get(id, user.id) as unknown as Record<string, unknown> | undefined;
+    if (!row) throw new ApiError(404, "NOT_FOUND", "时间块不存在");
+    const nextTitle = body.title !== undefined ? str(body.title, "title", 1, 60) : (row.title as string);
+    const nextNotes =
+      body.notes !== undefined
+        ? body.notes === null
+          ? null
+          : typeof body.notes === "string"
+            ? body.notes.trim().slice(0, 1000)
+            : null
+        : ((row.notes as string | null) ?? null);
+    const nextDate = body.date !== undefined ? dateStr(body.date, "date") : (row.date as string);
+    const nextStart = body.startTime !== undefined ? timeStr(body.startTime, "startTime") : (row.start_time as string);
+    const nextEnd = body.endTime !== undefined ? timeStr(body.endTime, "endTime") : (row.end_time as string);
+    const nextProject = body.projectId !== undefined ? goalProjectId(body.projectId, user.id) : ((row.project_id as number | null) ?? null);
+    assertBlockSlot(user.id, nextDate, nextStart, nextEnd, id);
+    db.prepare(
+      `UPDATE time_block
+          SET title = ?, notes = ?, date = ?, start_time = ?, end_time = ?, project_id = ?, updated_at = ?
+        WHERE id = ? AND user_id = ?`,
+    ).run(nextTitle, nextNotes, nextDate, nextStart, nextEnd, nextProject, nowIso(), id, user.id);
+    bumpPlan(user.id);
+    const next = db.prepare("SELECT * FROM time_block WHERE id = ?").get(id) as unknown as Record<string, unknown>;
+    return blockOut(next);
+  });
+
+  app.delete("/api/v1/blocks/:id", async (req) => {
+    const user = requireUser(req);
+    const id = Number((req.params as { id: string }).id);
+    const ts = nowIso();
+    const info = db
+      .prepare(
+        "UPDATE time_block SET deleted_at = ?, updated_at = ? WHERE id = ? AND user_id = ? AND deleted_at IS NULL",
+      )
+      .run(ts, ts, id, user.id);
+    if (Number(info.changes) === 0) throw new ApiError(404, "NOT_FOUND", "时间块不存在");
     bumpPlan(user.id);
     return { ok: true };
   });
@@ -1137,7 +1262,14 @@ export async function registerRoutes(app: FastifyInstance) {
           ORDER BY i.due_date, i.due_at`,
       )
       .all(user.id, from, to) as unknown as JoinedInstance[];
-    return { from, to, today, planVersion: planVersion(user.id), items: rows.map(instanceOut) };
+    return {
+      from,
+      to,
+      today,
+      planVersion: planVersion(user.id),
+      items: rows.map(instanceOut),
+      blocks: blocksInRange(user.id, from, to).map(blockOut),
+    };
   });
 
   // 批量处理：逾期堆了一屏时，一条条点要发几十个请求
@@ -2128,6 +2260,9 @@ export async function registerRoutes(app: FastifyInstance) {
     const focusRows = db
       .prepare("SELECT * FROM focus_session WHERE user_id = ? ORDER BY started_at")
       .all(user.id) as unknown as Record<string, unknown>[];
+    const blockRows = db
+      .prepare("SELECT * FROM time_block WHERE user_id = ? AND deleted_at IS NULL ORDER BY date, start_time, id")
+      .all(user.id) as unknown as Record<string, unknown>[];
     reply.header("Content-Disposition", 'attachment; filename="etoe-export.json"');
     return {
       schemaVersion: 2,
@@ -2139,6 +2274,7 @@ export async function registerRoutes(app: FastifyInstance) {
       inbox: inbox.map(inboxItemOut),
       goals: goals.map(goalOut),
       focusSessions: focusRows.map(focusSessionOut),
+      timeBlocks: blockRows.map(blockOut),
       settings: getSettings(user.id),
       serverTime: localTime(user.timezone),
     };
@@ -2167,13 +2303,15 @@ export async function registerRoutes(app: FastifyInstance) {
     const rawInbox = Array.isArray(data.inbox) ? data.inbox : [];
     const rawGoals = Array.isArray(data.goals) ? data.goals : [];
     const rawFocus = Array.isArray(data.focusSessions) ? data.focusSessions : [];
+    const rawBlocks = Array.isArray(data.timeBlocks) ? data.timeBlocks : [];
     if (
       rawProjects.length > 500 ||
       rawTasks.length > 5000 ||
       rawInstances.length > 100000 ||
       rawInbox.length > 5000 ||
       rawGoals.length > 1000 ||
-      rawFocus.length > 50000
+      rawFocus.length > 50000 ||
+      rawBlocks.length > 20000
     ) {
       throw bad("导入数据量过大", "data");
     }
@@ -2182,12 +2320,13 @@ export async function registerRoutes(app: FastifyInstance) {
     const num = (v: unknown, fallback: number) => (typeof v === "number" && Number.isFinite(v) ? Math.trunc(v) : fallback);
     const isoOrNull = (v: unknown) => (typeof v === "string" && v && !Number.isNaN(Date.parse(v)) ? new Date(v).toISOString() : null);
 
-    const counts = { projects: 0, tasks: 0, instances: 0, inbox: 0, goals: 0, focusSessions: 0 };
+    const counts = { projects: 0, tasks: 0, instances: 0, inbox: 0, goals: 0, focusSessions: 0, timeBlocks: 0 };
     const merge = mode === "merge";
     let importedTz: string | null = null;
     db.exec("BEGIN");
     try {
       if (!merge) {
+        db.prepare("DELETE FROM time_block WHERE user_id = ?").run(user.id);
         db.prepare("DELETE FROM focus_session WHERE user_id = ?").run(user.id);
         db.prepare("DELETE FROM goal WHERE user_id = ?").run(user.id);
         db.prepare("DELETE FROM inbox_item WHERE user_id = ?").run(user.id);
@@ -2437,6 +2576,37 @@ export async function registerRoutes(app: FastifyInstance) {
         counts.focusSessions++;
       }
 
+      const insertBlock = db.prepare(
+        `INSERT INTO time_block(user_id, title, notes, date, start_time, end_time, project_id, created_at, updated_at, deleted_at)
+         VALUES(?,?,?,?,?,?,?,?,?,?)`,
+      );
+      for (const raw of rawBlocks) {
+        if (!isPlainObject(raw)) throw bad("时间块数据格式不对", "timeBlocks");
+        const title = str(raw.title, "timeBlocks.title", 1, 60);
+        const notes = typeof raw.notes === "string" ? raw.notes.slice(0, 1000) : null;
+        const date = dateStr(raw.date, "timeBlocks.date");
+        const startTime = timeStr(raw.startTime ?? raw.start_time, "timeBlocks.startTime");
+        const endTime = timeStr(raw.endTime ?? raw.end_time, "timeBlocks.endTime");
+        if (endTime <= startTime) throw bad("结束时间要晚于开始时间", "timeBlocks.endTime");
+        const oldProject = raw.projectId ?? raw.project_id;
+        const projectId = typeof oldProject === "number" ? projectMap.get(oldProject) ?? null : null;
+        const createdAt = ts(raw.createdAt ?? raw.created_at, now);
+        const updatedAt = ts(raw.updatedAt ?? raw.updated_at, createdAt);
+        insertBlock.run(
+          user.id,
+          title,
+          notes,
+          date,
+          startTime,
+          endTime,
+          projectId,
+          createdAt,
+          updatedAt,
+          null,
+        );
+        counts.timeBlocks++;
+      }
+
       if (!merge && data.settings !== undefined && isPlainObject(data.settings)) {
         const normalized = normalizeSettingsPatch(data.settings, DEFAULT_SETTINGS);
         db.prepare("DELETE FROM setting WHERE user_id = ?").run(user.id);
@@ -2564,6 +2734,7 @@ export async function registerRoutes(app: FastifyInstance) {
         removed.instances = count("SELECT COUNT(*) AS n FROM task_instance WHERE user_id = ?");
         removed.projects = count("SELECT COUNT(*) AS n FROM project WHERE user_id = ?");
         db.prepare("UPDATE goal SET project_id = NULL, updated_at = ? WHERE user_id = ?").run(nowIso(), user.id);
+        db.prepare("UPDATE time_block SET project_id = NULL, updated_at = ? WHERE user_id = ?").run(nowIso(), user.id);
         db.prepare("DELETE FROM task_instance WHERE user_id = ?").run(user.id);
         db.prepare("DELETE FROM task WHERE user_id = ?").run(user.id);
         db.prepare("DELETE FROM project WHERE user_id = ?").run(user.id);
@@ -2690,6 +2861,7 @@ export async function registerRoutes(app: FastifyInstance) {
     db.exec("BEGIN");
     try {
       db.prepare("DELETE FROM setting WHERE user_id = ?").run(id);
+      db.prepare("DELETE FROM time_block WHERE user_id = ?").run(id);
       db.prepare("DELETE FROM focus_session WHERE user_id = ?").run(id);
       db.prepare("DELETE FROM goal WHERE user_id = ?").run(id);
       db.prepare("DELETE FROM inbox_item WHERE user_id = ?").run(id);
