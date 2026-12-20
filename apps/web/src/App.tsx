@@ -50,7 +50,7 @@ function Gate() {
 }
 
 function Shell() {
-  const { state, rows } = useStore();
+  const { state, rows, offline } = useStore();
   const [view, setView] = useState<View>({ kind: "today" });
   const [editing, setEditing] = useState<Task | null>(null);
   const [editingInst, setEditingInst] = useState<Row | null>(null);
@@ -228,6 +228,16 @@ function Shell() {
             </button>
           </div>
         </header>
+
+        {offline && (
+          <div className="offline-banner">
+            离线模式 · 当前显示{" "}
+            {state.lastSyncedAt
+              ? new Date(state.lastSyncedAt).toLocaleString("zh-CN", { hour12: false })
+              : "上次同步"}{" "}
+            的缓存数据，恢复网络后会自动刷新
+          </div>
+        )}
 
         <div className="content">
           {view.kind === "today" && (

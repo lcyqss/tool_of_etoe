@@ -59,6 +59,8 @@ interface StoreValue {
   me: { username: string; role: "admin" | "member"; totpEnabled: boolean } | null;
   /** 服务端建议的同步间隔（分钟） */
   syncMinutes: number;
+  /** 当前是否处于离线缓存快照模式（显示上次同步数据） */
+  offline: boolean;
   /** 设置保存成功的时刻（毫秒），0 表示还没保存过 */
   settingsSavedAt: number;
   toast: ToastState | null;
@@ -93,14 +95,52 @@ interface StoreValue {
 
 const Ctx = createContext<StoreValue | null>(null);
 
+const SNAPSHOT_KEY = "etoe.snapshot.v1";
+type MeInfo = { username: string; role: "admin" | "member"; totpEnabled: boolean };
+interface Snapshot {
+  state: AppState;
+  me: MeInfo;
+  syncMinutes: number;
+  savedAt: string;
+}
+
+function saveSnapshot(snap: Snapshot): void {
+  try {
+    localStorage.setItem(SNAPSHOT_KEY, JSON.stringify(snap));
+  } catch {
+    /* 隐私模式/空间不足时忽略 */
+  }
+}
+
+function loadSnapshot(): Snapshot | null {
+  try {
+    const raw = localStorage.getItem(SNAPSHOT_KEY);
+    if (!raw) return null;
+    const o = JSON.parse(raw) as Snapshot;
+    if (!o || !o.state || !Array.isArray(o.state.tasks) || !Array.isArray(o.state.instances) || !o.me) return null;
+    return o;
+  } catch {
+    return null;
+  }
+}
+
+function clearSnapshot(): void {
+  try {
+    localStorage.removeItem(SNAPSHOT_KEY);
+  } catch {
+    /* 忽略 */
+  }
+}
+
 export function StoreProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<AppState>(EMPTY_STATE);
   const [status, setStatus] = useState<Status>("loading");
   const [initialized, setInitialized] = useState(true);
   const [error, setError] = useState("");
   const [toast, setToast] = useState<ToastState | null>(null);
-  const [me, setMe] = useState<{ username: string; role: "admin" | "member"; totpEnabled: boolean } | null>(null);
+  const [me, setMe] = useState<MeInfo | null>(null);
   const [syncMinutes, setSyncMinutes] = useState(15);
+  const [offline, setOffline] = useState(false);
   /** 最近一次设置保存成功的时间，用来给用户"已保存"的反馈 */
   const [settingsSavedAt, setSettingsSavedAt] = useState(0);
   const timer = useRef<number | undefined>(undefined);
@@ -215,7 +255,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const instances = boot.instances;
     const me = { user: boot.user, settings: boot.settings, client: boot.client };
     const devices = boot.devices;
-    setState({
+    const syncedAt = new Date().toISOString();
+    const nextState: AppState = {
       projects: projects.map((p) => ({ id: p.id, name: p.name, color: p.color, icon: p.icon ?? undefined })),
       tasks: [...active, ...archived].map(taskFromApi),
       instances: instances.items.map(instanceFromApi),
@@ -228,15 +269,20 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         planVersion: instances.planVersion,
       })),
       planVersion: instances.planVersion,
-      lastSyncedAt: new Date().toISOString(),
-    });
-    setStatus("ready");
-    setMe({
+      lastSyncedAt: syncedAt,
+    };
+    const nextMe: MeInfo = {
       username: me.user.username,
       role: me.user.role === "admin" ? "admin" : "member",
       totpEnabled: !!me.user.totpEnabled,
-    });
-    setSyncMinutes(me.client?.syncMinutes ?? 15);
+    };
+    const nextSync = me.client?.syncMinutes ?? 15;
+    setState(nextState);
+    setStatus("ready");
+    setMe(nextMe);
+    setSyncMinutes(nextSync);
+    setOffline(false);
+    saveSnapshot({ state: nextState, me: nextMe, syncMinutes: nextSync, savedAt: syncedAt });
     // 让桌面小部件立刻反映刚拉到的数据
     void pushToday(instances);
     // 任何改动都可能影响闹钟：手机端顺手重排一次，别等下一个 15 分钟。
@@ -247,6 +293,19 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         void syncPlan().catch(() => undefined);
       }, 800);
     }
+  }, []);
+
+  /** 网络不可用时用本地快照打开只读界面，联网后自动刷新 */
+  const restoreSnapshot = useCallback((): boolean => {
+    const snap = loadSnapshot();
+    if (!snap) return false;
+    setState(snap.state);
+    setMe(snap.me);
+    setSyncMinutes(snap.syncMinutes ?? 15);
+    setOffline(true);
+    setInitialized(true);
+    setStatus("ready");
+    return true;
   }, []);
 
   const boot = useCallback(async () => {
@@ -270,10 +329,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         setStatus("anon");
         return;
       }
+      // 断网/服务器暂时不可达：尝试用上次同步的本地快照打开
+      if (err instanceof ApiError && err.status === 0 && restoreSnapshot()) return;
       setError(err instanceof Error ? err.message : "连不上服务器");
       setStatus("error");
     }
-  }, [loadAll]);
+  }, [loadAll, restoreSnapshot]);
 
   useEffect(() => {
     void boot();
@@ -282,13 +343,24 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   // 会话过期/设备令牌被吊销：任何接口返回 401（登录/初始化除外）都直接回到登录页
   useEffect(() => {
     setUnauthorizedHandler(() => {
+      clearSnapshot();
       setState(EMPTY_STATE);
       setMe(null);
       setStatus("anon");
+      setOffline(false);
       if (isNative()) void nativeLogout();
     });
     return () => setUnauthorizedHandler(null);
   }, []);
+
+  // 浏览器恢复网络连接时，自动从离线快照刷新为最新数据
+  useEffect(() => {
+    const onOnline = () => {
+      if (offline) void reloadRef.current();
+    };
+    window.addEventListener("online", onOnline);
+    return () => window.removeEventListener("online", onOnline);
+  }, [offline]);
 
   // 真机：进入应用后注册通知按钮、排闹钟，回到前台时重新同步
   useEffect(() => {
@@ -340,8 +412,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (isNative()) await nativeLogout();
       else await api.logout();
     } finally {
+      clearSnapshot();
       setState(EMPTY_STATE);
       setStatus("anon");
+      setOffline(false);
     }
   }, []);
 
@@ -631,6 +705,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     bulkAction,
     me,
     syncMinutes,
+    offline,
     settingsSavedAt,
     toast,
     notify,

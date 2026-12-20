@@ -53,8 +53,28 @@ test("核心日常流程：初始化 → 快记 → 单次改期 → 完成 → 
   await expect(page.locator(".day-date", { hasText: "回顾" })).toBeVisible();
   await expect(page.locator(".row-title", { hasText: "今日任务" }).first()).toBeVisible();
 
-  // 8. 设置页能看到导入恢复与自动备份状态
+  // 8. 设置页能看到导入恢复、合并/覆盖模式与自动备份状态
   await page.locator(".sidebar .nav", { hasText: "设置" }).click();
   await expect(page.getByText("导入恢复")).toBeVisible();
   await expect(page.getByText("自动备份")).toBeVisible();
+
+  // 9. PWA 离线：等待 Service Worker 就绪并接管页面，断网刷新仍能打开并显示缓存快照
+  await page.evaluate(async () => {
+    await navigator.serviceWorker.ready;
+    if (!navigator.serviceWorker.controller) {
+      await new Promise((resolve) => {
+        navigator.serviceWorker.addEventListener("controllerchange", () => resolve(true), { once: true });
+        setTimeout(() => resolve(false), 3000);
+      });
+    }
+  });
+  await expect
+    .poll(() => page.evaluate(() => !!navigator.serviceWorker.controller), { timeout: 10_000 })
+    .toBe(true);
+  await page.context().setOffline(true);
+  await page.reload();
+  await expect(page.locator(".sidebar")).toBeVisible();
+  await expect(page.locator(".offline-banner")).toBeVisible();
+  await page.context().setOffline(false);
+  await expect(page.locator(".offline-banner")).toBeHidden({ timeout: 10_000 });
 });
