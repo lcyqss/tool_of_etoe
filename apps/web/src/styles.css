@@ -2145,6 +2145,14 @@ textarea.control {
     gap: 8px;
   }
   .search {
+    display: flex;
+    width: 34px;
+    padding: 0;
+    justify-content: center;
+    flex: none;
+  }
+  .search-placeholder,
+  .search-btn kbd {
     display: none;
   }
   .topbar-right {

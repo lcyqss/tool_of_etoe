@@ -18,6 +18,7 @@ import { materialize } from "./materialize.ts";
 import { validateRrule, type Rrule } from "./recurrence.ts";
 import { addDays, localDate, localTime, nowIso, zonedToUtc } from "./time.ts";
 import { addClient, addStream, clientCount, clientCounts } from "./realtime.ts";
+import { backupInfo } from "./backupInfo.ts";
 
 // 线上是「宿主机 Caddy(https) → web 容器 Caddy(http) → api」两跳反代，
 // 内层 Caddy 可能把 X-Forwarded-Proto 覆盖成 http，所以生产 compose 里显式设
@@ -511,6 +512,7 @@ export async function registerRoutes(app: FastifyInstance) {
       lastTickAt: getState("last_tick_at", ""),
       wsClients: clientCount(),
       realtime: clientCounts(),
+      backup: backupInfo(),
     };
   });
 
@@ -2246,20 +2248,7 @@ export async function registerRoutes(app: FastifyInstance) {
         return 0;
       }
     };
-    const backupDir = `${base}/backup`;
-    let backupBytes = 0;
-    let backups = 0;
-    try {
-      for (const f of readdirSync(backupDir)) {
-        const size = sizeOf(`${backupDir}/${f}`);
-        if (size > 0) {
-          backupBytes += size;
-          backups += 1;
-        }
-      }
-    } catch {
-      // 没有备份目录就算了
-    }
+    const backup = backupInfo();
     let diskFreeBytes = 0;
     let diskTotalBytes = 0;
     try {
@@ -2272,8 +2261,11 @@ export async function registerRoutes(app: FastifyInstance) {
 
     return {
       dbBytes: sizeOf(dbFile),
-      backupBytes,
-      backups,
+      backupBytes: backup.totalBytes,
+      backups: backup.count,
+      backupOk: backup.ok,
+      backupLatestAt: backup.latestAt,
+      backupAgeHours: backup.ageHours,
       syncMinutes: syncMinutes(),
       diskFreeBytes,
       diskTotalBytes,

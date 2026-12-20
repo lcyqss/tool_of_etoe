@@ -1368,7 +1368,28 @@ function SettingsView() {
   const { state, updateSettings, reload, logout, me, notify, settingsSavedAt } = useStore();
   const [clearScope, setClearScope] = useState<"tasks" | "archived" | null>(null);
   const [pendingImport, setPendingImport] = useState<unknown | null>(null);
+  const [backupStatus, setBackupStatus] = useState<{
+    ok: boolean;
+    count: number;
+    latestAt: string | null;
+    ageHours: number | null;
+  } | null>(null);
+  const [backupError, setBackupError] = useState(false);
   const importRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .health()
+      .then((h) => {
+        if (!cancelled) setBackupStatus(h.backup ?? null);
+      })
+      .catch(() => {
+        if (!cancelled) setBackupError(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   // 域名走 Cloudflare 代理，/download/* 会被边缘缓存（约 4 小时）；
   // 每次打开设置页用一个时间戳查询参数绕过旧缓存，保证下载到刚发布的包
   const [downloadTag] = useState(() => Date.now());
@@ -1773,6 +1794,25 @@ function SettingsView() {
 
       <section>
         <h3>数据</h3>
+        <div className="setting-row">
+          <div>
+            <div className="setting-title">自动备份</div>
+            <div className={`hint${backupStatus && !backupStatus.ok ? " field-warn" : ""}`}>
+              {backupError
+                ? "读取备份状态失败"
+                : !backupStatus
+                  ? "读取中…"
+                  : backupStatus.ok
+                    ? `最近备份 ${new Date(backupStatus.latestAt!).toLocaleString("zh-CN", { hour12: false, month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}（${backupStatus.ageHours?.toFixed(1)} 小时前），共 ${backupStatus.count} 份`
+                    : backupStatus.count === 0
+                      ? "⚠ 没有找到备份，请检查服务器定时备份任务"
+                      : `⚠ 最近备份已超过 12 小时（${backupStatus.ageHours?.toFixed(1)} 小时前），请检查服务器备份任务`}
+            </div>
+          </div>
+          <em className={`badge${backupStatus?.ok ? " ok" : backupStatus ? " high" : ""}`}>
+            {backupStatus ? (backupStatus.ok ? "正常" : "异常") : "…"}
+          </em>
+        </div>
         <div className="setting-row">
           <div>
             <div className="setting-title">导出</div>

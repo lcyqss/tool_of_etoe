@@ -162,6 +162,9 @@ export interface ApiAdminOverview {
   dbBytes: number;
   backupBytes: number;
   backups: number;
+  backupOk?: boolean;
+  backupLatestAt?: string | null;
+  backupAgeHours?: number | null;
   syncMinutes: number;
   diskFreeBytes: number;
   diskTotalBytes: number;
@@ -173,12 +176,23 @@ export interface ApiAdminOverview {
   logins: number;
 }
 
+export interface ApiBackupInfo {
+  ok: boolean;
+  stale: boolean;
+  count: number;
+  totalBytes: number;
+  latestFile: string | null;
+  latestAt: string | null;
+  ageHours: number | null;
+}
+
 export interface ApiHealth {
   ok: boolean;
   version: string;
   initialized: boolean;
   planVersion: number;
   lastTickAt: string;
+  backup?: ApiBackupInfo;
 }
 
 export interface ApiRrule {

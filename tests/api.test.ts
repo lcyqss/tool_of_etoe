@@ -6,6 +6,7 @@
 import test, { after, before } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import net from "node:net";
 import os from "node:os";
@@ -189,6 +190,16 @@ test("健康检查、初始化与登录限流", async () => {
   assert.equal(h.data.ok, true);
   assert.equal(h.data.initialized, true);
   assert.ok(typeof h.data.planVersion === "number");
+  // 没有备份时 health 明确标记异常
+  assert.equal(h.data.backup.ok, false);
+  assert.equal(h.data.backup.stale, true);
+  // 放入一份新备份后应变为正常
+  const backupDir = path.join(tmpDir, "backup");
+  mkdirSync(backupDir, { recursive: true });
+  writeFileSync(path.join(backupDir, "app-2026-12-20.db"), "backup");
+  const hb = await admin.get("/health");
+  assert.equal(hb.data.backup.ok, true);
+  assert.equal(hb.data.backup.count, 1);
 
   const again = await new Client().post("/auth/setup", { username: "other", password: "password123" });
   assert.equal(again.status, 409);
