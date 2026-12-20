@@ -12,7 +12,8 @@ import { nowIso } from "./time.ts";
 const trustProxyEnv = (process.env.ETOE_TRUST_PROXY ?? "").toLowerCase();
 const trustProxy = !["0", "false", "off", "no"].includes(trustProxyEnv);
 
-const app = Fastify({ logger: true, bodyLimit: 1_000_000, trustProxy });
+// 导入 JSON 备份可能大于 1MB，放宽到 10MB
+const app = Fastify({ logger: true, bodyLimit: 10_000_000, trustProxy });
 
 await app.register(cookie);
 // 实时通道：/api/v1/ws。报文只有 {type,version}，不传业务数据

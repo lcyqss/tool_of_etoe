@@ -429,6 +429,12 @@ export const api = {
     ),
   /** 服务端全量 JSON 导出（含窗口外的历史记录），带鉴权 */
   exportJson: () => request<unknown>("/export.json"),
+  /** 导入恢复：覆盖当前账号的项目/任务/实例/设置，需输入用户名确认 */
+  importData: (confirm: string, data: unknown) =>
+    request<{ ok: true; imported: { projects: number; tasks: number; instances: number } }>("/import", {
+      method: "POST",
+      body: JSON.stringify({ confirm, data }),
+    }),
   /** 日历订阅文本，带鉴权（App 内没有 Cookie 必须走 Bearer） */
   exportIcs: () => requestText("/export.ics"),
 

@@ -1825,6 +1825,183 @@ export async function registerRoutes(app: FastifyInstance) {
     };
   });
 
+  // ---------- 导入恢复（覆盖当前账号的项目 / 任务 / 实例 / 设置） ----------
+  app.post("/api/v1/import", async (req) => {
+    const user = requireUser(req);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const confirm = typeof body.confirm === "string" ? body.confirm : "";
+    if (confirm !== user.username) {
+      throw new ApiError(400, "CONFIRM_MISMATCH", "确认文字不匹配", "confirm");
+    }
+    const data = body.data;
+    if (!isPlainObject(data)) throw bad("导入文件格式不对", "data");
+    if (!Array.isArray(data.projects) || !Array.isArray(data.tasks) || !Array.isArray(data.instances)) {
+      throw bad("导入文件缺少 projects / tasks / instances", "data");
+    }
+    const rawProjects = data.projects;
+    const rawTasks = data.tasks;
+    const rawInstances = data.instances;
+    if (rawProjects.length > 500 || rawTasks.length > 5000 || rawInstances.length > 100000) {
+      throw bad("导入数据量过大", "data");
+    }
+    const now = nowIso();
+    const ts = (v: unknown, fallback: string) => (typeof v === "string" && v ? v : fallback);
+    const num = (v: unknown, fallback: number) => (typeof v === "number" && Number.isFinite(v) ? Math.trunc(v) : fallback);
+    const isoOrNull = (v: unknown) => (typeof v === "string" && v && !Number.isNaN(Date.parse(v)) ? new Date(v).toISOString() : null);
+
+    const counts = { projects: 0, tasks: 0, instances: 0 };
+    db.exec("BEGIN");
+    try {
+      db.prepare("DELETE FROM task_instance WHERE user_id = ?").run(user.id);
+      db.prepare("DELETE FROM task WHERE user_id = ?").run(user.id);
+      db.prepare("DELETE FROM project WHERE user_id = ?").run(user.id);
+
+      const projectMap = new Map<number, number>();
+      const insertProject = db.prepare(
+        "INSERT INTO project(user_id, name, color, icon, sort, created_at, updated_at, deleted_at) VALUES(?,?,?,?,?,?,?,?)",
+      );
+      for (const raw of rawProjects) {
+        if (!isPlainObject(raw)) throw bad("项目数据格式不对", "projects");
+        const name = str(raw.name, "projects.name", 1, 20);
+        const info = insertProject.run(
+          user.id,
+          name,
+          typeof raw.color === "string" ? raw.color : "#64748b",
+          raw.icon === null || raw.icon === undefined ? null : String(raw.icon),
+          num(raw.sort, 0),
+          ts(raw.created_at ?? raw.createdAt, now),
+          ts(raw.updated_at ?? raw.updatedAt, now),
+          ts(raw.deleted_at ?? raw.deletedAt, "") || null,
+        );
+        const newId = Number(info.lastInsertRowid);
+        if (typeof raw.id === "number") projectMap.set(raw.id, newId);
+        counts.projects++;
+      }
+
+      const taskMap = new Map<number, number>();
+      const insertTask = db.prepare(
+        `INSERT INTO task(user_id, project_id, title, notes, priority, tags, checklist, kind, start_date,
+                          due_time, remind_at, rrule, remind_offsets, remind_max, status, version,
+                          effective_from, sort, created_at, updated_at, deleted_at)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      );
+      const taskStatuses = new Set(["active", "paused", "archived"]);
+      for (const raw of rawTasks) {
+        if (!isPlainObject(raw)) throw bad("任务数据格式不对", "tasks");
+        const title = str(raw.title, "tasks.title", 1, 80);
+        const kind = raw.kind === "recurring" ? "recurring" : "once";
+        const rrule = raw.rrule ?? null;
+        if (kind === "recurring") {
+          const err = validateRrule(rrule);
+          if (err) throw bad(err, "tasks.rrule");
+        }
+        const startDate = dateStr(raw.startDate ?? raw.start_date, "tasks.startDate");
+        const dueTime =
+          raw.dueTime === null || raw.dueTime === undefined ? null : timeStr(raw.dueTime, "tasks.dueTime");
+        const remindAt =
+          raw.remindAt === null || raw.remindAt === undefined ? null : timeStr(raw.remindAt, "tasks.remindAt");
+        const offsets = raw.remindOffsets === undefined ? [0] : offsetsField(raw.remindOffsets, "tasks.remindOffsets");
+        const tags = raw.tags === undefined ? [] : tagsField(raw.tags, "tasks.tags");
+        const checklist =
+          raw.checklist === undefined ? [] : checklistField(raw.checklist, "tasks.checklist");
+        const status =
+          typeof raw.status === "string" && taskStatuses.has(raw.status) ? raw.status : "active";
+        const oldProject = raw.projectId ?? raw.project_id;
+        const projectId = typeof oldProject === "number" ? projectMap.get(oldProject) ?? null : null;
+        const updatedAt = ts(raw.updatedAt ?? raw.updated_at, now);
+        const info = insertTask.run(
+          user.id,
+          projectId,
+          title,
+          typeof raw.notes === "string" ? raw.notes.slice(0, 2000) : null,
+          intIn(raw.priority, "tasks.priority", 0, 2, 1),
+          JSON.stringify(tags),
+          JSON.stringify(checklist),
+          kind,
+          startDate,
+          dueTime,
+          remindAt,
+          kind === "recurring" ? JSON.stringify(rrule) : null,
+          JSON.stringify(offsets),
+          intIn(raw.remindMax ?? raw.remind_max, "tasks.remindMax", 1, 5, 3),
+          status,
+          Math.max(1, num(raw.version, 1)),
+          dateStr(raw.effectiveFrom ?? raw.effective_from ?? startDate, "tasks.effectiveFrom"),
+          num(raw.sort, 0),
+          ts(raw.createdAt ?? raw.created_at, now),
+          updatedAt,
+          status === "archived" ? ts(raw.deletedAt ?? raw.deleted_at, updatedAt) : null,
+        );
+        const newId = Number(info.lastInsertRowid);
+        if (typeof raw.id === "number") taskMap.set(raw.id, newId);
+        counts.tasks++;
+      }
+
+      const insertInstance = db.prepare(
+        `INSERT INTO task_instance
+           (task_id, user_id, due_date, due_at, is_overridden, title_snapshot, status,
+            done_at, done_by, skip_reason, snooze_until, snooze_count, mute_until,
+            remind_count, fire_count, acted_kind, last_reminded_at, prompted_at,
+            created_at, moved_from)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      );
+      const instanceStatuses = new Set(["pending", "done", "skipped"]);
+      for (const raw of rawInstances) {
+        if (!isPlainObject(raw)) throw bad("实例数据格式不对", "instances");
+        const oldTaskId = raw.taskId ?? raw.task_id;
+        const taskId = typeof oldTaskId === "number" ? taskMap.get(oldTaskId) : undefined;
+        if (!taskId) continue; // 找不到对应任务的历史孤儿实例直接跳过
+        const dueDate = dateStr(raw.dueDate ?? raw.due_date, "instances.dueDate");
+        const rawDueAt = raw.dueAt ?? raw.due_at;
+        const dueAtDate = new Date(String(rawDueAt ?? ""));
+        if (Number.isNaN(dueAtDate.getTime())) throw bad("实例时间格式不对", "instances.dueAt");
+        const status =
+          typeof raw.status === "string" && instanceStatuses.has(raw.status) ? raw.status : "pending";
+        insertInstance.run(
+          taskId,
+          user.id,
+          dueDate,
+          dueAtDate.toISOString(),
+          raw.is_overridden === true || raw.is_overridden === 1 ? 1 : 0,
+          typeof (raw.title_snapshot ?? raw.title) === "string" ? String(raw.title_snapshot ?? raw.title) : "",
+          status,
+          isoOrNull(raw.done_at ?? raw.doneAt),
+          typeof raw.done_by === "string" ? raw.done_by : null,
+          typeof raw.skip_reason === "string" ? raw.skip_reason : null,
+          isoOrNull(raw.snooze_until ?? raw.snoozeUntil),
+          num(raw.snooze_count ?? raw.snoozeCount, 0),
+          isoOrNull(raw.mute_until ?? raw.muteUntil),
+          num(raw.remind_count ?? raw.remindCount, 0),
+          num(raw.fire_count ?? raw.fireCount, 0),
+          typeof raw.acted_kind === "string" ? raw.acted_kind : null,
+          isoOrNull(raw.last_reminded_at),
+          isoOrNull(raw.prompted_at ?? raw.promptedAt),
+          ts(raw.created_at ?? raw.createdAt, now),
+          typeof raw.moved_from === "string" ? raw.moved_from : null,
+        );
+        counts.instances++;
+      }
+
+      if (data.settings !== undefined && isPlainObject(data.settings)) {
+        const normalized = normalizeSettingsPatch(data.settings, DEFAULT_SETTINGS);
+        db.prepare("DELETE FROM setting WHERE user_id = ?").run(user.id);
+        putSettings(user.id, normalized);
+        if (normalized.allDayRemindAt !== undefined) {
+          db.prepare("UPDATE user SET all_day_remind_at = ? WHERE id = ?").run(normalized.allDayRemindAt, user.id);
+        }
+      }
+      db.exec("COMMIT");
+    } catch (err) {
+      db.exec("ROLLBACK");
+      if (err instanceof ApiError) throw err;
+      req.log.warn({ err }, "import failed");
+      throw new ApiError(400, "IMPORT_FAILED", "导入失败：数据格式不正确或已损坏");
+    }
+    materialize(user);
+    bumpPlan(user.id);
+    return { ok: true, imported: counts };
+  });
+
   // ---------- 自助：修改自己的密码 ----------
   app.post("/api/v1/auth/password", async (req, reply) => {
     const user = requireUser(req);

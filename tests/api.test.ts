@@ -601,6 +601,58 @@ test("全局搜索返回匹配任务与历史实例", async () => {
   assert.equal((await new Client().get(`/search?q=${needle}`)).status, 401);
 });
 
+test("JSON 导入恢复：覆盖当前账号数据并校验确认文字", async () => {
+  const created = await admin.post("/admin/users", {
+    username: "importer",
+    password: "password123",
+    role: "member",
+  });
+  assert.equal(created.status, 201);
+  const u = new Client();
+  assert.equal((await u.post("/auth/login", { username: "importer", password: "password123" })).status, 200);
+  const today = (await bootstrap(u)).today as string;
+
+  const proj = await u.post("/projects", { name: "导入项目", color: "#123456" });
+  assert.equal(proj.status, 201);
+  const task = await createTask(u, {
+    title: "导入任务",
+    projectId: proj.data.id,
+    startDate: today,
+    tags: ["导入"],
+    checklist: [{ text: "检查项", done: true }],
+  });
+  const inst = await findInstance(u, task.id);
+  assert.equal((await u.post(`/instances/${inst.id}/done`, { by: "web" })).status, 200);
+  const exported = await u.get("/export.json");
+  assert.equal(exported.status, 200);
+
+  // 清空后再导入，数据应完整恢复
+  assert.equal((await u.post("/me/clear", { scope: "tasks", confirm: "importer" })).status, 200);
+  assert.equal((await bootstrap(u)).tasks.length, 0);
+
+  const badConfirm = await u.post("/import", { confirm: "wrong", data: exported.data });
+  assert.equal(badConfirm.status, 400);
+  const badShape = await u.post("/import", { confirm: "importer", data: { tasks: [] } });
+  assert.equal(badShape.status, 400);
+
+  const imported = await u.post("/import", { confirm: "importer", data: exported.data });
+  assert.equal(imported.status, 200, imported.text);
+  assert.equal(imported.data.imported.projects, 1);
+  assert.equal(imported.data.imported.tasks, 1);
+  assert.equal(imported.data.imported.instances, 1);
+
+  const after = await bootstrap(u);
+  assert.equal(after.projects.length, 1);
+  assert.equal(after.projects[0].name, "导入项目");
+  assert.equal(after.tasks.length, 1);
+  assert.equal(after.tasks[0].title, "导入任务");
+  assert.deepEqual(after.tasks[0].tags, ["导入"]);
+  assert.deepEqual(after.tasks[0].checklist, [{ text: "检查项", done: true }]);
+  const restored = after.instances.items.find((i: any) => i.taskId === after.tasks[0].id);
+  assert.equal(restored?.status, "done");
+  assert.equal((await new Client().post("/import", { confirm: "importer", data: exported.data })).status, 401);
+});
+
 test("设备令牌（Bearer）鉴权与吊销", async () => {
   const deviceLogin = await new Client().post("/auth/login", {
     username: "admin",

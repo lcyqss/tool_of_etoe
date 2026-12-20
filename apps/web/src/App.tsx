@@ -1367,6 +1367,8 @@ function ChangePassword() {
 function SettingsView() {
   const { state, updateSettings, reload, logout, me, notify, settingsSavedAt } = useStore();
   const [clearScope, setClearScope] = useState<"tasks" | "archived" | null>(null);
+  const [pendingImport, setPendingImport] = useState<unknown | null>(null);
+  const importRef = useRef<HTMLInputElement>(null);
   // 域名走 Cloudflare 代理，/download/* 会被边缘缓存（约 4 小时）；
   // 每次打开设置页用一个时间戳查询参数绕过旧缓存，保证下载到刚发布的包
   const [downloadTag] = useState(() => Date.now());
@@ -1435,6 +1437,28 @@ function SettingsView() {
       saveBlob(text, "text/calendar", "etoe.ics");
     } catch (e) {
       notify(e instanceof Error ? e.message : "导出失败");
+    }
+  }
+
+  async function onImportFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text) as Record<string, unknown>;
+      if (
+        !parsed ||
+        typeof parsed !== "object" ||
+        !Array.isArray(parsed.projects) ||
+        !Array.isArray(parsed.tasks) ||
+        !Array.isArray(parsed.instances)
+      ) {
+        throw new Error("不是有效的 eToe 导出文件（缺少 projects / tasks / instances）");
+      }
+      setPendingImport(parsed);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "读取文件失败");
     }
   }
 
@@ -1760,6 +1784,24 @@ function SettingsView() {
         </div>
         <div className="setting-row">
           <div>
+            <div className="setting-title">导入恢复</div>
+            <div className="hint">
+              从导出的 JSON 备份恢复：覆盖当前账号的项目、任务、历史记录与设置（保留账号、设备与登录状态）
+            </div>
+          </div>
+          <input
+            ref={importRef}
+            type="file"
+            accept=".json,application/json"
+            style={{ display: "none" }}
+            onChange={(e) => void onImportFile(e)}
+          />
+          <button className="ghost sm danger" onClick={() => importRef.current?.click()}>
+            选择 JSON
+          </button>
+        </div>
+        <div className="setting-row">
+          <div>
             <div className="setting-title">日历订阅</div>
             <div className="hint">下载 .ics 导入日历，任务会变成带重复规则的日程</div>
           </div>
@@ -1792,6 +1834,74 @@ function SettingsView() {
       </p>
 
       {clearScope && <ClearDialog scope={clearScope} onClose={() => setClearScope(null)} />}
+      {pendingImport !== null && (
+        <ImportDialog file={pendingImport} onClose={() => setPendingImport(null)} />
+      )}
+    </div>
+  );
+}
+
+function ImportDialog({ file, onClose }: { file: unknown; onClose: () => void }) {
+  const { notify, me, reload } = useStore();
+  const [typed, setTyped] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const word = me?.username ?? "";
+  const ok = typed.trim() === word;
+  const obj = (file ?? {}) as { projects?: unknown[]; tasks?: unknown[]; instances?: unknown[] };
+
+  async function submit() {
+    setBusy(true);
+    setError("");
+    try {
+      const r = await api.importData(typed.trim(), file);
+      notify(
+        `已导入 ${r.imported.projects} 个项目、${r.imported.tasks} 个任务、${r.imported.instances} 条记录`,
+      );
+      await reload();
+      onClose();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "导入失败");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="modal-wrap" onMouseDown={onClose}>
+      <div className="proj-card" onMouseDown={(e) => e.stopPropagation()}>
+        <h3>从备份导入恢复？</h3>
+        <p className="hint">
+          文件包含 {obj.projects?.length ?? 0} 个项目、{obj.tasks?.length ?? 0} 个任务、
+          {obj.instances?.length ?? 0} 条实例记录。
+        </p>
+        <p className="hint">
+          导入会<strong>覆盖当前账号的全部项目、任务、历史记录与设置</strong>，账号、设备与登录状态保留。
+          <strong>不可恢复</strong>，建议先导出当前数据备份。
+        </p>
+        <label className="auth-label">
+          输入用户名 <strong>{word}</strong> 确认
+        </label>
+        <input
+          className="control"
+          autoFocus
+          value={typed}
+          placeholder={word}
+          onChange={(e) => setTyped(e.target.value)}
+        />
+        {error && <div className="field-error">{error}</div>}
+        <div className="proj-foot">
+          <span />
+          <div className="inline">
+            <button className="ghost sm" onClick={onClose}>
+              取消
+            </button>
+            <button className="ghost sm danger" disabled={!ok || busy} onClick={() => void submit()}>
+              确认覆盖导入
+            </button>
+          </div>
+        </div>
+      </div>
     </div>
   );
 }
