@@ -27,6 +27,7 @@ const EMPTY_STATE: AppState = {
   projects: [],
   tasks: [],
   instances: [],
+  inbox: [],
   settings: {
     quietHours: { enabled: true, from: "23:00", to: "07:30" },
     digestMorning: { enabled: true, time: "07:30" },
@@ -91,6 +92,12 @@ interface StoreValue {
   saveProject: (id: number, patch: { name?: string; color?: string }) => Promise<void>;
   removeProject: (id: number) => Promise<void>;
   updateSettings: (patch: Partial<Settings>) => void;
+  /** 收集箱：随手记下，稍后整理 */
+  addInboxItem: (content: string) => Promise<void>;
+  updateInboxItem: (id: number, content: string) => Promise<void>;
+  deleteInboxItem: (id: number) => Promise<void>;
+  /** 把速记转成任务：先创建任务，成功后再删除速记 */
+  convertInboxItem: (id: number, task: Task) => Promise<void>;
 }
 
 const Ctx = createContext<StoreValue | null>(null);
@@ -118,6 +125,7 @@ function loadSnapshot(): Snapshot | null {
     if (!raw) return null;
     const o = JSON.parse(raw) as Snapshot;
     if (!o || !o.state || !Array.isArray(o.state.tasks) || !Array.isArray(o.state.instances) || !o.me) return null;
+    if (!Array.isArray(o.state.inbox)) o.state.inbox = [];
     return o;
   } catch {
     return null;
@@ -260,6 +268,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       projects: projects.map((p) => ({ id: p.id, name: p.name, color: p.color, icon: p.icon ?? undefined })),
       tasks: [...active, ...archived].map(taskFromApi),
       instances: instances.items.map(instanceFromApi),
+      inbox: (boot.inbox ?? []).map((item) => ({
+        id: item.id,
+        content: item.content,
+        createdAt: item.createdAt,
+        updatedAt: item.updatedAt,
+        convertedAt: item.convertedAt ?? null,
+      })),
       settings: me.settings,
       devices: (devices ?? []).map((d) => ({
         id: String(d.id),
@@ -692,6 +707,66 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [notify, reload],
   );
 
+  const addInboxItem = useCallback(
+    async (content: string) => {
+      try {
+        await api.createInbox(content);
+        await loadAll();
+        notify("已记到收集箱");
+      } catch (err) {
+        notify(err instanceof Error ? err.message : "保存失败");
+        throw err;
+      }
+    },
+    [loadAll, notify],
+  );
+
+  const updateInboxItem = useCallback(
+    async (id: number, content: string) => {
+      try {
+        await api.updateInbox(id, content);
+        await loadAll();
+        notify("已保存");
+      } catch (err) {
+        notify(err instanceof Error ? err.message : "保存失败");
+        throw err;
+      }
+    },
+    [loadAll, notify],
+  );
+
+  const deleteInboxItem = useCallback(
+    async (id: number) => {
+      try {
+        await api.deleteInbox(id);
+        await loadAll();
+        notify("已删除速记");
+      } catch (err) {
+        notify(err instanceof Error ? err.message : "删除失败");
+      }
+    },
+    [loadAll, notify],
+  );
+
+  const convertInboxItem = useCallback(
+    async (id: number, task: Task) => {
+      try {
+        await api.createTask(toPayload(task));
+        try {
+          await api.deleteInbox(id);
+        } catch {
+          // 任务已经建好，速记删除失败时保留并交给下次同步处理，不阻断转换结果
+        }
+        await loadAll();
+        notify(`已转为任务「${task.title}」`);
+      } catch (err) {
+        notify(err instanceof Error ? err.message : "转换失败");
+        throw err;
+      }
+    },
+    [loadAll, notify],
+  );
+
   const rows = useMemo(() => toRows(state.instances, state.tasks, state.projects), [state]);
 
   const value: StoreValue = {
@@ -729,6 +804,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     saveProject,
     removeProject,
     updateSettings,
+    addInboxItem,
+    updateInboxItem,
+    deleteInboxItem,
+    convertInboxItem,
   };
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

@@ -613,6 +613,43 @@ test("全局搜索返回匹配任务与历史实例", async () => {
   assert.equal((await new Client().get(`/search?q=${needle}`)).status, 401);
 });
 
+test("收件箱速记：增删改、bootstrap 同步与用户隔离", async () => {
+  const before = (await bootstrap(alice)).planVersion;
+  const created = await alice.post("/inbox", { content: "明天 9点 交周报 @工作" });
+  assert.equal(created.status, 201, created.text);
+  const item = created.data;
+  assert.equal(item.content, "明天 9点 交周报 @工作");
+  assert.equal(item.convertedAt, null);
+
+  const boot = await bootstrap(alice);
+  assert.ok(boot.planVersion > before);
+  assert.ok(boot.inbox.some((i: any) => i.id === item.id && i.content === "明天 9点 交周报 @工作"));
+
+  // 用户隔离：其他用户的收件箱看不到，也不能改/删
+  assert.ok(!(await bootstrap(admin)).inbox.some((i: any) => i.id === item.id));
+  assert.equal((await admin.patch(`/inbox/${item.id}`, { content: "偷改" })).status, 404);
+  assert.equal((await admin.delete(`/inbox/${item.id}`)).status, 404);
+
+  // 校验：空内容、超长内容拒绝
+  assert.equal((await alice.post("/inbox", { content: "   " })).status, 400);
+  assert.equal((await alice.post("/inbox", { content: "x".repeat(2001) })).status, 400);
+
+  const patched = await alice.patch(`/inbox/${item.id}`, { content: "改过的速记" });
+  assert.equal(patched.status, 200);
+  assert.equal(patched.data.content, "改过的速记");
+  const list = await alice.get("/inbox");
+  assert.equal(list.status, 200);
+  assert.deepEqual(
+    list.data.items.map((i: any) => i.content),
+    ["改过的速记"],
+  );
+
+  assert.equal((await alice.delete(`/inbox/${item.id}`)).status, 200);
+  assert.ok(!(await bootstrap(alice)).inbox.some((i: any) => i.id === item.id));
+  assert.equal((await alice.delete(`/inbox/${item.id}`)).status, 404);
+  assert.equal((await new Client().get("/inbox")).status, 401);
+});
+
 test("JSON 导入恢复：覆盖当前账号数据并校验确认文字", async () => {
   const created = await admin.post("/admin/users", {
     username: "importer",
@@ -635,13 +672,17 @@ test("JSON 导入恢复：覆盖当前账号数据并校验确认文字", async 
   });
   const inst = await findInstance(u, task.id);
   assert.equal((await u.post(`/instances/${inst.id}/done`, { by: "web" })).status, 200);
+  assert.equal((await u.post("/inbox", { content: "导入速记" })).status, 201);
   const exported = await u.get("/export.json");
   assert.equal(exported.status, 200);
   assert.equal(exported.data.schemaVersion, 2);
+  assert.equal(exported.data.inbox.length, 1);
 
   // 清空后再导入，数据应完整恢复
   assert.equal((await u.post("/me/clear", { scope: "tasks", confirm: "importer" })).status, 200);
   assert.equal((await bootstrap(u)).tasks.length, 0);
+  // 覆盖导入会替换现有收件箱速记
+  assert.equal((await u.post("/inbox", { content: "临时速记" })).status, 201);
 
   const badConfirm = await u.post("/import", { confirm: "wrong", data: exported.data });
   assert.equal(badConfirm.status, 400);
@@ -653,9 +694,14 @@ test("JSON 导入恢复：覆盖当前账号数据并校验确认文字", async 
   assert.equal(imported.data.imported.projects, 1);
   assert.equal(imported.data.imported.tasks, 1);
   assert.equal(imported.data.imported.instances, 1);
+  assert.equal(imported.data.imported.inbox, 1);
 
   const after = await bootstrap(u);
   assert.equal(after.projects.length, 1);
+  assert.deepEqual(
+    after.inbox.map((i: any) => i.content),
+    ["导入速记"],
+  );
   assert.equal(after.projects[0].name, "导入项目");
   assert.equal(after.tasks.length, 1);
   assert.equal(after.tasks[0].title, "导入任务");
@@ -673,9 +719,11 @@ test("JSON 导入恢复：覆盖当前账号数据并校验确认文字", async 
   assert.equal(merged.data.imported.projects, 0);
   assert.equal(merged.data.imported.tasks, 1);
   assert.equal(merged.data.imported.instances, 1);
+  assert.equal(merged.data.imported.inbox, 1);
   const afterMerge = await bootstrap(u);
   assert.equal(afterMerge.projects.length, 1);
   assert.equal(afterMerge.tasks.length, 2);
+  assert.equal(afterMerge.inbox.length, 2);
   assert.equal((await u.get("/settings")).data.overduePromptDays, 5);
   assert.equal((await u.post("/import", { mode: "weird", data: exported.data })).status, 400);
 });

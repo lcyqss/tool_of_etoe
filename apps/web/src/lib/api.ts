@@ -260,6 +260,14 @@ export interface ApiProject {
   taskCount: number;
 }
 
+export interface ApiInboxItem {
+  id: number;
+  content: string;
+  createdAt: string;
+  updatedAt: string;
+  convertedAt: string | null;
+}
+
 /* ---------- 适配层：API 的 snake/rrule ↔ 界面的 Repeat ---------- */
 
 export function toRepeat(rrule: ApiRrule | null): Repeat {
@@ -377,7 +385,15 @@ export const api = {
       tasks: ApiTask[];
       instances: { today: string; planVersion: number; items: ApiInstance[] };
       devices: ApiDevice[];
+      inbox?: ApiInboxItem[];
     }>("/bootstrap"),
+
+  inbox: () => request<{ items: ApiInboxItem[] }>("/inbox"),
+  createInbox: (content: string) =>
+    request<ApiInboxItem>("/inbox", { method: "POST", body: JSON.stringify({ content }) }),
+  updateInbox: (id: number, content: string) =>
+    request<ApiInboxItem>(`/inbox/${id}`, { method: "PATCH", body: JSON.stringify({ content }) }),
+  deleteInbox: (id: number) => request<{ ok: true }>(`/inbox/${id}`, { method: "DELETE" }),
 
   me: () =>
     request<{
@@ -464,7 +480,7 @@ export const api = {
     request<{
       ok: true;
       mode: "replace" | "merge";
-      imported: { projects: number; tasks: number; instances: number };
+      imported: { projects: number; tasks: number; instances: number; inbox: number };
     }>("/import", {
       method: "POST",
       body: JSON.stringify({ mode, confirm, data }),

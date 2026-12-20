@@ -697,6 +697,82 @@ code {
   gap: 6px;
 }
 
+/* ---------- 收集箱 ---------- */
+.inbox-capture {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 12px 14px;
+  margin: 4px 0 18px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+}
+.inbox-capture textarea {
+  width: 100%;
+  min-height: 64px;
+  resize: vertical;
+  border: 0;
+  outline: 0;
+  background: none;
+  font-size: 14.5px;
+  line-height: 1.6;
+}
+.inbox-capture-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.inbox-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 10px;
+  border-radius: 10px;
+}
+.inbox-item:hover {
+  background: var(--card);
+}
+.inbox-item.editing {
+  flex-direction: column;
+  align-items: stretch;
+  background: var(--card);
+}
+.inbox-item-main {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.inbox-item-text {
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 14px;
+  line-height: 1.55;
+}
+.inbox-item-actions {
+  display: flex;
+  gap: 6px;
+  flex: none;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.inbox-edit {
+  width: 100%;
+  min-height: 72px;
+  resize: vertical;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: #fff;
+  outline: 0;
+  font-size: 14px;
+  line-height: 1.55;
+}
+
 /* ---------- 任务列表 ---------- */
 .task-list {
   display: flex;
@@ -2264,4 +2340,20 @@ textarea.control {
 }
 .bellbtn.off .bell {
   text-decoration: line-through;
+}
+
+@media (max-width: 640px) {
+  .inbox-item {
+    flex-direction: column;
+  }
+  .inbox-item-actions {
+    justify-content: flex-start;
+  }
+  .inbox-capture-foot {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .inbox-capture-foot .primary {
+    align-self: flex-end;
+  }
 }

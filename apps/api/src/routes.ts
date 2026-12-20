@@ -463,6 +463,11 @@ export async function registerRoutes(app: FastifyInstance) {
         "SELECT id, name, platform, app_version, last_seen_at, mute_until, created_at, expires_at, revoked_at FROM device WHERE user_id = ? AND revoked_at IS NULL ORDER BY id",
       )
       .all(user.id) as unknown as Record<string, unknown>[];
+    const inbox = db
+      .prepare(
+        "SELECT id, content, created_at, updated_at, converted_at FROM inbox_item WHERE user_id = ? AND deleted_at IS NULL ORDER BY created_at DESC, id DESC",
+      )
+      .all(user.id) as unknown as InboxRow[];
 
     return {
       today,
@@ -481,7 +486,93 @@ export async function registerRoutes(app: FastifyInstance) {
       tasks: taskRows.map(taskOut),
       instances: { today, planVersion: planVersion(user.id), items: instanceRows.map(instanceOut) },
       devices: devices.map(deviceOut),
+      inbox: inbox.map(inboxItemOut),
     };
+  });
+
+  // ---------- 收件箱速记 ----------
+  interface InboxRow {
+    id: number;
+    content: string;
+    created_at: string;
+    updated_at: string;
+    converted_at: string | null;
+  }
+  function inboxItemOut(r: InboxRow) {
+    return {
+      id: r.id,
+      content: r.content,
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+      convertedAt: r.converted_at,
+    };
+  }
+
+  app.get("/api/v1/inbox", async (req) => {
+    const user = requireUser(req);
+    const rows = db
+      .prepare(
+        "SELECT id, content, created_at, updated_at, converted_at FROM inbox_item WHERE user_id = ? AND deleted_at IS NULL ORDER BY created_at DESC, id DESC",
+      )
+      .all(user.id) as unknown as InboxRow[];
+    return { items: rows.map(inboxItemOut) };
+  });
+
+  app.post("/api/v1/inbox", async (req, reply) => {
+    const user = requireUser(req);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const content = str(body.content, "content", 1, 2000);
+    const ts = nowIso();
+    const info = db
+      .prepare("INSERT INTO inbox_item(user_id, content, created_at, updated_at) VALUES(?,?,?,?)")
+      .run(user.id, content, ts, ts);
+    bumpPlan(user.id);
+    return reply.status(201).send(
+      inboxItemOut({
+        id: Number(info.lastInsertRowid),
+        content,
+        created_at: ts,
+        updated_at: ts,
+        converted_at: null,
+      }),
+    );
+  });
+
+  app.patch("/api/v1/inbox/:id", async (req) => {
+    const user = requireUser(req);
+    const id = Number((req.params as { id: string }).id);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const existing = db
+      .prepare("SELECT id FROM inbox_item WHERE id = ? AND user_id = ? AND deleted_at IS NULL")
+      .get(id, user.id);
+    if (!existing) throw new ApiError(404, "NOT_FOUND", "这条速记不存在");
+    const content = str(body.content, "content", 1, 2000);
+    const ts = nowIso();
+    db.prepare("UPDATE inbox_item SET content = ?, updated_at = ? WHERE id = ? AND user_id = ?").run(
+      content,
+      ts,
+      id,
+      user.id,
+    );
+    bumpPlan(user.id);
+    const row = db
+      .prepare("SELECT id, content, created_at, updated_at, converted_at FROM inbox_item WHERE id = ?")
+      .get(id) as unknown as InboxRow;
+    return inboxItemOut(row);
+  });
+
+  app.delete("/api/v1/inbox/:id", async (req) => {
+    const user = requireUser(req);
+    const id = Number((req.params as { id: string }).id);
+    const ts = nowIso();
+    const info = db
+      .prepare(
+        "UPDATE inbox_item SET deleted_at = ?, updated_at = ? WHERE id = ? AND user_id = ? AND deleted_at IS NULL",
+      )
+      .run(ts, ts, id, user.id);
+    if (Number(info.changes) === 0) throw new ApiError(404, "NOT_FOUND", "这条速记不存在");
+    bumpPlan(user.id);
+    return { ok: true };
   });
 
   // ---------- 项目 ----------
@@ -1474,6 +1565,11 @@ export async function registerRoutes(app: FastifyInstance) {
       .prepare("SELECT * FROM task_instance WHERE user_id = ? ORDER BY due_date")
       .all(user.id) as unknown as InstanceRow[];
     const projects = db.prepare("SELECT * FROM project WHERE user_id = ?").all(user.id);
+    const inbox = db
+      .prepare(
+        "SELECT id, content, created_at, updated_at, converted_at FROM inbox_item WHERE user_id = ? AND deleted_at IS NULL ORDER BY created_at DESC, id DESC",
+      )
+      .all(user.id) as unknown as InboxRow[];
     reply.header("Content-Disposition", 'attachment; filename="etoe-export.json"');
     return {
       schemaVersion: 2,
@@ -1482,6 +1578,7 @@ export async function registerRoutes(app: FastifyInstance) {
       projects,
       tasks: tasks.map(taskOut),
       instances,
+      inbox: inbox.map(inboxItemOut),
       settings: getSettings(user.id),
       serverTime: localTime(user.timezone),
     };
@@ -1507,7 +1604,13 @@ export async function registerRoutes(app: FastifyInstance) {
     const rawProjects = data.projects;
     const rawTasks = data.tasks;
     const rawInstances = data.instances;
-    if (rawProjects.length > 500 || rawTasks.length > 5000 || rawInstances.length > 100000) {
+    const rawInbox = Array.isArray(data.inbox) ? data.inbox : [];
+    if (
+      rawProjects.length > 500 ||
+      rawTasks.length > 5000 ||
+      rawInstances.length > 100000 ||
+      rawInbox.length > 5000
+    ) {
       throw bad("导入数据量过大", "data");
     }
     const now = nowIso();
@@ -1515,11 +1618,12 @@ export async function registerRoutes(app: FastifyInstance) {
     const num = (v: unknown, fallback: number) => (typeof v === "number" && Number.isFinite(v) ? Math.trunc(v) : fallback);
     const isoOrNull = (v: unknown) => (typeof v === "string" && v && !Number.isNaN(Date.parse(v)) ? new Date(v).toISOString() : null);
 
-    const counts = { projects: 0, tasks: 0, instances: 0 };
+    const counts = { projects: 0, tasks: 0, instances: 0, inbox: 0 };
     const merge = mode === "merge";
     db.exec("BEGIN");
     try {
       if (!merge) {
+        db.prepare("DELETE FROM inbox_item WHERE user_id = ?").run(user.id);
         db.prepare("DELETE FROM task_instance WHERE user_id = ?").run(user.id);
         db.prepare("DELETE FROM task WHERE user_id = ?").run(user.id);
         db.prepare("DELETE FROM project WHERE user_id = ?").run(user.id);
@@ -1665,6 +1769,19 @@ export async function registerRoutes(app: FastifyInstance) {
           typeof raw.moved_from === "string" ? raw.moved_from : null,
         );
         counts.instances++;
+      }
+
+      const insertInbox = db.prepare(
+        "INSERT INTO inbox_item(user_id, content, created_at, updated_at, converted_at, deleted_at) VALUES(?,?,?,?,?,?)",
+      );
+      for (const raw of rawInbox) {
+        if (!isPlainObject(raw)) throw bad("速记数据格式不对", "inbox");
+        const content = str(raw.content, "inbox.content", 1, 2000);
+        const createdAt = ts(raw.createdAt ?? raw.created_at, now);
+        const updatedAt = ts(raw.updatedAt ?? raw.updated_at, createdAt);
+        const convertedAt = isoOrNull(raw.convertedAt ?? raw.converted_at);
+        insertInbox.run(user.id, content, createdAt, updatedAt, convertedAt, null);
+        counts.inbox++;
       }
 
       if (!merge && data.settings !== undefined && isPlainObject(data.settings)) {

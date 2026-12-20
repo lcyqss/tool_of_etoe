@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { App as CapApp } from "@capacitor/app";
 import { StoreProvider, emptyTask, useStore } from "./store";
-import type { Instance, Project, Row, Task } from "./types";
+import type { InboxItem, Instance, Project, Row, Task } from "./types";
 import { TaskRow } from "./components/TaskRow";
 import { TaskDrawer } from "./components/TaskDrawer";
 import { InstanceDialog } from "./components/InstanceDialog";
@@ -20,6 +20,7 @@ import { isNative } from "./native";
 import { bucketToday, nextOccurrence, remindLabel, repeatLabel } from "./lib/recurrence";
 import { api, getBase, instanceFromApi } from "./lib/api";
 import { addDays, atTime, clockOf, dateLabel, diffDays, minutesLabel, relativeDay, todayKey } from "./lib/date";
+import { parseQuickAdd } from "./lib/quickparse";
 
 type View =
   | { kind: "today" }
@@ -246,14 +247,7 @@ function Shell() {
           {view.kind === "upcoming" && (
             <UpcomingView onOpen={setEditing} onOpenInstance={setEditingInst} query="" />
           )}
-          {view.kind === "inbox" && (
-            <TaskList
-              tasks={state.tasks.filter((t) => t.status !== "archived" && t.projectId === null)}
-              onOpen={setEditing}
-              query=""
-              empty="收件箱是空的。随手记的东西先放这儿，之后归到项目里。"
-            />
-          )}
+          {view.kind === "inbox" && <InboxView onOpen={setEditing} />}
           {view.kind === "project" && (
             <TaskList
               tasks={state.tasks.filter((t) => t.status !== "archived" && t.projectId === view.id)}
@@ -353,7 +347,9 @@ function Sidebar({
       r.inst.dueDate > today &&
       r.inst.dueDate <= upcomingEnd,
   ).length;
-  const inboxCount = state.tasks.filter((t) => t.status === "active" && t.projectId === null).length;
+  const inboxCount =
+    state.inbox.length +
+    state.tasks.filter((t) => t.status === "active" && t.projectId === null).length;
   const archivedCount = state.tasks.filter((t) => t.status === "archived").length;
   const tags = useMemo(() => {
     // 标签是"还有事要做"的入口：做完的一次性任务不再计数，
@@ -918,6 +914,204 @@ function PromptCard({ rows }: { rows: Row[] }) {
       ))}
       {rows.length > 3 && <div className="hint">还有 {rows.length - 3} 条待处理</div>}
     </section>
+  );
+}
+
+/** 收集箱：速记先放这儿，稍后一键转任务（自动识别日期/时间/项目/标签），或直接删除 */
+function InboxView({ onOpen }: { onOpen: (t: Task) => void }) {
+  const { state, today, notify, addInboxItem, updateInboxItem, deleteInboxItem, convertInboxItem } = useStore();
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [editText, setEditText] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [convertingId, setConvertingId] = useState<number | null>(null);
+
+  const unprojected = state.tasks.filter((t) => t.status !== "archived" && t.projectId === null);
+
+  async function capture() {
+    const content = text.trim();
+    if (!content || busy) return;
+    setBusy(true);
+    try {
+      await addInboxItem(content);
+      setText("");
+    } catch {
+      /* 错误已 toast，保留输入方便重试 */
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function startEdit(item: InboxItem) {
+    setEditingId(item.id);
+    setEditText(item.content);
+  }
+
+  async function saveEdit(id: number) {
+    const content = editText.trim();
+    if (!content || saving) return;
+    setSaving(true);
+    try {
+      await updateInboxItem(id, content);
+      setEditingId(null);
+    } catch {
+      /* 错误已 toast */
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function convert(item: InboxItem) {
+    if (convertingId !== null) return;
+    const parsed = parseQuickAdd(
+      item.content,
+      today,
+      state.projects.map((p) => p.name),
+    );
+    if (!parsed.title) {
+      notify("这条速记里没有可用的任务标题，请先编辑一下");
+      return;
+    }
+    const project = parsed.project
+      ? state.projects.find((p) => p.name.toLowerCase() === parsed.project!.toLowerCase()) ?? null
+      : null;
+    const task: Task = {
+      id: -Date.now(),
+      title: parsed.title.slice(0, 80),
+      projectId: project?.id ?? null,
+      notes: "",
+      priority: parsed.priority,
+      tags: parsed.tags.slice(0, 5),
+      checklist: [],
+      repeat: parsed.repeat ?? { kind: "once" },
+      startDate: parsed.date ?? today,
+      dueTime: parsed.time,
+      remindAt: state.settings.allDayRemindAt || "09:00",
+      remindOffsets: parsed.remindOffsets ?? [0],
+      remindMax: 3,
+      status: "active",
+      version: 1,
+      effectiveFrom: parsed.date ?? today,
+      createdAt: new Date().toISOString(),
+      deletedAt: null,
+    };
+    setConvertingId(item.id);
+    try {
+      await convertInboxItem(item.id, task);
+      if (editingId === item.id) setEditingId(null);
+    } catch {
+      /* 错误已 toast */
+    } finally {
+      setConvertingId(null);
+    }
+  }
+
+  return (
+    <div className="inbox-view">
+      <section className="inbox-capture">
+        <textarea
+          value={text}
+          placeholder="随手记下想法、待办或安排，稍后再整理…（可直接写「明天 9点 交周报 @工作 #汇报」）"
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              void capture();
+            }
+          }}
+          aria-label="速记内容"
+        />
+        <div className="inbox-capture-foot">
+          <span className="hint">Ctrl/⌘ + Enter 保存 · 转为任务时自动识别日期、项目与标签</span>
+          <button className="primary sm" disabled={!text.trim() || busy} onClick={() => void capture()}>
+            记下
+          </button>
+        </div>
+      </section>
+
+      <section className="section">
+        <div className="section-head">
+          <span className="section-title">待整理</span>
+          <span className="section-count">{state.inbox.length}</span>
+        </div>
+        {state.inbox.length === 0 ? (
+          <div className="empty sm">收集箱是空的。想到什么先记下，不必立刻决定时间。</div>
+        ) : (
+          state.inbox.map((item) => (
+            <div key={item.id} className={`inbox-item${editingId === item.id ? " editing" : ""}`}>
+              {editingId === item.id ? (
+                <>
+                  <textarea
+                    className="inbox-edit"
+                    autoFocus
+                    value={editText}
+                    onChange={(e) => setEditText(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing) {
+                        e.preventDefault();
+                        void saveEdit(item.id);
+                      }
+                      if (e.key === "Escape") setEditingId(null);
+                    }}
+                  />
+                  <div className="inbox-item-actions">
+                    <button className="ghost sm" onClick={() => setEditingId(null)}>
+                      取消
+                    </button>
+                    <button
+                      className="primary sm"
+                      disabled={!editText.trim() || saving}
+                      onClick={() => void saveEdit(item.id)}
+                    >
+                      保存
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="inbox-item-main">
+                    <div className="inbox-item-text">{item.content}</div>
+                    <div className="hint">
+                      {new Date(item.createdAt).toLocaleString("zh-CN", {
+                        month: "numeric",
+                        day: "numeric",
+                        hour: "2-digit",
+                        minute: "2-digit",
+                        hour12: false,
+                      })}
+                    </div>
+                  </div>
+                  <div className="inbox-item-actions">
+                    <button
+                      className="ghost sm"
+                      disabled={convertingId === item.id}
+                      onClick={() => void convert(item)}
+                    >
+                      {convertingId === item.id ? "转换中…" : "转为任务"}
+                    </button>
+                    <button className="ghost sm" onClick={() => startEdit(item)}>
+                      编辑
+                    </button>
+                    <button className="ghost sm danger" onClick={() => void deleteInboxItem(item.id)}>
+                      删除
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          ))
+        )}
+      </section>
+
+      <section className="section">
+        <div className="section-head">
+          <span className="section-title muted">未归类任务</span>
+          <span className="section-count">{unprojected.length}</span>
+        </div>
+        <TaskList tasks={unprojected} onOpen={onOpen} query="" empty="没有未归类的任务。" />
+      </section>
+    </div>
   );
 }
 
@@ -2116,7 +2310,7 @@ function ImportDialog({ file, onClose }: { file: unknown; onClose: () => void })
     try {
       const r = await api.importData(mode, mode === "replace" ? typed.trim() : "", file);
       notify(
-        `${mode === "merge" ? "已合并" : "已导入"} ${r.imported.projects} 个项目、${r.imported.tasks} 个任务、${r.imported.instances} 条记录`,
+        `${mode === "merge" ? "已合并" : "已导入"} ${r.imported.projects} 个项目、${r.imported.tasks} 个任务、${r.imported.instances} 条记录${r.imported.inbox ? `、${r.imported.inbox} 条速记` : ""}`,
       );
       await reload();
       onClose();

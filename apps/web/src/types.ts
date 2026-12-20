@@ -82,10 +82,20 @@ export interface Device {
   planVersion: number;
 }
 
+/** 收集箱速记：还没决定时间/项目，稍后再整理成任务 */
+export interface InboxItem {
+  id: number;
+  content: string;
+  createdAt: string;
+  updatedAt: string;
+  convertedAt?: string | null;
+}
+
 export interface AppState {
   projects: Project[];
   tasks: Task[];
   instances: Instance[];
+  inbox: InboxItem[];
   settings: Settings;
   devices: Device[];
   planVersion: number;

@@ -82,6 +82,21 @@ function initTaskFts(): void {
   `);
 }
 
+function initInboxTable(): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS inbox_item (
+      id           INTEGER PRIMARY KEY,
+      user_id      INTEGER NOT NULL,
+      content      TEXT NOT NULL,
+      created_at   TEXT NOT NULL,
+      updated_at   TEXT NOT NULL,
+      converted_at TEXT,
+      deleted_at   TEXT
+    );
+    CREATE INDEX IF NOT EXISTS ix_inbox_user ON inbox_item(user_id, deleted_at, created_at);
+  `);
+}
+
 function runMigrations(): void {
   db.exec("CREATE TABLE IF NOT EXISTS schema_migration (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)");
   const appliedRows = db.prepare("SELECT version FROM schema_migration").all() as unknown as { version: number }[];
@@ -89,6 +104,7 @@ function runMigrations(): void {
   const migrations: { version: number; name: string; up: () => void }[] = [
     { version: 1, name: "baseline-legacy-fixes", up: baselineLegacyFixes },
     { version: 2, name: "task-fts5", up: initTaskFts },
+    { version: 3, name: "inbox-items", up: initInboxTable },
   ];
   for (const m of migrations) {
     if (applied.has(m.version)) continue;

@@ -11,7 +11,18 @@ test("核心日常流程：初始化 → 快记 → 单次改期 → 完成 → 
   await page.locator(".auth-card button[type=submit]").click();
   await expect(page.locator(".sidebar")).toBeVisible();
 
-  // 2. 顶栏可见「快记」：创建明天的任务
+  // 2. 收集箱：速记一条，再一键转为任务
+  await page.locator(".sidebar .nav", { hasText: "收件箱" }).click();
+  await expect(page.locator(".inbox-capture")).toBeVisible();
+  await page.locator(".inbox-capture textarea").fill("收件箱速记测试");
+  await page.locator(".inbox-capture button", { hasText: "记下" }).click();
+  const inboxItem = page.locator(".inbox-item", { hasText: "收件箱速记测试" });
+  await expect(inboxItem).toBeVisible();
+  await inboxItem.getByRole("button", { name: "转为任务" }).click();
+  await expect(inboxItem).toBeHidden();
+  await expect(page.locator(".line-title", { hasText: "收件箱速记测试" })).toBeVisible();
+
+  // 3. 顶栏可见「快记」：创建明天的任务
   await page.locator(".quick-btn").click();
   await expect(page.locator(".quick")).toBeVisible();
   await page.locator(".quick input").fill("明天 9点 测试任务 #工作");
