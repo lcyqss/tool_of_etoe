@@ -1,5 +1,8 @@
 # 部署到 VPS
 
+> 这是**首次部署**的通用说明（拓扑、DNS、Docker 安装）。
+> 当前线上实例的实际路径、发布命令、Android/Windows 发版流程与排障，以根目录 **[接手.md](../接手.md)** 和 **[docs/运维.md](../docs/运维.md)** 为准（备份周期、迁移方式、客户端签名等已更新）。
+
 目标：一个域名、一条 `docker compose up -d`，数据在你的机器上，证书自动续。
 
 ```
@@ -90,7 +93,7 @@ git pull
 docker compose up -d --build
 ```
 
-数据库结构是 `CREATE TABLE IF NOT EXISTS`，加表安全；改字段需要写迁移（还没做）。
+数据库结构是 `CREATE TABLE IF NOT EXISTS`，加表安全；加字段用 `apps/api/src/db.ts` 里的 `migrate()`（`PRAGMA table_info` 检查后 `ALTER TABLE ADD COLUMN`，见「接手.md」第 2.3 节）。
 
 ## 7. 排障
 
@@ -126,7 +129,7 @@ systemctl reload caddy
 |---|---|
 | 地址 | `https://etoe.pidexe.eu.org` |
 | 代码 | `/opt/etoe`（部署方式：本地打包 tar 上传，不是 git clone） |
-| 数据 | `/opt/etoe/data/app.db`；备份在 `data/backup`，每天 03:10，保留 14 份 |
+| 数据 | `/opt/etoe/data/app.db`；备份在 `data/backup`，每 6 小时一次，保留 28 份（见 docs/运维.md） |
 | 拓扑 | 宿主机 Caddy:80/443 → `127.0.0.1:8088` → web 容器 → api:3000 |
 | 自启 | docker 开机自启 + 容器 `restart: unless-stopped` |
 
@@ -139,7 +142,9 @@ ssh root@<你的 VPS IP> 'cd /opt/etoe && tar -xzf etoe.tar.gz && docker compose
 
 ## 构建 Android APK
 
-需要 **JDK 21**（Capacitor 8 的插件用 Java 21 编译，JDK 17 会报 `languageVersion=21` 找不到）和 **Android SDK 35**。
+> ⚠️ 本节描述的是早期 **debug 包**流程。当前线上发布的是 **release 签名包**（密钥在 `/root/.etoe/etoe-release.jks`，脚本在 `接手.md` 第 3.4 节），签名说明见 `apps/web/android/SIGNING.md`。
+
+需要 **JDK 21**（Capacitor 8 的插件用 Java 21 编译，JDK 17 会报 `languageVersion=21` 找不到）和 **Android SDK**（当前 `compileSdk/targetSdk 36`、`minSdk 24`，见 `apps/web/android/variables.gradle`）。
 
 ```bash
 # 一次性装环境（Linux）

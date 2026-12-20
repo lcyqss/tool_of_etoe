@@ -27,3 +27,6 @@ apps/windows/dist/
 apps/web/android/keystore.properties
 *.jks
 *.keystore
+
+# 本机凭据（服务器/账号/密钥路径），不随仓库走
+凭据.md

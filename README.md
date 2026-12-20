@@ -1,117 +1,110 @@
-﻿# eToe · 当前可用版本
+# eToe · 每日任务与提醒（自托管）
 
-界面 + 真后端已经接起来了：**React 管理端** ↔ **Fastify + SQLite API**。数据存在服务器上，不再是假数据。
+一个自托管的「每日任务 + 提醒」工具，三端齐全：**网页管理端**、**Android App**、**Windows 托盘程序**，数据只存自己的服务器。
 
-## 跑起来
+**线上：<https://etoe.pidexe.eu.org>**
 
-```bash
+> 接手先看 **[接手.md](接手.md)** —— 服务器、账号、部署/发布流程、架构、排障、已知限制都在里面。
+> 密码与密钥路径在根目录 `凭据.md`（本地文件，已 gitignore，不随仓库走）。
+
+## 组成
+
+| 部分 | 代码 | 技术 |
+|---|---|---|
+| 服务端 API | `apps/api` | Fastify 5 + `node:sqlite`，单进程、单文件 SQLite，无 ORM |
+| 网页管理端 | `apps/web` | React + Vite |
+| Android | `apps/web/android` | Capacitor 壳 + 原生闹钟 / 桌面小部件 / 前台常驻实时同步 |
+| Windows | `apps/windows` | .NET 8 WinForms 托盘程序（Toast 提醒 + 悬浮面板） |
+| 设计规格 | `docs/spec/` | 已锁版 v1.0（领域模型、循环与提醒、接口、界面、客户端、验收清单） |
+
+提醒由**客户端本地闹钟**触发（服务端只算计划和次数），所以断网也能响。
+
+## 已实现的能力
+
+- **任务**：一次性 / 每天 / 每 N 天 / 每周几 / 每月几号；暂停、归档、恢复；标签、优先级、备注、检查清单
+- **提醒**：到点/提前量（最多 5 档）、每日自动提醒上限、推迟（最多 3 次、时长可选）、逾期催促（+30/+90 分钟，23:00 后停）、免打扰、实例级「今天不再提醒」
+- **多端同步**：WebSocket（网页/Windows/App 内）+ SSE（Android 后台常驻服务，秒级）+ 响前核对 + 15 分钟兜底轮询
+- **多端一致性**：通知栏操作遵循「首次选择优先」；任务保存带版本号（If-Match），冲突时让用户选择覆盖
+- **账号**：多用户、管理员建号/停用/删除/重置密码；改用户名/密码；设备令牌管理（90 天）
+- **其它**：统计（连续天数/按时率/项目分布/时段）、今日页批量操作、ICS / JSON 导出、管理员面板、每 6 小时自动备份
+- **Android**：4×2 今日清单小部件 + 2×2 进度小部件；解锁补同步；电池优化白名单引导
+- **Windows**：托盘文字显示「实时/轮询」连接状态；面板可推迟、完成、静音
+
+## 发布物
+
+| 端 | 下载 |
+|---|---|
+| Android APK（release 签名） | <https://etoe.pidexe.eu.org/download/etoe-release.apk> |
+| Windows exe（需要 .NET 8 Desktop Runtime） | <https://etoe.pidexe.eu.org/download/eToe.exe> |
+
+## 本地跑起来
+
+需要 Node 24 + pnpm 10。
+
+```powershell
+cd D:\code\tool_of_eToe
 pnpm install
-
-# 第一次：造一个演示账号和数据（只在空库时执行）
-pnpm seed
-
-# 同时起 API(3000) 和 Web(5177)
-pnpm dev
+pnpm seed          # 仅空库时执行：创建演示账号 etoe / etoe12345 和示例数据
+pnpm dev           # API(3000) + Web(5177)
 ```
 
-打开 <http://127.0.0.1:5177>，演示账号：**etoe / etoe12345**。也可以在首次启动时自己建账号。
+打开 <http://127.0.0.1:5177>，演示账号 **etoe / etoe12345**（也可在首次启动时自己建账号）。
 
 | 服务 | 地址 |
 |---|---|
-| Web | http://127.0.0.1:5177 |
-| API | http://127.0.0.1:3000/api/v1/health |
-| 数据库 | `apps/api/data/app.db`（SQLite，删掉即重置） |
+| Web | <http://127.0.0.1:5177> |
+| API | <http://127.0.0.1:3000/api/v1/health> |
+| 数据库 | `apps/api/data/app.db`（删掉该目录即重置） |
 
-Web 通过 Vite 代理把 `/api` 转到 3000 端口，所以浏览器里是同源，Cookie 正常。
-
-## 已经打通的
-
-| 功能 | 位置 |
-|---|---|
-| 首次初始化 / 登录 / 退出 | `/setup` → 自动跳转，Cookie 会话 7 天 |
-| 项目 CRUD | `POST/GET/PATCH/DELETE /projects`，删除时任务转收件箱 |
-| 任务 CRUD | 循环规则、提醒偏移、标签、优先级、备注 |
-| 实例生成 | 服务端每 30 秒补齐未来 14 天；一次性任务不会被窗口漏掉 |
-| 今日视图 | 逾期 / 今天 / 已完成，逾期满 7 天弹「顺延 / 放弃」 |
-| 勾选完成 | 乐观更新 + 服务端幂等，失败自动回滚 |
-| 跳过 / 稍后 | 稍后最多 3 次，第 4 次返回 409 |
-| 提醒计划 | `GET /plan`，带 ETag，未变返回 304 |
-| 设置 | 免打扰、汇总时间、全部存进 `setting` 表 |
-| 导出 | `GET /export.json` |
-
-## 部署（VPS）
-
-两种拓扑，按机器情况选：
-
-| 场景 | 用哪个 compose |
-|---|---|
-| 干净的机器，80/443 空闲 | `docker-compose.yml`，Caddy 在容器里签证书 |
-| 机器上已经有 Caddy 管着别的站 | `docker-compose.hostproxy.yml`，容器只听 `127.0.0.1:8088` |
-
-```bash
-cp deploy/.env.example .env      # 把 ETOE_DOMAIN 改成你的域名
-docker compose up -d --build
-```
-
-**当前线上实例：<https://etoe.pidexe.eu.org>**（走 hostproxy 模式，拓扑和运维命令见
-[deploy/README.md](deploy/README.md)）。
-
-备份（建议加进 crontab）：
-
-```bash
-docker compose exec -T api node --disable-warning=ExperimentalWarning src/backup.ts
-# → data/backup/app-YYYY-MM-DD.db，默认留 14 份
-```
-
-完整步骤（DNS、防火墙、cron、恢复演练、排障）见 [deploy/README.md](deploy/README.md)。
-
-本地验证过：两个镜像能构建、容器起来 healthy、`https://localhost/api/v1/health` 通、登录 Cookie 往返正常、备份落在挂载卷里。
-
-## 还没做
-
-- Android 桌面小部件、权限引导页（当前 App 只申请通知权限）
-- release 签名（现在装的是 debug 包，换机器重签会导致覆盖安装失败）
-- Windows 客户端（托盘 + Toast）
-- 服务端真正"发"通知（现在只算计划；单条提醒由客户端本地闹钟执行）
-- 失联检测邮件、备份定时任务的系统化（现在是 crontab）
-- 拖拽排序、搜索高亮、右键菜单
-
-## Android
-
-`apps/web/android` 是 Capacitor 壳。App 里没有 Cookie，登录走**设备令牌（Bearer）**，之后
-`GET /plan` 拿到未来 14 天的提醒计划，用原生 `AlarmManager`（`setAlarmClock`）排成本地闹钟，
-通知上带「完成 / 10 分钟后」两个动作；另有 WorkManager 每 15 分钟后台同步。
-
-构建方式（含两个坑）见 [deploy/README.md](deploy/README.md#构建-android-apk)。
-
-当前正式包：<https://etoe.pidexe.eu.org/download/etoe-release.apk>
-
-## Windows
-
-`apps/windows` 是 .NET 8 托盘程序：常驻、每 15 分钟同步、到点弹 Toast（带「完成 / 10 分钟后」）。
+Windows 客户端：
 
 ```powershell
 cd apps/windows
+dotnet build -c Release          # 本地运行
 dotnet publish -c Release -r win-x64 --self-contained false /p:PublishSingleFile=true -o dist
 ```
 
-当前包：<https://etoe.pidexe.eu.org/download/eToe.exe>（需要 .NET 8 Desktop Runtime）
-
-规格都在 [`docs/spec/`](../../docs/spec/README.md)，按 `06-验收清单.md` 逐条验。
+Android 需要 JDK 21 + Android SDK；**网页资源必须在本机构建**（构建机 CPU 无 AVX2，vite 会崩），再到服务器/本机跑 Gradle。完整命令见 [接手.md](接手.md) 第 3.4 节。
 
 ## 目录
 
 ```
 apps/
-├─ api/            Fastify + node:sqlite（零原生依赖）
-│  └─ src/{index,routes,db,materialize,recurrence,time,auth,seed}.ts
-└─ web/            React + Vite
-   └─ src/{App,store,components,lib}
+  api/                 Fastify + node:sqlite（路由、实例生成、实时通道、备份）
+  web/                 React + Vite 前端；android/ 是 Capacitor 壳
+  windows/             .NET 8 托盘客户端
+docs/
+  spec/                锁版设计规格 + 决策记录（DR-01…DR-16）
+  设计文档.md          架构取舍
+  运维.md              备份 / 校验 / 恢复 / 日志
+  screens/             界面截图
+deploy/                首次部署说明、Caddyfile、host-caddy-site.caddy、.env.example
+tools/                 verify-backup.mjs、ws-check.mjs、conflict-check.mjs、make-logo.py
+docker-compose.yml          干净机器（自带 Caddy，占 80/443）
+docker-compose.hostproxy.yml 宿主机已有 Caddy 时用（**线上用的这个**）
+接手.md                交接手册（必读）
+凭据.md                本机凭据（gitignore）
 ```
+
+## 文档导航
+
+| 文档 | 内容 |
+|---|---|
+| [接手.md](接手.md) | **接手先看**：线上环境、部署与发布、架构、提醒语义、排障、限制与后续 |
+| [docs/运维.md](docs/运维.md) | 备份周期、校验脚本、恢复步骤、日志 |
+| [docs/spec/README.md](docs/spec/README.md) | 锁版规格索引与决策表（DR-01…DR-16） |
+| [docs/设计文档.md](docs/设计文档.md) | 为什么这么设计（架构取舍、省电论证） |
+| [deploy/README.md](deploy/README.md) | 首次部署与拓扑（部分内容已被 [接手.md](接手.md) 更新） |
+| [apps/web/android/SIGNING.md](apps/web/android/SIGNING.md) | Android 签名密钥与证书指纹 |
+| [docs/screens/](docs/screens/) | 界面截图 |
+
+## 已知限制
+
+多端实时依赖 Android 前台常驻服务；APK 内嵌了网页 UI，改界面需重发 APK；exe 未做代码签名；备份与数据库同盘、无异地副本；单机 SQLite。完整清单与理由见 [接手.md §7](接手.md#7-已知限制与后续未做的事)。
 
 ## 开发小技巧
 
-- 重置数据：停掉 API → 删 `apps/api/data/` → `pnpm seed`
-- 只跑后端：`pnpm dev:api`；只跑前端：`pnpm dev:web`
-- 仅开发环境：`/?u=账号&p=密码` 自动登录，方便截图和联调（生产构建里这段会被剔除）
-- API 类型检查：`pnpm --filter api typecheck`
+- 重置本地数据：停掉 API → 删 `apps/api/data/` → `pnpm seed`
+- 只跑后端 `pnpm dev:api` / 只跑前端 `pnpm dev:web`
+- 仅开发环境：`/?u=账号&p=密码` 自动登录（生产构建会剔除）；`&demo=settings|admin|stats|...` 切换演示状态，方便截图
+- 类型检查：`pnpm --filter api typecheck`；网页构建：`pnpm --filter web build`
