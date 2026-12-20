@@ -1,4 +1,4 @@
-import type { Instance, Project, Repeat, Settings, Task } from "../types";
+import type { Goal, GoalInput, Instance, Project, Repeat, Settings, Task } from "../types";
 
 export class ApiError extends Error {
   status: number;
@@ -175,6 +175,47 @@ export interface ApiAdminOverview {
   tasks: number;
   instances: number;
   logins: number;
+}
+
+export interface ApiReview {
+  from: string;
+  to: string;
+  days: number;
+  generatedAt: string;
+  summary: {
+    total: number;
+    done: number;
+    skipped: number;
+    pending: number;
+    onTime: number;
+    onTimeRate: number;
+    activeDays: number;
+    streak: number;
+  };
+  daily: { date: string; total: number; done: number; skipped: number; pending: number }[];
+  byProject: { name: string; color: string; done: number }[];
+  habits: {
+    taskId: number;
+    title: string;
+    total: number;
+    done: number;
+    skipped: number;
+    rate: number;
+    bestStreak: number;
+    currentStreak: number;
+  }[];
+  goals: (Goal & { projectName: string | null; projectColor: string | null })[];
+  completions: {
+    id: number;
+    title: string;
+    dueDate: string;
+    dueAt: string;
+    doneAt: string | null;
+    projectName: string | null;
+    projectColor: string | null;
+    repeatLabel: string;
+  }[];
+  markdown: string;
 }
 
 export interface ApiBackupInfo {
@@ -386,6 +427,7 @@ export const api = {
       instances: { today: string; planVersion: number; items: ApiInstance[] };
       devices: ApiDevice[];
       inbox?: ApiInboxItem[];
+      goals?: Goal[];
     }>("/bootstrap"),
 
   inbox: () => request<{ items: ApiInboxItem[] }>("/inbox"),
@@ -394,6 +436,16 @@ export const api = {
   updateInbox: (id: number, content: string) =>
     request<ApiInboxItem>(`/inbox/${id}`, { method: "PATCH", body: JSON.stringify({ content }) }),
   deleteInbox: (id: number) => request<{ ok: true }>(`/inbox/${id}`, { method: "DELETE" }),
+
+  goals: () => request<{ items: Goal[] }>("/goals"),
+  createGoal: (payload: GoalInput) =>
+    request<Goal>("/goals", { method: "POST", body: JSON.stringify(payload) }),
+  updateGoal: (id: number, patch: Partial<GoalInput> & { status?: "active" | "done" }) =>
+    request<Goal>(`/goals/${id}`, { method: "PATCH", body: JSON.stringify(patch) }),
+  deleteGoal: (id: number) => request<{ ok: true }>(`/goals/${id}`, { method: "DELETE" }),
+
+  review: (from: string, to: string) =>
+    request<ApiReview>(`/review?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`),
 
   me: () =>
     request<{
@@ -492,7 +544,7 @@ export const api = {
     request<{
       ok: true;
       mode: "replace" | "merge";
-      imported: { projects: number; tasks: number; instances: number; inbox: number };
+      imported: { projects: number; tasks: number; instances: number; inbox: number; goals: number };
     }>("/import", {
       method: "POST",
       body: JSON.stringify({ mode, confirm, data }),

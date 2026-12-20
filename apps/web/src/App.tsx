@@ -9,13 +9,15 @@ import { CommandPalette } from "./components/CommandPalette";
 import { QuickAdd } from "./components/QuickAdd";
 import { NotifyPreview } from "./components/NotifyPreview";
 import { Toast } from "./components/Toast";
-import { Calendar, CalendarDays, Chart, Chevron, Clock, Gear, History as HistoryIcon, Inbox, Menu, Plus, Search, Users, X, Zap } from "./components/Icons";
+import { Calendar, CalendarDays, Chart, Chevron, Clock, Gear, History as HistoryIcon, Inbox, Menu, Plus, Search, Target, Users, X, Zap } from "./components/Icons";
 import { Logo } from "./components/Logo";
 import { AuthScreen, BootScreen, ErrorScreen } from "./components/Auth";
 import { NativePanel } from "./components/NativePanel";
 import { AdminView } from "./components/AdminView";
 import { StatsView } from "./components/StatsView";
 import { CalendarView } from "./components/CalendarView";
+import { GoalsView } from "./components/GoalsView";
+import { ReviewDialog } from "./components/ReviewDialog";
 import { ProjectDialog } from "./components/ProjectDialog";
 import { isNative } from "./native";
 import { bucketToday, nextOccurrence, remindLabel, repeatLabel } from "./lib/recurrence";
@@ -28,6 +30,7 @@ type View =
   | { kind: "calendar" }
   | { kind: "upcoming" }
   | { kind: "inbox" }
+  | { kind: "goals" }
   | { kind: "project"; id: number }
   | { kind: "tag"; name: string }
   | { kind: "archive" }
@@ -182,20 +185,22 @@ function Shell() {
         : view.kind === "upcoming"
           ? "接下来 7 天"
           : view.kind === "inbox"
-        ? "收件箱"
-        : view.kind === "project"
-          ? state.projects.find((p) => p.id === view.id)?.name ?? "项目"
-          : view.kind === "tag"
-            ? `#${view.name}`
-            : view.kind === "archive"
-              ? "归档"
-              : view.kind === "history"
-                ? "回顾"
-                : view.kind === "stats"
-                  ? "统计"
-                  : view.kind === "admin"
-                    ? "管理员"
-                    : "设置";
+            ? "收件箱"
+            : view.kind === "goals"
+              ? "目标"
+              : view.kind === "project"
+                ? state.projects.find((p) => p.id === view.id)?.name ?? "项目"
+                : view.kind === "tag"
+                  ? `#${view.name}`
+                  : view.kind === "archive"
+                    ? "归档"
+                    : view.kind === "history"
+                      ? "回顾"
+                      : view.kind === "stats"
+                        ? "统计"
+                        : view.kind === "admin"
+                          ? "管理员"
+                          : "设置";
 
   return (
     <div className={`app${navOpen ? " nav-open" : ""}`}>
@@ -258,6 +263,7 @@ function Shell() {
             <UpcomingView onOpen={setEditing} onOpenInstance={setEditingInst} query="" />
           )}
           {view.kind === "inbox" && <InboxView onOpen={setEditing} />}
+          {view.kind === "goals" && <GoalsView />}
           {view.kind === "project" && (
             <TaskList
               tasks={state.tasks.filter((t) => t.status !== "archived" && t.projectId === view.id)}
@@ -407,6 +413,13 @@ function Sidebar({
           <Inbox size={16} />
           收件箱
           {inboxCount > 0 && <span className="count">{inboxCount}</span>}
+        </button>
+        <button className={`nav${view.kind === "goals" ? " on" : ""}`} onClick={() => setView({ kind: "goals" })}>
+          <Target size={16} />
+          目标
+          {state.goals.filter((g) => g.status === "active").length > 0 && (
+            <span className="count">{state.goals.filter((g) => g.status === "active").length}</span>
+          )}
         </button>
 
         <div className="nav-group">
@@ -703,6 +716,7 @@ function HistoryView({ onOpen }: { onOpen: (t: Task) => void }) {
   const [items, setItems] = useState<Instance[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [reviewOpen, setReviewOpen] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -755,12 +769,17 @@ function HistoryView({ onOpen }: { onOpen: (t: Task) => void }) {
           <div className="day-date">回顾</div>
           <div className="day-stat">最近 {days} 天完成 {doneTotal} 件</div>
         </div>
-        <div className="chips">
-          {[7, 30].map((d) => (
-            <button key={d} className={`chip${days === d ? " on" : ""}`} onClick={() => setDays(d)}>
-              最近 {d} 天
-            </button>
-          ))}
+        <div className="inline" style={{ gap: 8, flexWrap: "wrap" }}>
+          <div className="chips">
+            {[7, 30].map((d) => (
+              <button key={d} className={`chip${days === d ? " on" : ""}`} onClick={() => setDays(d)}>
+                最近 {d} 天
+              </button>
+            ))}
+          </div>
+          <button className="primary sm" onClick={() => setReviewOpen(true)}>
+            {days <= 7 ? "生成周报" : "生成月报"}
+          </button>
         </div>
       </div>
       {loading && <div className="empty sm">加载中…</div>}
@@ -796,6 +815,7 @@ function HistoryView({ onOpen }: { onOpen: (t: Task) => void }) {
             </section>
           );
         })}
+      {reviewOpen && <ReviewDialog days={days} today={today} onClose={() => setReviewOpen(false)} />}
     </div>
   );
 }
@@ -2400,7 +2420,7 @@ function ImportDialog({ file, onClose }: { file: unknown; onClose: () => void })
     try {
       const r = await api.importData(mode, mode === "replace" ? typed.trim() : "", file);
       notify(
-        `${mode === "merge" ? "已合并" : "已导入"} ${r.imported.projects} 个项目、${r.imported.tasks} 个任务、${r.imported.instances} 条记录${r.imported.inbox ? `、${r.imported.inbox} 条速记` : ""}`,
+        `${mode === "merge" ? "已合并" : "已导入"} ${r.imported.projects} 个项目、${r.imported.tasks} 个任务、${r.imported.instances} 条记录${r.imported.inbox ? `、${r.imported.inbox} 条速记` : ""}${r.imported.goals ? `、${r.imported.goals} 个目标` : ""}`,
       );
       await reload();
       onClose();

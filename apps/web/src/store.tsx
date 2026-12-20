@@ -8,7 +8,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import type { AppState, Instance, Row, Settings, Task } from "./types";
+import type { AppState, GoalInput, Instance, Row, Settings, Task } from "./types";
 import { deviceTimezone, todayKey, todayKeyInZone } from "./lib/date";
 import { toRows } from "./lib/recurrence";
 import {
@@ -29,6 +29,7 @@ const EMPTY_STATE: AppState = {
   tasks: [],
   instances: [],
   inbox: [],
+  goals: [],
   settings: {
     quietHours: { enabled: true, from: "23:00", to: "07:30" },
     digestMorning: { enabled: true, time: "07:30" },
@@ -103,6 +104,10 @@ interface StoreValue {
   convertInboxItem: (id: number, task: Task) => Promise<void>;
   /** 切换用户时区（IANA 名称），服务端会重排未完成实例并刷新 */
   setTimezone: (timezone: string) => Promise<void>;
+  /** 目标任务 */
+  addGoal: (input: GoalInput) => Promise<void>;
+  updateGoal: (id: number, patch: Partial<GoalInput> & { status?: "active" | "done" }) => Promise<void>;
+  removeGoal: (id: number) => Promise<void>;
 }
 
 const Ctx = createContext<StoreValue | null>(null);
@@ -131,6 +136,7 @@ function loadSnapshot(): Snapshot | null {
     const o = JSON.parse(raw) as Snapshot;
     if (!o || !o.state || !Array.isArray(o.state.tasks) || !Array.isArray(o.state.instances) || !o.me) return null;
     if (!Array.isArray(o.state.inbox)) o.state.inbox = [];
+    if (!Array.isArray(o.state.goals)) o.state.goals = [];
     if (typeof o.me.timezone !== "string" || !o.me.timezone) o.me.timezone = "Asia/Shanghai";
     return o;
   } catch {
@@ -366,6 +372,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         updatedAt: item.updatedAt,
         convertedAt: item.convertedAt ?? null,
       })),
+      goals: boot.goals ?? [],
       settings: me.settings,
       devices: (devices ?? []).map((d) => ({
         id: String(d.id),
@@ -1029,6 +1036,46 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [loadAll, notify],
   );
 
+  const addGoal = useCallback(
+    async (input: GoalInput) => {
+      try {
+        await api.createGoal(input);
+        await loadAll();
+        notify("已创建目标");
+      } catch (err) {
+        notify(err instanceof Error ? err.message : "创建失败");
+        throw err;
+      }
+    },
+    [loadAll, notify],
+  );
+
+  const updateGoal = useCallback(
+    async (id: number, patch: Partial<GoalInput> & { status?: "active" | "done" }) => {
+      try {
+        await api.updateGoal(id, patch);
+        await loadAll();
+      } catch (err) {
+        notify(err instanceof Error ? err.message : "保存失败");
+        throw err;
+      }
+    },
+    [loadAll, notify],
+  );
+
+  const removeGoal = useCallback(
+    async (id: number) => {
+      try {
+        await api.deleteGoal(id);
+        await loadAll();
+        notify("已删除目标");
+      } catch (err) {
+        notify(err instanceof Error ? err.message : "删除失败");
+      }
+    },
+    [loadAll, notify],
+  );
+
   const rows = useMemo(() => toRows(state.instances, state.tasks, state.projects), [state]);
 
   const value: StoreValue = {
@@ -1072,6 +1119,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     deleteInboxItem,
     convertInboxItem,
     setTimezone,
+    addGoal,
+    updateGoal,
+    removeGoal,
   };
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

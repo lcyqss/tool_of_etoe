@@ -1,0 +1,136 @@
+import { useEffect, useState } from "react";
+import { api, type ApiReview } from "../lib/api";
+import { addDays } from "../lib/date";
+import { useStore } from "../store";
+
+/** 周 / 月复盘报告：预览 Markdown、复制与下载 JSON / Markdown */
+export function ReviewDialog({
+  days,
+  today,
+  onClose,
+}: {
+  days: number;
+  today: string;
+  onClose: () => void;
+}) {
+  const { notify } = useStore();
+  const from = addDays(today, -(days - 1));
+  const to = today;
+  const [review, setReview] = useState<ApiReview | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setError("");
+    api
+      .review(from, to)
+      .then((r) => {
+        if (!cancelled) setReview(r);
+      })
+      .catch((e) => {
+        if (!cancelled) setError(e instanceof Error ? e.message : "生成失败");
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [from, to]);
+
+  function download(filename: string, text: string, type: string) {
+    const blob = new Blob([text], { type });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  }
+
+  async function copyMarkdown() {
+    if (!review) return;
+    try {
+      await navigator.clipboard.writeText(review.markdown);
+      notify("已复制 Markdown");
+    } catch {
+      notify("复制失败，请手动选择文本复制");
+    }
+  }
+
+  const label = days <= 7 ? "周报" : "月报";
+
+  return (
+    <div className="modal-wrap" onMouseDown={onClose}>
+      <div className="review-modal" onMouseDown={(e) => e.stopPropagation()}>
+        <div className="review-head">
+          <div>
+            <h3>
+              {label} · {from} ~ {to}
+            </h3>
+            {review && (
+              <div className="hint">
+                完成 {review.summary.done} 件 · 按时率 {review.summary.onTimeRate}% · 连续完成{" "}
+                {review.summary.streak} 天
+              </div>
+            )}
+          </div>
+          <button className="icon-btn" onClick={onClose} aria-label="关闭" title="关闭">
+            ×
+          </button>
+        </div>
+
+        {loading && <div className="empty sm">生成中…</div>}
+        {error && <div className="field-error">{error}</div>}
+        {review && (
+          <>
+            <div className="review-stats">
+              <div>
+                <span>完成</span>
+                <strong>{review.summary.done}</strong>
+              </div>
+              <div>
+                <span>未完成</span>
+                <strong>{review.summary.pending}</strong>
+              </div>
+              <div>
+                <span>按时率</span>
+                <strong>{review.summary.onTimeRate}%</strong>
+              </div>
+              <div>
+                <span>有记录天数</span>
+                <strong>
+                  {review.summary.activeDays}/{review.days}
+                </strong>
+              </div>
+            </div>
+            <pre className="review-md">{review.markdown}</pre>
+            <div className="review-foot">
+              <span className="hint">可下载 Markdown 保存，或复制到笔记 / 邮件</span>
+              <div className="inline">
+                <button className="ghost sm" onClick={() => void copyMarkdown()}>
+                  复制 Markdown
+                </button>
+                <button
+                  className="ghost sm"
+                  onClick={() =>
+                    download(`etoe-${label}-${to}.json`, JSON.stringify(review, null, 2), "application/json")
+                  }
+                >
+                  导出 JSON
+                </button>
+                <button
+                  className="primary sm"
+                  onClick={() => download(`etoe-${label}-${to}.md`, review.markdown, "text/markdown")}
+                >
+                  下载 Markdown
+                </button>
+              </div>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

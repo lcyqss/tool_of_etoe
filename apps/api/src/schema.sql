@@ -113,6 +113,24 @@ CREATE TABLE IF NOT EXISTS inbox_item (
   deleted_at   TEXT
 );
 
+CREATE TABLE IF NOT EXISTS goal (
+  id            INTEGER PRIMARY KEY,
+  user_id       INTEGER NOT NULL,
+  title         TEXT NOT NULL,
+  notes         TEXT,
+  target_value  REAL NOT NULL DEFAULT 1,
+  current_value REAL NOT NULL DEFAULT 0,
+  unit          TEXT,
+  due_date      TEXT,
+  project_id    INTEGER,
+  status        TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','done')),
+  sort          INTEGER NOT NULL DEFAULT 0,
+  created_at    TEXT NOT NULL,
+  updated_at    TEXT NOT NULL,
+  completed_at  TEXT,
+  deleted_at    TEXT
+);
+
 CREATE TABLE IF NOT EXISTS setting (
   user_id INTEGER NOT NULL,
   key     TEXT NOT NULL,
@@ -131,3 +149,4 @@ CREATE INDEX IF NOT EXISTS ix_instance_user_due ON task_instance(user_id, status
 CREATE INDEX IF NOT EXISTS ix_task_user_status ON task(user_id, status, deleted_at);
 CREATE UNIQUE INDEX IF NOT EXISTS ux_project_name ON project(user_id, name) WHERE deleted_at IS NULL;
 CREATE INDEX IF NOT EXISTS ix_inbox_user ON inbox_item(user_id, deleted_at, created_at);
+CREATE INDEX IF NOT EXISTS ix_goal_user ON goal(user_id, deleted_at, status, sort);

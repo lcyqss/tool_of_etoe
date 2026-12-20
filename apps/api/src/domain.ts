@@ -159,6 +159,24 @@ export function projectOut(p: Record<string, unknown> & { task_count?: number })
   };
 }
 
+export function goalOut(g: Record<string, unknown>) {
+  return {
+    id: g.id as number,
+    title: g.title as string,
+    notes: (g.notes as string) ?? "",
+    targetValue: Number(g.target_value),
+    currentValue: Number(g.current_value),
+    unit: (g.unit as string) ?? "",
+    dueDate: (g.due_date as string) ?? null,
+    projectId: (g.project_id as number) ?? null,
+    status: g.status as "active" | "done",
+    sort: Number(g.sort ?? 0),
+    createdAt: g.created_at as string,
+    updatedAt: g.updated_at as string,
+    completedAt: (g.completed_at as string) ?? null,
+  };
+}
+
 export function deviceOut(d: Record<string, unknown>) {
   return {
     id: d.id,

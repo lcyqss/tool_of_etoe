@@ -82,6 +82,33 @@ export interface Device {
   planVersion: number;
 }
 
+/** 目标任务：数值型进度（读完 N 本书、跑 N 公里等） */
+export interface Goal {
+  id: number;
+  title: string;
+  notes: string;
+  targetValue: number;
+  currentValue: number;
+  unit: string;
+  dueDate: string | null;
+  projectId: number | null;
+  status: "active" | "done";
+  sort: number;
+  createdAt: string;
+  updatedAt: string;
+  completedAt: string | null;
+}
+
+export interface GoalInput {
+  title: string;
+  notes: string;
+  targetValue: number;
+  currentValue: number;
+  unit: string;
+  dueDate: string | null;
+  projectId: number | null;
+}
+
 /** 收集箱速记：还没决定时间/项目，稍后再整理成任务 */
 export interface InboxItem {
   id: number;
@@ -96,6 +123,7 @@ export interface AppState {
   tasks: Task[];
   instances: Instance[];
   inbox: InboxItem[];
+  goals: Goal[];
   settings: Settings;
   devices: Device[];
   planVersion: number;

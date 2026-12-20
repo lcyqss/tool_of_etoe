@@ -97,6 +97,29 @@ function initInboxTable(): void {
   `);
 }
 
+function initGoalTable(): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS goal (
+      id            INTEGER PRIMARY KEY,
+      user_id       INTEGER NOT NULL,
+      title         TEXT NOT NULL,
+      notes         TEXT,
+      target_value  REAL NOT NULL DEFAULT 1,
+      current_value REAL NOT NULL DEFAULT 0,
+      unit          TEXT,
+      due_date      TEXT,
+      project_id    INTEGER,
+      status        TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','done')),
+      sort          INTEGER NOT NULL DEFAULT 0,
+      created_at    TEXT NOT NULL,
+      updated_at    TEXT NOT NULL,
+      completed_at  TEXT,
+      deleted_at    TEXT
+    );
+    CREATE INDEX IF NOT EXISTS ix_goal_user ON goal(user_id, deleted_at, status, sort);
+  `);
+}
+
 function runMigrations(): void {
   db.exec("CREATE TABLE IF NOT EXISTS schema_migration (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)");
   const appliedRows = db.prepare("SELECT version FROM schema_migration").all() as unknown as { version: number }[];
@@ -105,6 +128,7 @@ function runMigrations(): void {
     { version: 1, name: "baseline-legacy-fixes", up: baselineLegacyFixes },
     { version: 2, name: "task-fts5", up: initTaskFts },
     { version: 3, name: "inbox-items", up: initInboxTable },
+    { version: 4, name: "goals", up: initGoalTable },
   ];
   for (const m of migrations) {
     if (applied.has(m.version)) continue;

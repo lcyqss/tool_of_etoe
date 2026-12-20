@@ -86,10 +86,33 @@ test("核心日常流程：初始化 → 快记 → 单次改期 → 完成 → 
   await page.locator(".palette-input input").press("Escape");
   await expect(page.locator(".palette")).toBeHidden();
 
-  // 7. 回顾页能看到今天的完成记录
+  // 7. 回顾页能看到今天的完成记录，并能生成周报预览
   await page.locator(".sidebar .nav", { hasText: "回顾" }).click();
   await expect(page.locator(".day-date", { hasText: "回顾" })).toBeVisible();
   await expect(page.locator(".row-title", { hasText: "今日任务" }).first()).toBeVisible();
+  await page.getByRole("button", { name: "生成周报" }).click();
+  await expect(page.locator(".review-modal")).toBeVisible();
+  await expect(page.locator(".review-md")).toContainText("eToe 复盘报告");
+  await expect(page.locator(".review-md")).toContainText("完成清单");
+  await page.locator(".review-modal button[aria-label='关闭']").click();
+  await expect(page.locator(".review-modal")).toBeHidden();
+
+  // 7.5 目标任务：新建目标并 +1 更新进度
+  await page.locator(".sidebar .nav", { hasText: "目标" }).click();
+  await expect(page.locator(".goals")).toBeVisible();
+  await page.getByRole("button", { name: "新建目标" }).click();
+  await expect(page.locator(".goal-dialog")).toBeVisible();
+  await page.locator(".goal-dialog input").nth(0).fill("读完 12 本书");
+  await page.locator(".goal-dialog input[type=number]").nth(0).fill("12");
+  await page.locator(".goal-dialog input[type=number]").nth(1).fill("0");
+  await page.locator(".goal-dialog input[placeholder='本 / 公里 / 次']").fill("本");
+  await page.getByRole("button", { name: "创建目标" }).click();
+  await expect(page.locator(".goal-dialog")).toBeHidden();
+  const goalCard = page.locator(".goal-card", { hasText: "读完 12 本书" });
+  await expect(goalCard).toBeVisible();
+  await expect(goalCard).toContainText("0 / 12 本");
+  await goalCard.locator('button[aria-label="进度加一"]').click();
+  await expect(goalCard).toContainText("1 / 12 本");
 
   // 8. 设置页能看到导入恢复、合并/覆盖模式与自动备份状态
   await page.locator(".sidebar .nav", { hasText: "设置" }).click();

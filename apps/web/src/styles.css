@@ -2592,6 +2592,206 @@ textarea.control {
   line-height: 1.7;
 }
 
+/* ---------- 目标 ---------- */
+.goals {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.goal-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.goal-card {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  padding: 14px 16px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.goal-card.is-done {
+  opacity: 0.78;
+}
+.goal-main {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.goal-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.goal-title {
+  font-size: 14.5px;
+  font-weight: 600;
+}
+.goal-card.is-done .goal-title {
+  text-decoration: line-through;
+  color: var(--muted);
+}
+.goal-proj {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.goal-proj i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+}
+.goal-notes {
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.goal-progress {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.goal-track {
+  flex: 1;
+  height: 8px;
+  border-radius: 4px;
+  background: #efede7;
+  overflow: hidden;
+  min-width: 80px;
+}
+.goal-fill {
+  height: 100%;
+  background: var(--accent);
+  border-radius: 4px;
+  transition: width 0.25s;
+}
+.goal-num {
+  font-size: 12.5px;
+  color: #4b4941;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.goal-pct {
+  margin-left: 6px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.goal-meta.warn {
+  color: var(--warn);
+}
+.goal-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  flex: none;
+  max-width: 260px;
+}
+.goal-dialog .goal-form-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 10px;
+}
+.goal-dialog .goal-form-grid.two {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.goal-dialog .auth-label {
+  margin-top: 10px;
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+}
+.goal-dialog textarea.control {
+  margin-top: 4px;
+}
+.goal-dialog .proj-foot {
+  margin-top: 14px;
+}
+
+/* ---------- 复盘报告 ---------- */
+.review-modal {
+  width: 760px;
+  max-width: 100%;
+  max-height: 88vh;
+  display: flex;
+  flex-direction: column;
+  background: #fff;
+  border-radius: 16px;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.18);
+  overflow: hidden;
+}
+.review-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 16px 18px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.review-head h3 {
+  margin: 0 0 4px;
+  font-size: 15px;
+}
+.review-stats {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 1px;
+  background: var(--line);
+  border-bottom: 1px solid var(--line);
+}
+.review-stats > div {
+  background: #fbfaf7;
+  padding: 10px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.review-stats span {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.review-stats strong {
+  font-size: 16px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.review-md {
+  margin: 0;
+  padding: 14px 18px;
+  overflow: auto;
+  flex: 1;
+  min-height: 120px;
+  max-height: 52vh;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Microsoft YaHei", monospace;
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: #33312b;
+  background: #fcfbf8;
+}
+.review-foot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 12px 18px;
+  border-top: 1px solid var(--line);
+  background: #fff;
+}
+
 @media (max-width: 640px) {
   .cal-grid {
     min-width: 620px;
@@ -2617,5 +2817,19 @@ textarea.control {
   }
   .inbox-capture-foot .primary {
     align-self: flex-end;
+  }
+  .goal-card {
+    flex-direction: column;
+  }
+  .goal-actions {
+    max-width: none;
+    justify-content: flex-start;
+  }
+  .goal-dialog .goal-form-grid,
+  .goal-dialog .goal-form-grid.two {
+    grid-template-columns: 1fr;
+  }
+  .review-stats {
+    grid-template-columns: repeat(2, 1fr);
   }
 }

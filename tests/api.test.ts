@@ -441,6 +441,82 @@ test("日历区间查询：返回区间实例与被改期离开的待办，校�
   assert.ok(moved.movedFrom.includes(tomorrow));
 });
 
+test("目标任务 CRUD、项目解绑与周/月复盘报告", async () => {
+  // 复用 tzuser，避免新增用户超过默认上限
+  const c = new Client();
+  assert.equal((await c.post("/auth/login", { username: "tzuser", password: "password123" })).status, 200);
+  const today = (await bootstrap(c)).today as string;
+  const proj = await c.post("/projects", { name: "目标项目", color: "#123456" });
+  assert.equal(proj.status, 201);
+  const created = await c.post("/goals", {
+    title: "读完 10 本书",
+    notes: "每天 20 页",
+    targetValue: 10,
+    currentValue: 2,
+    unit: "本",
+    dueDate: addDays(today, 5),
+    projectId: proj.data.id,
+  });
+  assert.equal(created.status, 201, created.text);
+  const goal = created.data;
+  assert.equal(goal.title, "读完 10 本书");
+  assert.equal(goal.targetValue, 10);
+  assert.equal(goal.currentValue, 2);
+  assert.equal(goal.unit, "本");
+  assert.equal(goal.projectId, proj.data.id);
+  assert.equal(goal.status, "active");
+
+  // 校验与越权
+  assert.equal((await c.post("/goals", { title: "" })).status, 400);
+  assert.equal((await c.post("/goals", { title: "坏目标", targetValue: 0 })).status, 400);
+  assert.equal((await c.post("/goals", { title: "坏项目", projectId: 999999 })).status, 400);
+  assert.equal((await admin.patch(`/goals/${goal.id}`, { currentValue: 9 })).status, 404);
+  assert.equal((await new Client().get("/goals")).status, 401);
+
+  const updated = await c.patch(`/goals/${goal.id}`, { currentValue: 5, unit: "册" });
+  assert.equal(updated.status, 200, updated.text);
+  assert.equal(updated.data.currentValue, 5);
+  assert.equal(updated.data.unit, "册");
+  const done = await c.patch(`/goals/${goal.id}`, { status: "done" });
+  assert.equal(done.status, 200);
+  assert.equal(done.data.status, "done");
+  assert.ok(done.data.completedAt);
+  const reopened = await c.patch(`/goals/${goal.id}`, { status: "active" });
+  assert.equal(reopened.status, 200);
+  assert.equal(reopened.data.status, "active");
+  assert.equal(reopened.data.completedAt, null);
+
+  // 删除项目会解绑目标，不删目标
+  assert.equal((await c.delete(`/projects/${proj.data.id}`)).status, 200);
+  const goalsAfter = await c.get("/goals");
+  assert.equal(goalsAfter.status, 200);
+  assert.equal(goalsAfter.data.items.find((g: any) => g.id === goal.id)?.projectId, null);
+
+  // 目标参与复盘报告；删除目标后消失
+  const review = await c.get(`/review?from=${today}&to=${today}`);
+  assert.equal(review.status, 200, review.text);
+  assert.equal(review.data.days, 1);
+  assert.equal(review.data.daily.length, 1);
+  assert.ok(review.data.summary.done >= 1, "今天应有已完成记录");
+  assert.ok(review.data.goals.some((g: any) => g.id === goal.id && g.title === "读完 10 本书"));
+  assert.ok(review.data.habits.some((h: any) => h.title === "日历任务" && h.total >= 1));
+  assert.match(review.data.markdown, /# eToe 复盘报告/);
+  assert.match(review.data.markdown, /## 目标任务/);
+  assert.match(review.data.markdown, /读完 10 本书/);
+  assert.match(review.data.markdown, /## 习惯 \/ 循环任务/);
+  assert.match(review.data.markdown, /## 完成清单/);
+
+  // 复盘范围与鉴权
+  assert.equal((await c.get(`/review?from=${today}`)).status, 400);
+  assert.equal((await c.get(`/review?from=${today}&to=${addDays(today, -1)}`)).status, 400);
+  assert.equal((await c.get(`/review?from=${today}&to=${addDays(today, 367)}`)).status, 400);
+  assert.equal((await new Client().get(`/review?from=${today}&to=${today}`)).status, 401);
+
+  assert.equal((await c.delete(`/goals/${goal.id}`)).status, 200);
+  assert.equal((await c.delete(`/goals/${goal.id}`)).status, 404);
+  assert.ok(!(await c.get("/goals")).data.items.some((g: any) => g.id === goal.id));
+});
+
 test("任务校验、kind/rrule 一致性与乐观锁", async () => {
   const today = (await bootstrap(admin)).today as string;
 
@@ -798,10 +874,19 @@ test("JSON 导入恢复：覆盖当前账号数据并校验确认文字", async 
   const inst = await findInstance(u, task.id);
   assert.equal((await u.post(`/instances/${inst.id}/done`, { by: "web" })).status, 200);
   assert.equal((await u.post("/inbox", { content: "导入速记" })).status, 201);
+  const goal = await u.post("/goals", {
+    title: "导入目标",
+    targetValue: 3,
+    currentValue: 1,
+    unit: "次",
+    projectId: proj.data.id,
+  });
+  assert.equal(goal.status, 201, goal.text);
   const exported = await u.get("/export.json");
   assert.equal(exported.status, 200);
   assert.equal(exported.data.schemaVersion, 2);
   assert.equal(exported.data.inbox.length, 1);
+  assert.equal(exported.data.goals.length, 1);
 
   // 清空后再导入，数据应完整恢复
   assert.equal((await u.post("/me/clear", { scope: "tasks", confirm: "importer" })).status, 200);
@@ -820,6 +905,7 @@ test("JSON 导入恢复：覆盖当前账号数据并校验确认文字", async 
   assert.equal(imported.data.imported.tasks, 1);
   assert.equal(imported.data.imported.instances, 1);
   assert.equal(imported.data.imported.inbox, 1);
+  assert.equal(imported.data.imported.goals, 1);
 
   const after = await bootstrap(u);
   assert.equal(after.projects.length, 1);
@@ -827,6 +913,10 @@ test("JSON 导入恢复：覆盖当前账号数据并校验确认文字", async 
     after.inbox.map((i: any) => i.content),
     ["导入速记"],
   );
+  assert.equal(after.goals.length, 1);
+  assert.equal(after.goals[0].title, "导入目标");
+  assert.equal(after.goals[0].projectId, after.projects[0].id);
+  assert.equal(after.goals[0].currentValue, 1);
   assert.equal(after.projects[0].name, "导入项目");
   assert.equal(after.tasks.length, 1);
   assert.equal(after.tasks[0].title, "导入任务");
@@ -845,10 +935,12 @@ test("JSON 导入恢复：覆盖当前账号数据并校验确认文字", async 
   assert.equal(merged.data.imported.tasks, 1);
   assert.equal(merged.data.imported.instances, 1);
   assert.equal(merged.data.imported.inbox, 1);
+  assert.equal(merged.data.imported.goals, 1);
   const afterMerge = await bootstrap(u);
   assert.equal(afterMerge.projects.length, 1);
   assert.equal(afterMerge.tasks.length, 2);
   assert.equal(afterMerge.inbox.length, 2);
+  assert.equal(afterMerge.goals.length, 2);
   assert.equal((await u.get("/settings")).data.overduePromptDays, 5);
   assert.equal((await u.post("/import", { mode: "weird", data: exported.data })).status, 400);
 });

@@ -29,7 +29,7 @@ import {
   revokeAll,
   startSession,
 } from "./session.ts";
-import { ApiError, bad, icsEscape, str, intIn, dateStr, timeStr, isPlainObject, boolField, validTimezone, tagsField, checklistField, offsetsField, positiveIntArrayField, DEFAULT_SETTINGS, normalizeSettingsPatch, getSettings, putSettings, projectOut, deviceOut, snoozeMinutesFor, repeatLabel, taskOut, instanceOut, instanceById, type JoinedInstance } from "./domain.ts";
+import { ApiError, bad, icsEscape, str, intIn, dateStr, timeStr, isPlainObject, boolField, validTimezone, tagsField, checklistField, offsetsField, positiveIntArrayField, DEFAULT_SETTINGS, normalizeSettingsPatch, getSettings, putSettings, projectOut, goalOut, deviceOut, snoozeMinutesFor, repeatLabel, taskOut, instanceOut, instanceById, type JoinedInstance } from "./domain.ts";
 
 export async function registerRoutes(app: FastifyInstance) {
   app.setErrorHandler((err, req, reply) => {
@@ -469,6 +469,11 @@ export async function registerRoutes(app: FastifyInstance) {
         "SELECT id, content, created_at, updated_at, converted_at FROM inbox_item WHERE user_id = ? AND deleted_at IS NULL ORDER BY created_at DESC, id DESC",
       )
       .all(user.id) as unknown as InboxRow[];
+    const goals = db
+      .prepare(
+        "SELECT * FROM goal WHERE user_id = ? AND deleted_at IS NULL ORDER BY (status = 'done'), sort, id",
+      )
+      .all(user.id) as unknown as Record<string, unknown>[];
 
     return {
       today,
@@ -488,6 +493,7 @@ export async function registerRoutes(app: FastifyInstance) {
       instances: { today, planVersion: planVersion(user.id), items: instanceRows.map(instanceOut) },
       devices: devices.map(deviceOut),
       inbox: inbox.map(inboxItemOut),
+      goals: goals.map(goalOut),
     };
   });
 
@@ -650,17 +656,175 @@ export async function registerRoutes(app: FastifyInstance) {
       .prepare("SELECT id FROM project WHERE id = ? AND user_id = ? AND deleted_at IS NULL")
       .get(id, user.id);
     if (!row) throw new ApiError(404, "NOT_FOUND", "项目不存在");
+    const ts = nowIso();
     db.prepare("UPDATE task SET project_id = NULL, updated_at = ? WHERE project_id = ? AND user_id = ?").run(
-      nowIso(),
+      ts,
+      id,
+      user.id,
+    );
+    db.prepare("UPDATE goal SET project_id = NULL, updated_at = ? WHERE project_id = ? AND user_id = ?").run(
+      ts,
       id,
       user.id,
     );
     db.prepare("UPDATE project SET deleted_at = ?, updated_at = ? WHERE id = ? AND user_id = ?").run(
-      nowIso(),
-      nowIso(),
+      ts,
+      ts,
       id,
       user.id,
     );
+    bumpPlan(user.id);
+    return { ok: true };
+  });
+
+  // ---------- 目标任务 ----------
+  function goalValue(v: unknown, field: string, min: number, max: number): number {
+    const n = typeof v === "number" ? v : typeof v === "string" && v.trim() ? Number(v) : NaN;
+    if (!Number.isFinite(n) || n < min || n > max) throw bad(`取值要在 ${min}–${max}`, field);
+    return Math.round(n * 100) / 100;
+  }
+
+  function goalProjectId(v: unknown, userId: number): number | null {
+    if (v === null || v === undefined || v === "") return null;
+    const id = Number(v);
+    if (!Number.isInteger(id) || id <= 0) throw bad("项目不合法", "projectId");
+    const row = db
+      .prepare("SELECT id FROM project WHERE id = ? AND user_id = ? AND deleted_at IS NULL")
+      .get(id, userId);
+    if (!row) throw bad("项目不存在", "projectId");
+    return id;
+  }
+
+  app.get("/api/v1/goals", async (req) => {
+    const user = requireUser(req);
+    const rows = db
+      .prepare(
+        "SELECT * FROM goal WHERE user_id = ? AND deleted_at IS NULL ORDER BY (status = 'done'), sort, id",
+      )
+      .all(user.id) as unknown as Record<string, unknown>[];
+    return { items: rows.map(goalOut) };
+  });
+
+  app.post("/api/v1/goals", async (req, reply) => {
+    const user = requireUser(req);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const title = str(body.title, "title", 1, 60);
+    const notes = typeof body.notes === "string" ? body.notes.trim().slice(0, 1000) : null;
+    const targetValue = body.targetValue === undefined ? 1 : goalValue(body.targetValue, "targetValue", 0.01, 1e9);
+    const currentValue = body.currentValue === undefined ? 0 : goalValue(body.currentValue, "currentValue", 0, 1e9);
+    const unit = typeof body.unit === "string" ? body.unit.trim().slice(0, 12) : null;
+    const dueDate =
+      body.dueDate === undefined || body.dueDate === null || body.dueDate === ""
+        ? null
+        : dateStr(body.dueDate, "dueDate");
+    const projectId = goalProjectId(body.projectId, user.id);
+    if (body.status !== undefined && body.status !== "active" && body.status !== "done") {
+      throw bad("目标状态只能是 active 或 done", "status");
+    }
+    const status = body.status === "done" ? "done" : "active";
+    const ts = nowIso();
+    const info = db
+      .prepare(
+        `INSERT INTO goal(user_id, title, notes, target_value, current_value, unit, due_date, project_id,
+                          status, sort, created_at, updated_at, completed_at)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      )
+      .run(
+        user.id,
+        title,
+        notes,
+        targetValue,
+        currentValue,
+        unit,
+        dueDate,
+        projectId,
+        status,
+        intIn(body.sort, "sort", 0, 9999, 0),
+        ts,
+        ts,
+        status === "done" ? ts : null,
+      );
+    bumpPlan(user.id);
+    const row = db.prepare("SELECT * FROM goal WHERE id = ?").get(Number(info.lastInsertRowid)) as unknown as Record<
+      string,
+      unknown
+    >;
+    return reply.status(201).send(goalOut(row));
+  });
+
+  app.patch("/api/v1/goals/:id", async (req) => {
+    const user = requireUser(req);
+    const id = Number((req.params as { id: string }).id);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const row = db
+      .prepare("SELECT * FROM goal WHERE id = ? AND user_id = ? AND deleted_at IS NULL")
+      .get(id, user.id) as unknown as Record<string, unknown> | undefined;
+    if (!row) throw new ApiError(404, "NOT_FOUND", "目标不存在");
+    const sets: string[] = [];
+    const vals: unknown[] = [];
+    if (body.title !== undefined) {
+      sets.push("title = ?");
+      vals.push(str(body.title, "title", 1, 60));
+    }
+    if (body.notes !== undefined) {
+      sets.push("notes = ?");
+      vals.push(body.notes === null ? null : typeof body.notes === "string" ? body.notes.trim().slice(0, 1000) : null);
+    }
+    if (body.targetValue !== undefined) {
+      sets.push("target_value = ?");
+      vals.push(goalValue(body.targetValue, "targetValue", 0.01, 1e9));
+    }
+    if (body.currentValue !== undefined) {
+      sets.push("current_value = ?");
+      vals.push(goalValue(body.currentValue, "currentValue", 0, 1e9));
+    }
+    if (body.unit !== undefined) {
+      sets.push("unit = ?");
+      vals.push(body.unit === null ? null : typeof body.unit === "string" ? body.unit.trim().slice(0, 12) : null);
+    }
+    if (body.dueDate !== undefined) {
+      sets.push("due_date = ?");
+      vals.push(body.dueDate === null || body.dueDate === "" ? null : dateStr(body.dueDate, "dueDate"));
+    }
+    if (body.projectId !== undefined) {
+      sets.push("project_id = ?");
+      vals.push(goalProjectId(body.projectId, user.id));
+    }
+    if (body.sort !== undefined) {
+      sets.push("sort = ?");
+      vals.push(intIn(body.sort, "sort", 0, 9999, 0));
+    }
+    if (body.status !== undefined) {
+      if (body.status !== "active" && body.status !== "done") {
+        throw bad("目标状态只能是 active 或 done", "status");
+      }
+      const ts = nowIso();
+      sets.push("status = ?", "completed_at = ?");
+      if (body.status === "done") {
+        vals.push("done", row.status === "done" && row.completed_at ? row.completed_at : ts);
+      } else {
+        vals.push("active", null);
+      }
+    }
+    const ts = nowIso();
+    sets.push("updated_at = ?");
+    vals.push(ts);
+    db.prepare(`UPDATE goal SET ${sets.join(", ")} WHERE id = ? AND user_id = ?`).run(...(vals as never[]), id, user.id);
+    bumpPlan(user.id);
+    const next = db.prepare("SELECT * FROM goal WHERE id = ?").get(id) as unknown as Record<string, unknown>;
+    return goalOut(next);
+  });
+
+  app.delete("/api/v1/goals/:id", async (req) => {
+    const user = requireUser(req);
+    const id = Number((req.params as { id: string }).id);
+    const ts = nowIso();
+    const info = db
+      .prepare(
+        "UPDATE goal SET deleted_at = ?, updated_at = ? WHERE id = ? AND user_id = ? AND deleted_at IS NULL",
+      )
+      .run(ts, ts, id, user.id);
+    if (Number(info.changes) === 0) throw new ApiError(404, "NOT_FOUND", "目标不存在");
     bumpPlan(user.id);
     return { ok: true };
   });
@@ -1523,6 +1687,254 @@ export async function registerRoutes(app: FastifyInstance) {
     };
   });
 
+  // ---------- 周 / 月复盘报告 ----------
+  app.get("/api/v1/review", async (req) => {
+    const user = requireUser(req);
+    const q = (req.query ?? {}) as Record<string, string | undefined>;
+    const from = dateStr(q.from, "from");
+    const to = dateStr(q.to, "to");
+    const span = diffDays(from, to);
+    if (span < 0 || span > 366) throw bad("复盘范围要在 0–366 天内", "from");
+    const days = span + 1;
+    const today = localDate(user.timezone);
+
+    const rows = db
+      .prepare(
+        `SELECT i.id, i.task_id, i.due_date, i.due_at, i.status, i.done_at, i.done_by, i.skip_reason,
+                i.moved_from, i.is_overridden, i.title_snapshot,
+                t.title AS task_title, t.kind AS kind, t.rrule AS rrule, t.status AS task_status,
+                p.id AS project_id, p.name AS project_name, p.color AS project_color
+           FROM task_instance i
+           JOIN task t ON t.id = i.task_id
+           LEFT JOIN project p ON p.id = t.project_id
+          WHERE i.user_id = ? AND i.due_date BETWEEN ? AND ?
+          ORDER BY i.due_date, i.due_at`,
+      )
+      .all(user.id, from, to) as unknown as (JoinedInstance & { task_status: string })[];
+
+    const dailyMap = new Map<string, { date: string; total: number; done: number; skipped: number; pending: number }>();
+    for (let i = 0; i < days; i++) {
+      const date = addDays(from, i);
+      dailyMap.set(date, { date, total: 0, done: 0, skipped: 0, pending: 0 });
+    }
+    const projectCount = new Map<number, { name: string; color: string; done: number }>();
+    const habitRows = new Map<
+      number,
+      { taskId: number; title: string; occurrences: { date: string; status: string }[] }
+    >();
+    const completions: {
+      id: number;
+      title: string;
+      dueDate: string;
+      dueAt: string;
+      doneAt: string | null;
+      projectName: string | null;
+      projectColor: string | null;
+      repeatLabel: string;
+    }[] = [];
+
+    let doneTotal = 0;
+    let skippedTotal = 0;
+    let onTime = 0;
+
+    for (const r of rows) {
+      const day = dailyMap.get(r.due_date);
+      if (day) day.total += 1;
+      if (r.status === "done") {
+        if (day) day.done += 1;
+        doneTotal += 1;
+        if (r.done_at && new Date(r.done_at).getTime() <= new Date(r.due_at).getTime()) onTime += 1;
+        const key = r.project_id ?? 0;
+        const rec = projectCount.get(key) ?? {
+          name: r.project_name ?? "收件箱",
+          color: r.project_color ?? "#94a3b8",
+          done: 0,
+        };
+        rec.done += 1;
+        projectCount.set(key, rec);
+        completions.push({
+          id: r.id,
+          title: r.title_snapshot || r.task_title,
+          dueDate: r.due_date,
+          dueAt: r.due_at,
+          doneAt: r.done_at,
+          projectName: r.project_name,
+          projectColor: r.project_color,
+          repeatLabel: repeatLabel(r.kind, r.rrule),
+        });
+      } else if (r.status === "skipped") {
+        if (day) day.skipped += 1;
+        skippedTotal += 1;
+      }
+      if (r.kind === "recurring" && r.task_status !== "archived") {
+        let habit = habitRows.get(r.task_id);
+        if (!habit) {
+          habit = { taskId: r.task_id, title: r.title_snapshot || r.task_title, occurrences: [] };
+          habitRows.set(r.task_id, habit);
+        }
+        habit.occurrences.push({ date: r.due_date, status: r.status });
+      }
+    }
+    for (const day of dailyMap.values()) day.pending = day.total - day.done - day.skipped;
+    const daily = [...dailyMap.values()];
+    const byProject = [...projectCount.values()].sort((a, b) => b.done - a.done);
+
+    const habits = [...habitRows.values()]
+      .map((h) => {
+        const occ = [...h.occurrences].sort((a, b) => a.date.localeCompare(b.date));
+        const total = occ.length;
+        const done = occ.filter((o) => o.status === "done").length;
+        const skipped = occ.filter((o) => o.status === "skipped").length;
+        let bestStreak = 0;
+        let run = 0;
+        for (const o of occ) {
+          if (o.status === "done") {
+            run += 1;
+            if (run > bestStreak) bestStreak = run;
+          } else {
+            run = 0;
+          }
+        }
+        let currentStreak = 0;
+        for (let i = occ.length - 1; i >= 0; i--) {
+          const o = occ[i];
+          if (o.date > today) continue;
+          if (o.date === today && o.status === "pending") continue;
+          if (o.status === "done") currentStreak += 1;
+          else break;
+        }
+        return {
+          taskId: h.taskId,
+          title: h.title,
+          total,
+          done,
+          skipped,
+          rate: total > 0 ? Math.round((done / total) * 100) : 0,
+          bestStreak,
+          currentStreak,
+        };
+      })
+      .sort((a, b) => b.done - a.done || b.total - a.total || a.title.localeCompare(b.title))
+      .slice(0, 30);
+
+    const goalRows = db
+      .prepare(
+        `SELECT g.*, p.name AS project_name, p.color AS project_color
+           FROM goal g
+           LEFT JOIN project p ON p.id = g.project_id
+          WHERE g.user_id = ? AND g.deleted_at IS NULL
+          ORDER BY (g.status = 'done'), g.sort, g.id`,
+      )
+      .all(user.id) as unknown as Record<string, unknown>[];
+    const goals = goalRows.map((g) => ({
+      ...goalOut(g),
+      projectName: (g.project_name as string) ?? null,
+      projectColor: (g.project_color as string) ?? null,
+    }));
+
+    const doneDays = new Set(daily.filter((d) => d.done > 0).map((d) => d.date));
+    let streak = 0;
+    for (let i = 0; i < days; i++) {
+      const d = addDays(today, -i);
+      if (doneDays.has(d)) streak += 1;
+      else if (i === 0) continue;
+      else break;
+    }
+    const total = rows.length;
+    const onTimeRate = doneTotal > 0 ? Math.round((onTime / doneTotal) * 100) : 0;
+    const activeDays = daily.filter((d) => d.done > 0).length;
+
+    const clean = (s: string) => s.replace(/\s+/g, " ").trim();
+    const cell = (s: string) => clean(s).replace(/\|/g, "\\|");
+    const numLabel = (n: number) => (Number.isInteger(n) ? String(n) : String(Math.round(n * 100) / 100));
+    const valueLabel = (current: number, target: number, unit: string) => {
+      const suffix = unit ? ` ${unit}` : "";
+      return `${numLabel(current)} / ${numLabel(target)}${suffix}`;
+    };
+    const WEEKDAYS = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
+    const weekdayOf = (key: string) => {
+      const [y, m, d] = key.split("-").map(Number);
+      return WEEKDAYS[new Date(Date.UTC(y, m - 1, d)).getUTCDay()];
+    };
+
+    const md: string[] = [];
+    md.push(`# eToe 复盘报告（${from} ~ ${to}）`);
+    md.push("");
+    md.push(`- 区间天数：${days} 天`);
+    md.push(`- 共安排 ${total} 条，完成 ${doneTotal} 条，跳过 ${skippedTotal} 条，未完成 ${total - doneTotal - skippedTotal} 条`);
+    md.push(`- 按时完成率：${onTimeRate}%（${onTime}/${doneTotal}）`);
+    md.push(`- 有完成记录的天数：${activeDays}/${days}，当前连续完成天数：${streak}`);
+    md.push("");
+    md.push("## 每日记录");
+    md.push("");
+    md.push("| 日期 | 星期 | 安排 | 完成 | 跳过 | 未完成 |");
+    md.push("|---|---|---|---|---|---|");
+    for (const d of daily) {
+      md.push(`| ${d.date} | ${weekdayOf(d.date)} | ${d.total} | ${d.done} | ${d.skipped} | ${d.pending} |`);
+    }
+    md.push("");
+    md.push("## 项目分布");
+    md.push("");
+    if (byProject.length === 0) md.push("本区间没有已完成的项目记录。");
+    else for (const p of byProject) md.push(`- ${clean(p.name)}：${p.done} 件`);
+    md.push("");
+    md.push("## 目标任务");
+    md.push("");
+    if (goals.length === 0) md.push("还没有设定目标。");
+    else {
+      for (const g of goals) {
+        const mark = g.status === "done" ? "x" : " ";
+        const due = g.status === "done" ? `已完成` : g.dueDate ? `截止 ${g.dueDate}` : "未设截止日期";
+        const proj = g.projectName ? ` · ${clean(g.projectName)}` : "";
+        md.push(`- [${mark}] ${clean(g.title)}：${valueLabel(g.currentValue, g.targetValue, g.unit)}（${due}${proj}）`);
+      }
+    }
+    md.push("");
+    md.push("## 习惯 / 循环任务");
+    md.push("");
+    if (habits.length === 0) md.push("本区间没有循环任务记录。");
+    else {
+      md.push("| 任务 | 完成/安排 | 完成率 | 最长连续 | 当前连续 |");
+      md.push("|---|---|---|---|---|");
+      for (const h of habits) {
+        md.push(`| ${cell(h.title)} | ${h.done}/${h.total} | ${h.rate}% | ${h.bestStreak} | ${h.currentStreak} |`);
+      }
+    }
+    md.push("");
+    md.push("## 完成清单");
+    md.push("");
+    if (completions.length === 0) md.push("本区间没有完成记录。");
+    else {
+      for (const c of completions) {
+        const proj = c.projectName ? `（${clean(c.projectName)}）` : "";
+        md.push(`- ${c.dueDate} ${clean(c.title)}${proj}`);
+      }
+    }
+
+    return {
+      from,
+      to,
+      days,
+      generatedAt: nowIso(),
+      summary: {
+        total,
+        done: doneTotal,
+        skipped: skippedTotal,
+        pending: total - doneTotal - skippedTotal,
+        onTime,
+        onTimeRate,
+        activeDays,
+        streak,
+      },
+      daily,
+      byProject,
+      habits,
+      goals,
+      completions,
+      markdown: md.join("\n") + "\n",
+    };
+  });
+
   // ---------- 导出 iCalendar ----------
   app.get("/api/v1/export.ics", async (req, reply) => {
     const user = requireUser(req);
@@ -1598,6 +2010,9 @@ export async function registerRoutes(app: FastifyInstance) {
         "SELECT id, content, created_at, updated_at, converted_at FROM inbox_item WHERE user_id = ? AND deleted_at IS NULL ORDER BY created_at DESC, id DESC",
       )
       .all(user.id) as unknown as InboxRow[];
+    const goals = db
+      .prepare("SELECT * FROM goal WHERE user_id = ? AND deleted_at IS NULL ORDER BY (status = 'done'), sort, id")
+      .all(user.id) as unknown as Record<string, unknown>[];
     reply.header("Content-Disposition", 'attachment; filename="etoe-export.json"');
     return {
       schemaVersion: 2,
@@ -1607,6 +2022,7 @@ export async function registerRoutes(app: FastifyInstance) {
       tasks: tasks.map(taskOut),
       instances,
       inbox: inbox.map(inboxItemOut),
+      goals: goals.map(goalOut),
       settings: getSettings(user.id),
       serverTime: localTime(user.timezone),
     };
@@ -1633,11 +2049,13 @@ export async function registerRoutes(app: FastifyInstance) {
     const rawTasks = data.tasks;
     const rawInstances = data.instances;
     const rawInbox = Array.isArray(data.inbox) ? data.inbox : [];
+    const rawGoals = Array.isArray(data.goals) ? data.goals : [];
     if (
       rawProjects.length > 500 ||
       rawTasks.length > 5000 ||
       rawInstances.length > 100000 ||
-      rawInbox.length > 5000
+      rawInbox.length > 5000 ||
+      rawGoals.length > 1000
     ) {
       throw bad("导入数据量过大", "data");
     }
@@ -1646,12 +2064,13 @@ export async function registerRoutes(app: FastifyInstance) {
     const num = (v: unknown, fallback: number) => (typeof v === "number" && Number.isFinite(v) ? Math.trunc(v) : fallback);
     const isoOrNull = (v: unknown) => (typeof v === "string" && v && !Number.isNaN(Date.parse(v)) ? new Date(v).toISOString() : null);
 
-    const counts = { projects: 0, tasks: 0, instances: 0, inbox: 0 };
+    const counts = { projects: 0, tasks: 0, instances: 0, inbox: 0, goals: 0 };
     const merge = mode === "merge";
     let importedTz: string | null = null;
     db.exec("BEGIN");
     try {
       if (!merge) {
+        db.prepare("DELETE FROM goal WHERE user_id = ?").run(user.id);
         db.prepare("DELETE FROM inbox_item WHERE user_id = ?").run(user.id);
         db.prepare("DELETE FROM task_instance WHERE user_id = ?").run(user.id);
         db.prepare("DELETE FROM task WHERE user_id = ?").run(user.id);
@@ -1813,6 +2232,51 @@ export async function registerRoutes(app: FastifyInstance) {
         counts.inbox++;
       }
 
+      const insertGoal = db.prepare(
+        `INSERT INTO goal(user_id, title, notes, target_value, current_value, unit, due_date, project_id,
+                          status, sort, created_at, updated_at, completed_at, deleted_at)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      );
+      for (const raw of rawGoals) {
+        if (!isPlainObject(raw)) throw bad("目标数据格式不对", "goals");
+        const title = str(raw.title, "goals.title", 1, 60);
+        const notes = typeof raw.notes === "string" ? raw.notes.slice(0, 1000) : null;
+        const targetValue =
+          raw.targetValue === undefined && raw.target_value === undefined
+            ? 1
+            : goalValue(raw.targetValue ?? raw.target_value, "goals.targetValue", 0.01, 1e9);
+        const currentValue =
+          raw.currentValue === undefined && raw.current_value === undefined
+            ? 0
+            : goalValue(raw.currentValue ?? raw.current_value, "goals.currentValue", 0, 1e9);
+        const unit = typeof raw.unit === "string" ? raw.unit.slice(0, 12) : null;
+        const dueRaw = raw.dueDate ?? raw.due_date;
+        const dueDate = dueRaw === null || dueRaw === undefined || dueRaw === "" ? null : dateStr(dueRaw, "goals.dueDate");
+        const oldProject = raw.projectId ?? raw.project_id;
+        const projectId = typeof oldProject === "number" ? projectMap.get(oldProject) ?? null : null;
+        const status = raw.status === "done" ? "done" : "active";
+        const createdAt = ts(raw.createdAt ?? raw.created_at, now);
+        const updatedAt = ts(raw.updatedAt ?? raw.updated_at, createdAt);
+        const completedAt = status === "done" ? isoOrNull(raw.completedAt ?? raw.completed_at) ?? updatedAt : null;
+        insertGoal.run(
+          user.id,
+          title,
+          notes,
+          targetValue,
+          currentValue,
+          unit,
+          dueDate,
+          projectId,
+          status,
+          num(raw.sort, 0),
+          createdAt,
+          updatedAt,
+          completedAt,
+          null,
+        );
+        counts.goals++;
+      }
+
       if (!merge && data.settings !== undefined && isPlainObject(data.settings)) {
         const normalized = normalizeSettingsPatch(data.settings, DEFAULT_SETTINGS);
         db.prepare("DELETE FROM setting WHERE user_id = ?").run(user.id);
@@ -1939,6 +2403,7 @@ export async function registerRoutes(app: FastifyInstance) {
         removed.tasks = count("SELECT COUNT(*) AS n FROM task WHERE user_id = ?");
         removed.instances = count("SELECT COUNT(*) AS n FROM task_instance WHERE user_id = ?");
         removed.projects = count("SELECT COUNT(*) AS n FROM project WHERE user_id = ?");
+        db.prepare("UPDATE goal SET project_id = NULL, updated_at = ? WHERE user_id = ?").run(nowIso(), user.id);
         db.prepare("DELETE FROM task_instance WHERE user_id = ?").run(user.id);
         db.prepare("DELETE FROM task WHERE user_id = ?").run(user.id);
         db.prepare("DELETE FROM project WHERE user_id = ?").run(user.id);
@@ -2065,6 +2530,8 @@ export async function registerRoutes(app: FastifyInstance) {
     db.exec("BEGIN");
     try {
       db.prepare("DELETE FROM setting WHERE user_id = ?").run(id);
+      db.prepare("DELETE FROM goal WHERE user_id = ?").run(id);
+      db.prepare("DELETE FROM inbox_item WHERE user_id = ?").run(id);
       db.prepare("DELETE FROM task_instance WHERE user_id = ?").run(id);
       db.prepare("DELETE FROM task WHERE user_id = ?").run(id);
       db.prepare("DELETE FROM project WHERE user_id = ?").run(id);
