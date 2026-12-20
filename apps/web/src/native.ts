@@ -25,6 +25,18 @@ interface EtAlarmPlugin {
   test(): Promise<{ ok: boolean }>;
   refreshWidget(): Promise<void>;
   saveToday(o: { json: string }): Promise<void>;
+  /** JS 成功启动后的心跳：确认当前热更新界面包可运行 */
+  webUiReady(): Promise<void>;
+  webUpdateStatus(): Promise<WebUpdateStatus>;
+  checkWebUpdate(): Promise<{ updated: boolean; activeVersion: string; lastResult: string }>;
+}
+
+export interface WebUpdateStatus {
+  activeVersion: string;
+  bootPending: string;
+  lastCheck: number;
+  lastResult: string;
+  lastError: string;
 }
 
 const EtAlarm = registerPlugin<EtAlarmPlugin>("EtAlarm");
@@ -145,6 +157,29 @@ export async function setNativeRemindEnabled(enabled: boolean): Promise<void> {
 
 export function getNativeStatus(): NativeStatus {
   return { ...last };
+}
+
+/** 通知原生侧当前 Web 界面已成功启动（取消热更新包启动失败自动回退的看门狗） */
+export async function notifyWebUiReady(): Promise<void> {
+  if (!isNative()) return;
+  try {
+    await EtAlarm.webUiReady();
+  } catch {
+    /* 旧原生端没有该方法时忽略 */
+  }
+}
+
+export async function getWebUpdateStatus(): Promise<WebUpdateStatus | null> {
+  if (!isNative()) return null;
+  try {
+    return await EtAlarm.webUpdateStatus();
+  } catch {
+    return null;
+  }
+}
+
+export async function checkWebUpdate(): Promise<{ updated: boolean; activeVersion: string; lastResult: string }> {
+  return await EtAlarm.checkWebUpdate();
 }
 
 export async function requestExactPermission(): Promise<void> {

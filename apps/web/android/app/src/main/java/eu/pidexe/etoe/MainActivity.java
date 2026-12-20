@@ -3,7 +3,10 @@ package eu.pidexe.etoe;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.View;
+import android.widget.Toast;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
@@ -14,13 +17,53 @@ import androidx.work.NetworkType;
 import androidx.work.PeriodicWorkRequest;
 import androidx.work.WorkManager;
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.ServerPath;
 import java.util.concurrent.TimeUnit;
 
 public class MainActivity extends BridgeActivity {
+    /** 本次启动实际加载的热更新界面包版本；空字符串 = 使用 APK 内置 assets */
+    private String loadedHotVersion = "";
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private Runnable bootWatchdog;
+
+    @Override
+    protected void load() {
+        // 在 Bridge 创建 WebView 之前决定资源目录：有完整校验过的热更新包就从本地目录加载，
+        // 否则走 Capacitor 默认的 APK 内置 assets/public
+        String dir = null;
+        String version = "";
+        try {
+            dir = EtWebBundle.resolveActiveDir(this);
+            if (dir != null) version = EtWebBundle.activeVersion(this);
+        } catch (Exception ignored) {}
+        if (dir != null) {
+            loadedHotVersion = version;
+            bridgeBuilder.setServerPath(new ServerPath(ServerPath.PathType.BASE_PATH, dir));
+        }
+        super.load();
+    }
+
     @Override
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(EtAlarmPlugin.class);
         super.onCreate(savedInstanceState);
+
+        // 热更新包启动看门狗：20 秒内没有收到 JS 的 webUiReady 心跳就认为是坏包，自动回退内置界面
+        if (!loadedHotVersion.isEmpty()) {
+            EtWebBundle.markBootPending(this, loadedHotVersion);
+            scheduleBootWatchdog(loadedHotVersion);
+        }
+        final String keepVersion = loadedHotVersion;
+        new Thread(
+            () -> {
+                try {
+                    synchronized (EtWebUpdater.LOCK) {
+                        EtWebBundle.cleanupOld(getApplicationContext(), keepVersion);
+                    }
+                } catch (Exception ignored) {}
+            },
+            "etoe-web-clean"
+        ).start();
 
         // Android 15 起 targetSdk 35+ 强制 edge-to-edge，WebView 会画到状态栏/导航栏下面，
         // 这里按系统栏实际高度给内容加内边距（WebView 里 env(safe-area-inset-*) 拿不到值）
@@ -31,6 +74,26 @@ public class MainActivity extends BridgeActivity {
         // 常驻实时连接：后台也保持一条 SSE，改动 30 秒内到手机
         EtRealtimeService.start(this);
         requestBatteryExemptionOnce();
+    }
+
+    private void scheduleBootWatchdog(String version) {
+        cancelBootWatchdog();
+        bootWatchdog = () -> {
+            try {
+                if (!EtWebBundle.isBootPending(this, version)) return;
+                EtWebBundle.markFailed(this, version);
+                if (bridge != null) bridge.setServerAssetPath("public");
+                Toast.makeText(this, "界面更新异常，已回退内置版本", Toast.LENGTH_LONG).show();
+            } catch (Exception ignored) {}
+        };
+        mainHandler.postDelayed(bootWatchdog, 20_000);
+    }
+
+    private void cancelBootWatchdog() {
+        if (bootWatchdog != null) {
+            mainHandler.removeCallbacks(bootWatchdog);
+            bootWatchdog = null;
+        }
     }
 
     /**
@@ -61,6 +124,14 @@ public class MainActivity extends BridgeActivity {
         // 每次回到前台都确保常驻连接在跑（幂等），
         // 覆盖"装完新版本后服务没被拉起"这类情况
         EtRealtimeService.start(this);
+        // 后台顺带检查一次 Web 界面包更新（6 小时节流；下载安装后下次启动生效）
+        EtWebUpdater.checkInBackground(this, false);
+    }
+
+    @Override
+    public void onDestroy() {
+        cancelBootWatchdog();
+        super.onDestroy();
     }
 
     private void applySystemBarInsets() {

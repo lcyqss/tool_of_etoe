@@ -43,11 +43,55 @@ public class EtAlarmPlugin extends Plugin {
             try {
                 EtRealtimeService.start(getContext());
             } catch (Exception ignored) {}
+            // 登录拿到服务器地址后，后台检查一次 Web 界面包更新（有 6 小时节流）
+            try {
+                EtWebUpdater.checkInBackground(getContext(), false);
+            } catch (Exception ignored) {}
         }
 
         JSObject ret = new JSObject();
         ret.put("ok", true);
         call.resolve(ret);
+    }
+
+    /** Web 界面 JS 成功启动后的心跳：确认当前热更新包可用，取消启动看门狗回退 */
+    @PluginMethod
+    public void webUiReady(PluginCall call) {
+        EtWebBundle.markBootReady(getContext());
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void webUpdateStatus(PluginCall call) {
+        Context c = getContext();
+        JSObject ret = new JSObject();
+        ret.put("activeVersion", EtWebBundle.activeVersion(c));
+        ret.put("bootPending", EtWebBundle.bootPending(c));
+        ret.put("lastCheck", EtWebBundle.lastCheck(c));
+        ret.put("lastResult", EtWebBundle.lastResult(c));
+        ret.put("lastError", EtWebBundle.lastError(c));
+        call.resolve(ret);
+    }
+
+    /** 设置页「检查更新」按钮：立即检查并下载新界面包（下载完成后下次打开 App 生效） */
+    @PluginMethod
+    public void checkWebUpdate(PluginCall call) {
+        final Context ctx = getContext().getApplicationContext();
+        new Thread(
+            () -> {
+                try {
+                    boolean updated = EtWebUpdater.checkNow(ctx);
+                    JSObject ret = new JSObject();
+                    ret.put("updated", updated);
+                    ret.put("activeVersion", EtWebBundle.activeVersion(ctx));
+                    ret.put("lastResult", EtWebBundle.lastResult(ctx));
+                    call.resolve(ret);
+                } catch (Exception e) {
+                    call.reject(EtWebUpdater.messageOf(e));
+                }
+            },
+            "etoe-web-check-manual"
+        ).start();
     }
 
     @PluginMethod
