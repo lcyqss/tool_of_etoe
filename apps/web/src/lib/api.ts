@@ -437,6 +437,8 @@ export const api = {
     }),
   deleteTask: (id: number) => request<{ ok: true }>(`/tasks/${id}`, { method: "DELETE" }),
   restoreTask: (id: number) => request<{ ok: true }>(`/tasks/${id}/restore`, { method: "POST", body: "{}" }),
+  pauseTask: (id: number) => request<{ ok: true }>(`/tasks/${id}/pause`, { method: "POST", body: "{}" }),
+  resumeTask: (id: number) => request<{ ok: true }>(`/tasks/${id}/resume`, { method: "POST", body: "{}" }),
 
   instances: () => request<{ today: string; planVersion: number; items: ApiInstance[] }>("/instances"),
 

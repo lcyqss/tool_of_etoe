@@ -22,6 +22,7 @@ export function TaskRow({
   compact,
   selected,
   action,
+  onMore,
 }: {
   row: Row;
   onOpen: () => void;
@@ -29,6 +30,8 @@ export function TaskRow({
   selected?: boolean;
   /** 可选的轻盈行内操作（例如即将到来视图的改期/跳过） */
   action?: ReactNode;
+  /** 点击行尾「⋯」：打开仅改这一次的实例编辑；不传则等同 onOpen */
+  onMore?: () => void;
 }) {
   const { toggle, today, mute } = useStore();
   const { inst, task, project } = row;
@@ -125,7 +128,7 @@ export function TaskRow({
             <Bell size={14} className="bell" />
           </button>
         )}
-        <button className="icon-btn" onClick={onOpen} aria-label="更多">
+        <button className="icon-btn" onClick={onMore ?? onOpen} aria-label="仅改这一次" title="仅改这一次 / 更多">
           <Dots size={16} />
         </button>
       </div>

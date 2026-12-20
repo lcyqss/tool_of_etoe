@@ -4,6 +4,7 @@ import { StoreProvider, emptyTask, useStore } from "./store";
 import type { Instance, Project, Row, Task } from "./types";
 import { TaskRow } from "./components/TaskRow";
 import { TaskDrawer } from "./components/TaskDrawer";
+import { InstanceDialog } from "./components/InstanceDialog";
 import { QuickAdd } from "./components/QuickAdd";
 import { NotifyPreview } from "./components/NotifyPreview";
 import { Toast } from "./components/Toast";
@@ -50,6 +51,7 @@ function Shell() {
   const { state, rows } = useStore();
   const [view, setView] = useState<View>({ kind: "today" });
   const [editing, setEditing] = useState<Task | null>(null);
+  const [editingInst, setEditingInst] = useState<Row | null>(null);
   const [quick, setQuick] = useState(false);
   const [notifyOpen, setNotifyOpen] = useState(false);
   const [phoneOpen, setPhoneOpen] = useState(false);
@@ -72,6 +74,10 @@ function Shell() {
     }
     if (quick) {
       setQuick(false);
+      return true;
+    }
+    if (editingInst) {
+      setEditingInst(null);
       return true;
     }
     if (editing) {
@@ -216,8 +222,12 @@ function Shell() {
         </header>
 
         <div className="content">
-          {view.kind === "today" && <TodayView onOpen={setEditing} query={query} />}
-          {view.kind === "upcoming" && <UpcomingView onOpen={setEditing} query={query} />}
+          {view.kind === "today" && (
+            <TodayView onOpen={setEditing} onOpenInstance={setEditingInst} query={query} />
+          )}
+          {view.kind === "upcoming" && (
+            <UpcomingView onOpen={setEditing} onOpenInstance={setEditingInst} query={query} />
+          )}
           {view.kind === "inbox" && (
             <TaskList
               tasks={state.tasks.filter((t) => t.status !== "archived" && t.projectId === null)}
@@ -250,6 +260,7 @@ function Shell() {
       </main>
 
       {editing && <TaskDrawer task={editing} onClose={() => setEditing(null)} />}
+      {editingInst && <InstanceDialog row={editingInst} onClose={() => setEditingInst(null)} />}
       {projectDialog && (
         <ProjectDialog
           project={projectDialog === "new" ? null : projectDialog}
@@ -430,10 +441,12 @@ function Sidebar({
 /** 绕过 hook 规则的小工具：Sidebar 里表单提交时调用 */
 function TodayView({
   onOpen,
+  onOpenInstance,
   query,
   compact,
 }: {
   onOpen: (t: Task) => void;
+  onOpenInstance?: (r: Row) => void;
   query: string;
   compact?: boolean;
 }) {
@@ -483,6 +496,7 @@ function TodayView({
       row={r}
       selected={selecting ? selected.has(r.inst.id) : undefined}
       onOpen={() => (selecting ? toggleSel(r.inst.id) : onOpen(r.task))}
+      onMore={onOpenInstance ? () => onOpenInstance(r) : undefined}
     />
   );
 
@@ -510,11 +524,23 @@ function TodayView({
         <div className="pt-list">
           {overdue.length > 0 && <div className="pt-label warn">逾期</div>}
           {overdue.map((r) => (
-            <TaskRow key={r.inst.id} row={r} onOpen={() => onOpen(r.task)} compact />
+            <TaskRow
+              key={r.inst.id}
+              row={r}
+              onOpen={() => onOpen(r.task)}
+              onMore={onOpenInstance ? () => onOpenInstance(r) : undefined}
+              compact
+            />
           ))}
           {pending.length > 0 && <div className="pt-label">今天</div>}
           {pending.map((r) => (
-            <TaskRow key={r.inst.id} row={r} onOpen={() => onOpen(r.task)} compact />
+            <TaskRow
+              key={r.inst.id}
+              row={r}
+              onOpen={() => onOpen(r.task)}
+              onMore={onOpenInstance ? () => onOpenInstance(r) : undefined}
+              compact
+            />
           ))}
           {overdue.length + pending.length === 0 && <div className="empty sm">今天空着</div>}
         </div>
@@ -616,7 +642,15 @@ function TodayView({
 }
 
 /** 接下来 7 天：把未来一周（明天 ~ 今天+7）的待办按天摆出来，方便提前安排 */
-function UpcomingView({ onOpen, query }: { onOpen: (t: Task) => void; query: string }) {
+function UpcomingView({
+  onOpen,
+  onOpenInstance,
+  query,
+}: {
+  onOpen: (t: Task) => void;
+  onOpenInstance: (r: Row) => void;
+  query: string;
+}) {
   const { rows, today, reschedule, skip } = useStore();
   const tomorrow = addDays(today, 1);
   const q = query.trim().toLowerCase();
@@ -670,6 +704,7 @@ function UpcomingView({ onOpen, query }: { onOpen: (t: Task) => void; query: str
                 key={r.inst.id}
                 row={r}
                 onOpen={() => onOpen(r.task)}
+                onMore={() => onOpenInstance(r)}
                 action={
                   <span className="inline upcoming-actions">
                     {date !== tomorrow && (

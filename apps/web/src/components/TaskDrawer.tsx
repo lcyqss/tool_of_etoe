@@ -13,6 +13,8 @@ const REMIND_OPTIONS = [
   { value: -5, label: "提前 5 分" },
   { value: -10, label: "提前 10 分" },
   { value: -30, label: "提前 30 分" },
+  { value: -60, label: "提前 1 小时" },
+  { value: -120, label: "提前 2 小时" },
 ];
 
 function initRepeat(r: Repeat): { type: RepeatType; interval: number; days: number[]; day: number } {
@@ -25,8 +27,10 @@ function initRepeat(r: Repeat): { type: RepeatType; interval: number; days: numb
 }
 
 export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void }) {
-  const { state, saveTask, archiveTask, today, syncMinutes } = useStore();
+  const { state, saveTask, archiveTask, today, syncMinutes, setTaskPaused } = useStore();
   const isEdit = state.tasks.some((t) => t.id === task.id);
+  const [pauseBusy, setPauseBusy] = useState(false);
+  const [customMin, setCustomMin] = useState("");
 
   const init = initRepeat(task.repeat);
   const [title, setTitle] = useState(task.title);
@@ -135,6 +139,38 @@ export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void 
     if (!tagText.trim()) return;
     addTagValue(tagText);
     setTagText("");
+  }
+
+  function toggleOffset(value: number) {
+    setOffsets((cur) => {
+      if (cur.includes(value)) return cur.filter((x) => x !== value);
+      if (cur.length >= 5) return cur;
+      return [...cur, value].sort((a, b) => a - b);
+    });
+  }
+
+  function addCustomOffset() {
+    const n = Number(customMin);
+    if (!Number.isInteger(n) || n < 1 || n > 1440) return;
+    const value = -n;
+    setOffsets((cur) => {
+      if (cur.includes(value) || cur.length >= 5) return cur;
+      return [...cur, value].sort((a, b) => a - b);
+    });
+    setCustomMin("");
+  }
+
+  async function togglePause() {
+    if (pauseBusy) return;
+    setPauseBusy(true);
+    try {
+      await setTaskPaused(task.id, task.status !== "paused");
+      onClose();
+    } catch {
+      /* 错误已 toast */
+    } finally {
+      setPauseBusy(false);
+    }
   }
 
   function addCheckItem() {
@@ -350,15 +386,39 @@ export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void 
                 <button
                   key={o.value}
                   className={`chip${offsets.includes(o.value) ? " on" : ""}`}
-                  onClick={() =>
-                    setOffsets((cur) =>
-                      cur.includes(o.value) ? cur.filter((x) => x !== o.value) : [...cur, o.value].sort((a, b) => a - b),
-                    )
-                  }
+                  disabled={!offsets.includes(o.value) && offsets.length >= 5}
+                  onClick={() => toggleOffset(o.value)}
                 >
                   {o.label}
                 </button>
               ))}
+            </div>
+            <div className="inline mt8">
+              <input
+                className="control"
+                style={{ width: 120 }}
+                type="number"
+                min={1}
+                max={1440}
+                placeholder="自定义提前分钟"
+                value={customMin}
+                onChange={(e) => setCustomMin(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    addCustomOffset();
+                  }
+                }}
+              />
+              <button
+                type="button"
+                className="ghost sm"
+                disabled={!customMin || offsets.length >= 5}
+                onClick={addCustomOffset}
+              >
+                添加提前量
+              </button>
+              <span className="hint">最多 5 档</span>
             </div>
             {offsets.length > 0 && (
               <div className="inline mt8">
@@ -534,8 +594,14 @@ export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void 
           <div className="next-preview">
             下次
             <strong>{preview}</strong>
+            {task.status === "paused" && <span className="badge">已暂停</span>}
           </div>
           <div className="foot-actions">
+            {isEdit && task.status !== "archived" && (
+              <button className="ghost" disabled={pauseBusy} onClick={() => void togglePause()}>
+                {task.status === "paused" ? "恢复任务" : "暂停"}
+              </button>
+            )}
             {isEdit && (
               <button className={`ghost danger${confirmDel ? " armed" : ""}`} onClick={remove}>
                 <Trash size={14} />

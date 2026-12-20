@@ -59,7 +59,13 @@ export function repeatLabel(repeat: Repeat): string {
 export function remindLabel(offsets: number[]): string {
   if (!offsets.length) return "不提醒";
   const sorted = [...offsets].sort((a, b) => a - b);
-  return sorted.map((o) => (o === 0 ? "到点" : `提前 ${-o} 分`)).join(" + ");
+  const fmt = (o: number) => {
+    if (o === 0) return "到点";
+    if (o > 0) return `延后 ${o} 分`;
+    const m = -o;
+    return m % 60 === 0 ? `提前 ${m / 60} 小时` : `提前 ${m} 分`;
+  };
+  return sorted.map(fmt).join(" + ");
 }
 
 export function dueAtFor(task: Task, date: string): string {

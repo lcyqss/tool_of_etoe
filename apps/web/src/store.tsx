@@ -73,8 +73,10 @@ interface StoreValue {
   skip: (id: number) => void;
   snooze: (id: number, minutes: number) => void;
   postpone: (id: number) => void;
-  /** 把某条实例改期到指定日期（YYYY-MM-DD） */
-  reschedule: (id: number, dueDate: string) => void;
+  /** 把某条实例改期到指定日期（YYYY-MM-DD）；传 dueAt 则同时改时刻（只改这一次） */
+  reschedule: (id: number, dueDate: string, dueAt?: string) => void;
+  /** 暂停 / 恢复任务模板（循环任务常用） */
+  setTaskPaused: (id: number, paused: boolean) => Promise<void>;
   /** 批量：一次处理多条 */
   bulkAction: (ids: number[], action: "done" | "skip" | "postpone") => void;
   /** 实例级「今天不再提醒」 */
@@ -443,9 +445,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   );
 
   const reschedule = useCallback(
-    (id: number, dueDate: string) => {
+    (id: number, dueDate: string, dueAt?: string) => {
       api
-        .patchInstance(id, { dueDate })
+        .patchInstance(id, dueAt ? { dueDate, dueAt } : { dueDate })
         .then(() => {
           notify("已改期");
           return reload();
@@ -453,6 +455,21 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         .catch((err: Error) => notify(err.message));
     },
     [notify, reload],
+  );
+
+  const setTaskPaused = useCallback(
+    async (id: number, paused: boolean) => {
+      try {
+        if (paused) await api.pauseTask(id);
+        else await api.resumeTask(id);
+        await loadAll();
+        notify(paused ? "已暂停任务，期间不再生成与提醒" : "已恢复任务");
+      } catch (err) {
+        notify(err instanceof Error ? err.message : "操作失败");
+        throw err;
+      }
+    },
+    [loadAll, notify],
   );
 
   const abandon = useCallback(
@@ -624,6 +641,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     snooze,
     postpone,
     reschedule,
+    setTaskPaused,
     abandon,
     saveTask,
     archiveTask,
