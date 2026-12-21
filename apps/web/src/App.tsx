@@ -9,7 +9,7 @@ import { CommandPalette } from "./components/CommandPalette";
 import { QuickAdd } from "./components/QuickAdd";
 import { NotifyPreview } from "./components/NotifyPreview";
 import { Toast } from "./components/Toast";
-import { Calendar, CalendarDays, Chart, Chevron, Clock, Filter, Gear, History as HistoryIcon, Inbox, Menu, Plus, Search, Target, Trash, Users, Zap } from "./components/Icons";
+import { Bookmark, Calendar, CalendarDays, Chart, Chevron, Clock, Filter, Gear, History as HistoryIcon, Inbox, Menu, Plus, Search, Target, Trash, Users, Zap } from "./components/Icons";
 import { Logo } from "./components/Logo";
 import { AuthScreen, BootScreen, ErrorScreen } from "./components/Auth";
 import { NativePanel } from "./components/NativePanel";
@@ -27,6 +27,8 @@ import { TrashView } from "./components/TrashView";
 import { ProjectDialog } from "./components/ProjectDialog";
 import { SavedViewDialog, SavedViewPage } from "./components/SavedViews";
 import { DailyRitual, RitualBanner } from "./components/DailyRitual";
+import { TaskTemplatePicker } from "./components/TaskTemplates";
+import { ExternalCalendarPanel } from "./components/ExternalCalendarPanel";
 import { isNative } from "./native";
 import { bucketToday, nextOccurrence, remindLabel, repeatLabel } from "./lib/recurrence";
 import { api, getBase, instanceFromApi } from "./lib/api";
@@ -102,6 +104,7 @@ function Shell() {
   const [projectDialog, setProjectDialog] = useState<Project | "new" | null>(null);
   const [viewDialog, setViewDialog] = useState<SavedView | "new" | null>(null);
   const [ritual, setRitual] = useState<{ tab: "plan" | "shutdown" } | null>(null);
+  const [templatesOpen, setTemplatesOpen] = useState(false);
 
   // 手机端「更多」面板：切换视图后自动收起
   useEffect(() => {
@@ -127,6 +130,10 @@ function Shell() {
     }
     if (ritual) {
       setRitual(null);
+      return true;
+    }
+    if (templatesOpen) {
+      setTemplatesOpen(false);
       return true;
     }
     if (quick) {
@@ -185,6 +192,7 @@ function Shell() {
         setNotifyOpen(false);
         setPaletteOpen(false);
         setRitual(null);
+        setTemplatesOpen(false);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -285,6 +293,15 @@ function Shell() {
             >
               <Target size={15} />
               <span>每日规划</span>
+            </button>
+            <button
+              className="ghost template-btn"
+              onClick={() => setTemplatesOpen(true)}
+              title="从模板新建任务"
+              aria-label="从模板新建"
+            >
+              <Bookmark size={15} />
+              <span>模板</span>
             </button>
             <button
               className="ghost new-task-btn"
@@ -431,6 +448,10 @@ function Shell() {
           view={view}
           setView={navigate}
           onClose={() => setMoreOpen(false)}
+          onOpenTemplates={() => {
+            setMoreOpen(false);
+            setTemplatesOpen(true);
+          }}
           onNewView={() => {
             setMoreOpen(false);
             setViewDialog("new");
@@ -495,6 +516,7 @@ function Shell() {
         />
       )}
       {ritual && <DailyRitual initialTab={ritual.tab} onClose={() => setRitual(null)} />}
+      {templatesOpen && <TaskTemplatePicker onClose={() => setTemplatesOpen(false)} />}
       {quick && <QuickAdd onClose={() => setQuick(false)} initial={quickSeed} />}
       {notifyOpen && <NotifyPreview onClose={() => setNotifyOpen(false)} />}
       {phoneOpen && (
@@ -869,6 +891,7 @@ function MoreSheet({
   view,
   setView,
   onClose,
+  onOpenTemplates,
   onNewView,
   onNewProject,
   onEditProject,
@@ -876,6 +899,7 @@ function MoreSheet({
   view: View;
   setView: (v: View) => void;
   onClose: () => void;
+  onOpenTemplates: () => void;
   onNewView: () => void;
   onNewProject: () => void;
   onEditProject: (p: Project) => void;
@@ -905,6 +929,10 @@ function MoreSheet({
           >
             <Target size={18} />
             <span>目标</span>
+          </button>
+          <button className="more-item" onClick={onOpenTemplates}>
+            <Bookmark size={18} />
+            <span>模板新建</span>
           </button>
           <button
             className={`more-item${view.kind === "trash" ? " on" : ""}`}
@@ -1522,6 +1550,7 @@ function InboxView({ onOpen }: { onOpen: (t: Task) => void }) {
       priority: parsed.priority,
       tags: parsed.tags.slice(0, 5),
       checklist: [],
+      subtasks: [],
       repeat: parsed.repeat ?? { kind: "once" },
       startDate: parsed.date ?? today,
       dueDate: null,
@@ -2876,6 +2905,7 @@ function SettingsView() {
           <TokenPanel />
           <WebhookPanel />
           <CalendarSubscriptionPanel />
+          <ExternalCalendarPanel />
         </>
       )}
 
@@ -3038,7 +3068,7 @@ function ImportDialog({ file, onClose }: { file: unknown; onClose: () => void })
     try {
       const r = await api.importData(mode, mode === "replace" ? typed.trim() : "", file);
       notify(
-        `${mode === "merge" ? "已合并" : "已导入"} ${r.imported.projects} 个项目、${r.imported.tasks} 个任务、${r.imported.instances} 条记录${r.imported.inbox ? `、${r.imported.inbox} 条速记` : ""}${r.imported.goals ? `、${r.imported.goals} 个目标` : ""}${r.imported.focusSessions ? `、${r.imported.focusSessions} 条专注记录` : ""}${r.imported.timeBlocks ? `、${r.imported.timeBlocks} 个时间块` : ""}${r.imported.savedViews ? `、${r.imported.savedViews} 个保存视图` : ""}${r.imported.dailyPlans ? `、${r.imported.dailyPlans} 条每日规划` : ""}`,
+        `${mode === "merge" ? "已合并" : "已导入"} ${r.imported.projects} 个项目、${r.imported.tasks} 个任务、${r.imported.instances} 条记录${r.imported.inbox ? `、${r.imported.inbox} 条速记` : ""}${r.imported.goals ? `、${r.imported.goals} 个目标` : ""}${r.imported.focusSessions ? `、${r.imported.focusSessions} 条专注记录` : ""}${r.imported.timeBlocks ? `、${r.imported.timeBlocks} 个时间块` : ""}${r.imported.savedViews ? `、${r.imported.savedViews} 个保存视图` : ""}${r.imported.dailyPlans ? `、${r.imported.dailyPlans} 条每日规划` : ""}${r.imported.taskTemplates ? `、${r.imported.taskTemplates} 个模板` : ""}`,
       );
       await reload();
       onClose();

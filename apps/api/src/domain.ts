@@ -188,6 +188,69 @@ export function estimateMinutesField(v: unknown, field = "estimateMinutes"): num
   return n;
 }
 
+/** 子任务：最多 30 项，每项 1–80 字；空标题忽略 */
+export function subtasksField(v: unknown, field = "subtasks"): { title: string; done: boolean }[] {
+  if (!Array.isArray(v)) throw bad("子任务格式不对", field);
+  if (v.length > 30) throw bad("子任务最多 30 项", field);
+  const out: { title: string; done: boolean }[] = [];
+  for (const item of v) {
+    if (!isPlainObject(item)) throw bad("子任务格式不对", field);
+    if (typeof item.title !== "string") throw bad("子任务内容必须是文字", field);
+    const title = item.title.trim();
+    if (!title) continue;
+    if (title.length > 80) throw bad("每个子任务最多 80 个字", field);
+    out.push({ title, done: item.done === true });
+  }
+  return out;
+}
+
+export function subtasksForTask(taskId: number): { id: number; title: string; done: boolean }[] {
+  const rows = db
+    .prepare("SELECT id, title, done FROM task_subtask WHERE task_id = ? ORDER BY sort, id")
+    .all(taskId) as unknown as { id: number; title: string; done: number }[];
+  return rows.map((r) => ({ id: r.id, title: r.title, done: r.done === 1 }));
+}
+
+export function taskTemplateOut(t: Record<string, unknown>) {
+  let data: Record<string, unknown> = {};
+  try {
+    const parsed = JSON.parse(String(t.data ?? "{}"));
+    if (isPlainObject(parsed)) data = parsed;
+  } catch {
+    data = {};
+  }
+  return {
+    id: t.id as number,
+    name: t.name as string,
+    data,
+    createdAt: t.created_at as string,
+    updatedAt: t.updated_at as string,
+  };
+}
+
+export function externalCalendarOut(c: Record<string, unknown>) {
+  let eventCount = 0;
+  try {
+    const parsed = JSON.parse(String(c.events ?? "[]"));
+    if (Array.isArray(parsed)) eventCount = parsed.length;
+  } catch {
+    eventCount = 0;
+  }
+  return {
+    id: c.id as number,
+    name: c.name as string,
+    url: c.url as string,
+    color: c.color as string,
+    enabled: c.enabled === 1 || c.enabled === true,
+    eventCount,
+    lastFetchedAt: (c.last_fetched_at as string | null) ?? null,
+    lastStatus: (c.last_status as number | null) ?? null,
+    lastError: (c.last_error as string | null) ?? null,
+    createdAt: c.created_at as string,
+    updatedAt: c.updated_at as string,
+  };
+}
+
 /** 截止日期：可选 YYYY-MM-DD；null / 空字符串表示不设置 */
 export function optionalDateField(v: unknown, field: string): string | null {
   if (v === undefined || v === null || v === "") return null;
@@ -546,6 +609,7 @@ export function taskOut(t: TaskRow) {
     remindOffsets: JSON.parse(t.remind_offsets) as number[],
     remindMax: t.remind_max,
     estimateMinutes: t.estimate_minutes ?? null,
+    subtasks: subtasksForTask(t.id),
     status: t.status,
     version: t.version,
     effectiveFrom: t.effective_from,

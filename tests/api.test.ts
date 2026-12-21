@@ -140,6 +140,7 @@ before(async () => {
       // 测试里把 Webhook 重试退避与 worker 间隔缩短到毫秒级
       ETOE_WEBHOOK_RETRY_BASE_MS: "20",
       ETOE_WEBHOOK_WORKER_MS: "30",
+      ETOE_CALENDAR_ALLOW_PRIVATE: "1",
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -1990,7 +1991,7 @@ test("JSON 导入恢复：覆盖当前账号数据并校验确认文字", async 
   assert.equal(block.status, 201, block.text);
   const exported = await u.get("/export.json");
   assert.equal(exported.status, 200);
-  assert.equal(exported.data.schemaVersion, 4);
+  assert.equal(exported.data.schemaVersion, 5);
   assert.equal(exported.data.inbox.length, 1);
   assert.equal(exported.data.goals.length, 1);
   assert.equal(exported.data.focusSessions.length, 1);
@@ -2919,7 +2920,7 @@ test("计划日期与截止日期分离、保存的筛选视图与移动端底�
   assert.equal((await alice.delete(`/saved-views/${aliceViewRes.data.id}`)).status, 200);
 
   const exp = await admin.get("/export.json");
-  assert.equal(exp.data.schemaVersion, 4);
+  assert.equal(exp.data.schemaVersion, 5);
   assert.equal(exp.data.tasks.find((t: any) => t.id === dueTask.id).dueDate, "2031-04-08");
   assert.ok(exp.data.savedViews.some((v: any) => v.id === view.id));
 
@@ -3137,7 +3138,7 @@ test("每日规划与日终收尾：重点任务校验、关闭重开、按任�
 
   // 导出包含每日规划；合并导入按旧任务 ID 映射重点并跳过已有日期
   const exp = await admin.get("/export.json");
-  assert.equal(exp.data.schemaVersion, 4);
+  assert.equal(exp.data.schemaVersion, 5);
   assert.ok(exp.data.dailyPlans.some((p: any) => p.date === planDate));
   const imp = await admin.post("/import", {
     mode: "merge",
@@ -3178,4 +3179,361 @@ test("每日规划与日终收尾：重点任务校验、关闭重开、按任�
   assert.ok(importedPlan.data.plan.shutdownAt);
   assert.deepEqual(importedPlan.data.plan.focusTaskIds, [importedTask.id]);
   assert.notEqual((await admin.get(`/daily-plans/${planDate}`)).data.plan.planNote, "重复日期应跳过");
+});
+
+test("子任务、任务复制与模板：保存、复制重置、模板创建/使用/改名/删除与导出导入", async () => {
+  const proj = await admin.post("/projects", { name: "模板项目", color: "#225588" });
+  assert.equal(proj.status, 201, proj.text);
+  const task = await createTask(admin, {
+    title: "模板源任务",
+    startDate: "2031-08-01",
+    dueDate: "2031-08-03",
+    dueTime: "09:30",
+    projectId: proj.data.id,
+    priority: 2,
+    tags: ["模板"],
+    checklist: [{ text: "检查项", done: true }],
+    subtasks: [
+      { title: "子任务一", done: true },
+      { title: "子任务二", done: false },
+    ],
+    estimateMinutes: 45,
+  });
+  assert.equal(task.subtasks.length, 2);
+  assert.equal(task.subtasks[0].title, "子任务一");
+  assert.equal(task.subtasks[0].done, true);
+  assert.equal(task.subtasks[1].done, false);
+
+  // 单独 PATCH 子任务也会递增版本并替换整组
+  const patched = await admin.patch(`/tasks/${task.id}`, {
+    subtasks: [{ title: "新的子任务", done: false }],
+  });
+  assert.equal(patched.status, 200, patched.text);
+  assert.equal(patched.data.version, task.version + 1);
+  assert.deepEqual(
+    patched.data.subtasks.map((s: any) => ({ title: s.title, done: s.done })),
+    [{ title: "新的子任务", done: false }],
+  );
+  for (const bad of [
+    { subtasks: "bad" },
+    { subtasks: Array.from({ length: 31 }, (_, i) => ({ title: `s${i}`, done: false })) },
+    { subtasks: [{ title: "x".repeat(81), done: false }] },
+  ]) {
+    assert.equal((await admin.patch(`/tasks/${task.id}`, bad)).status, 400, JSON.stringify(bad));
+  }
+
+  // 复制任务：标题加（副本）、字段/项目/子任务复制且子任务与清单勾选重置
+  const duplicated = await admin.post(`/tasks/${task.id}/duplicate`, {});
+  assert.equal(duplicated.status, 201, duplicated.text);
+  assert.equal(duplicated.data.title, "模板源任务（副本）");
+  assert.equal(duplicated.data.projectId, proj.data.id);
+  assert.equal(duplicated.data.dueTime, "09:30");
+  assert.equal(duplicated.data.estimateMinutes, 45);
+  assert.deepEqual(duplicated.data.tags, ["模板"]);
+  assert.equal(duplicated.data.checklist[0].done, false);
+  assert.deepEqual(
+    duplicated.data.subtasks.map((s: any) => ({ title: s.title, done: s.done })),
+    [{ title: "新的子任务", done: false }],
+  );
+  assert.equal(typeof duplicated.data.generated, "number");
+
+  // 从任务保存模板：重名冲突、列表与 bootstrap
+  const fromTask = await admin.post(`/tasks/${task.id}/template`, { name: "周报模板" });
+  assert.equal(fromTask.status, 201, fromTask.text);
+  assert.equal(fromTask.data.name, "周报模板");
+  assert.equal(fromTask.data.data.title, "模板源任务");
+  assert.equal(fromTask.data.data.projectId, proj.data.id);
+  assert.equal(fromTask.data.data.estimateMinutes, 45);
+  assert.deepEqual(fromTask.data.data.subtasks, ["新的子任务"]);
+  assert.equal((await admin.post(`/tasks/${task.id}/template`, { name: "周报模板" })).status, 409);
+  const tplList = await admin.get("/task-templates");
+  assert.ok(tplList.data.items.some((t: any) => t.id === fromTask.data.id));
+  assert.ok((await bootstrap(admin)).taskTemplates.some((t: any) => t.id === fromTask.data.id));
+
+  // 使用模板创建任务（可指定 startDate），子任务/清单恢复为未完成
+  const used = await admin.post(`/task-templates/${fromTask.data.id}/use`, {
+    startDate: "2031-09-01",
+  });
+  assert.equal(used.status, 201, used.text);
+  assert.equal(used.data.title, "模板源任务");
+  assert.equal(used.data.startDate, "2031-09-01");
+  assert.equal(used.data.dueDate, null);
+  assert.equal(used.data.projectId, proj.data.id);
+  assert.equal(used.data.estimateMinutes, 45);
+  assert.equal(used.data.checklist[0].done, false);
+  assert.deepEqual(
+    used.data.subtasks.map((s: any) => ({ title: s.title, done: s.done })),
+    [{ title: "新的子任务", done: false }],
+  );
+  assert.equal(typeof used.data.generated, "number");
+
+  // 通用新建模板、PATCH 改名、克隆冲突与删除
+  const customTpl = await admin.post("/task-templates", {
+    name: "每周复盘",
+    title: "写复盘",
+    kind: "recurring",
+    rrule: { type: "weekly", days: [1] },
+    dueTime: "20:00",
+    tags: ["复盘"],
+    checklist: [{ text: "回顾", done: true }],
+    subtasks: [{ title: "整理记录", done: true }],
+  });
+  assert.equal(customTpl.status, 201, customTpl.text);
+  assert.equal(customTpl.data.data.kind, "recurring");
+  assert.equal(customTpl.data.data.rrule.type, "weekly");
+  assert.equal(customTpl.data.data.checklist[0].done, false);
+  assert.deepEqual(customTpl.data.data.subtasks, ["整理记录"]);
+  const renamed = await admin.patch(`/task-templates/${customTpl.data.id}`, { name: "每周复盘-改" });
+  assert.equal(renamed.status, 200, renamed.text);
+  assert.equal(renamed.data.name, "每周复盘-改");
+  assert.equal((await admin.patch(`/task-templates/${customTpl.data.id}`, { name: "周报模板" })).status, 409);
+  assert.equal((await admin.delete(`/task-templates/${customTpl.data.id}`)).status, 200);
+  assert.equal((await admin.post(`/task-templates/${customTpl.data.id}/use`, {})).status, 404);
+
+  // 导出含子任务与模板；合并导入映射项目并导入子任务/模板
+  const exp = await admin.get("/export.json");
+  assert.equal(exp.data.schemaVersion, 5);
+  const exTask = exp.data.tasks.find((t: any) => t.id === task.id);
+  assert.equal(exTask.subtasks.length, 1);
+  assert.ok(exp.data.taskTemplates.some((t: any) => t.id === fromTask.data.id));
+  const imp = await admin.post("/import", {
+    mode: "merge",
+    confirm: "",
+    data: {
+      projects: [{ id: 7001, name: "导入模板项目", color: "#445566" }],
+      tasks: [
+        {
+          id: 992001,
+          title: "导入子任务任务",
+          startDate: "2031-09-02",
+          kind: "once",
+          projectId: 7001,
+          subtasks: [{ title: "导入子任务", done: true }],
+        },
+      ],
+      instances: [],
+      taskTemplates: [
+        {
+          name: "导入模板",
+          data: {
+            title: "导入模板任务",
+            projectId: 7001,
+            tags: ["导入"],
+            subtasks: [{ title: "模板子步骤", done: true }],
+            estimateMinutes: 30,
+          },
+        },
+      ],
+    },
+  });
+  assert.equal(imp.status, 200, imp.text);
+  assert.equal(imp.data.imported.taskTemplates, 1);
+  const importedTask = (await admin.get("/tasks?status=active")).data.find(
+    (t: any) => t.title === "导入子任务任务",
+  );
+  assert.ok(importedTask);
+  assert.deepEqual(
+    importedTask.subtasks.map((s: any) => ({ title: s.title, done: s.done })),
+    [{ title: "导入子任务", done: true }],
+  );
+  const tplsAfter = (await admin.get("/task-templates")).data.items;
+  const importedTpl = tplsAfter.find((t: any) => t.name === "导入模板");
+  assert.ok(importedTpl);
+  assert.equal(importedTpl.data.projectId, imp.data.imported.projects ? importedTpl.data.projectId : null);
+  assert.ok(importedTpl.data.projectId > 0);
+  assert.deepEqual(importedTpl.data.subtasks, ["模板子步骤"]);
+  assert.equal(importedTpl.data.estimateMinutes, 30);
+});
+
+test("外部 ICS 日历聚合：SSRF 校验、抓取解析、时区/循环展开、刷新失败保留缓存与权限隔离", async () => {
+  const { isPrivateIp } = await import("../apps/api/src/externalCalendar.ts");
+  assert.equal(isPrivateIp("127.0.0.1"), true);
+  assert.equal(isPrivateIp("10.1.2.3"), true);
+  assert.equal(isPrivateIp("192.168.1.10"), true);
+  assert.equal(isPrivateIp("8.8.8.8"), false);
+
+  const feedState = {
+    fail: false,
+    badContent: false,
+    ics: [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "BEGIN:VEVENT",
+      "UID:single-1",
+      "DTSTART:20310701T100000Z",
+      "DTEND:20310701T113000Z",
+      "SUMMARY:外部单次会议",
+      "LOCATION:会议室 A",
+      "END:VEVENT",
+      "BEGIN:VEVENT",
+      "UID:allday-1",
+      "DTSTART;VALUE=DATE:20310702",
+      "DTEND;VALUE=DATE:20310703",
+      "SUMMARY:外部全天活动",
+      "END:VEVENT",
+      "BEGIN:VEVENT",
+      "UID:recur-1",
+      "DTSTART:20310701T090000Z",
+      "DURATION:PT1H",
+      "RRULE:FREQ=DAILY;INTERVAL=2;COUNT=4",
+      "EXDATE:20310703T090000Z",
+      "SUMMARY:隔天站会",
+      "END:VEVENT",
+      "BEGIN:VEVENT",
+      "UID:tz-1",
+      "DTSTART;TZID=Asia/Shanghai:20310704T100000",
+      "DTEND;TZID=Asia/Shanghai:20310704T110000",
+      "SUMMARY:上海时区日程",
+      "END:VEVENT",
+      "BEGIN:VEVENT",
+      "UID:multi-1",
+      "DTSTART;VALUE=DATE:20310710",
+      "DTEND;VALUE=DATE:20310712",
+      "SUMMARY:多日全天",
+      "END:VEVENT",
+      "BEGIN:VEVENT",
+      "UID:cancel-1",
+      "DTSTART:20310706T100000Z",
+      "DTEND:20310706T110000Z",
+      "SUMMARY:已取消日程",
+      "STATUS:CANCELLED",
+      "END:VEVENT",
+      "END:VCALENDAR",
+    ].join("\r\n"),
+  };
+  const feedServer = createServer((req, res) => {
+    if (feedState.fail) {
+      res.writeHead(500);
+      res.end("fail");
+      return;
+    }
+    if (feedState.badContent) {
+      res.writeHead(200, { "Content-Type": "text/html" });
+      res.end("<html>not ics</html>");
+      return;
+    }
+    res.writeHead(200, { "Content-Type": "text/calendar; charset=utf-8" });
+    res.end(feedState.ics);
+  });
+  await new Promise<void>((resolve) => feedServer.listen(0, "127.0.0.1", () => resolve()));
+  const feedPort = (feedServer.address() as net.AddressInfo).port;
+  const feedUrl = `http://127.0.0.1:${feedPort}/feed.ics`;
+  try {
+    const boot = await bootstrap(admin);
+    const tz = boot.user.timezone as string;
+    const localParts = (iso: string) => {
+      const parts = new Intl.DateTimeFormat("en-US", {
+        timeZone: tz,
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        hourCycle: "h23",
+      }).formatToParts(new Date(iso));
+      const val = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
+      return {
+        date: `${val("year")}-${val("month")}-${val("day")}`,
+        time: `${val("hour")}:${val("minute")}`,
+      };
+    };
+
+    assert.equal((await admin.post("/external-calendars", { name: "坏地址", url: "ftp://x/cal.ics" })).status, 400);
+    assert.equal((await admin.post("/external-calendars", { name: "坏颜色", url: feedUrl, color: "red" })).status, 400);
+    feedState.badContent = true;
+    const badContent = await admin.post("/external-calendars", { name: "非 ICS", url: feedUrl });
+    assert.equal(badContent.status, 422, badContent.text);
+    feedState.badContent = false;
+
+    const created = await admin.post("/external-calendars", {
+      name: "外部工作历",
+      url: feedUrl,
+      color: "#AA3366",
+    });
+    assert.equal(created.status, 201, created.text);
+    const cal = created.data;
+    assert.equal(cal.color, "#aa3366");
+    assert.equal(cal.enabled, true);
+    assert.equal(cal.lastStatus, 200);
+    assert.equal(cal.lastError, null);
+    assert.equal(cal.eventCount, 5);
+
+    const range = await admin.get("/calendar?from=2031-07-01&to=2031-07-12");
+    assert.equal(range.status, 200, range.text);
+    const evs = range.data.externalEvents as any[];
+    assert.ok(evs.length > 0);
+    const single = evs.find((e) => e.title === "外部单次会议");
+    assert.ok(single);
+    assert.equal(single.calendarName, "外部工作历");
+    assert.equal(single.color, "#aa3366");
+    const expSingleStart = localParts("2031-07-01T10:00:00.000Z");
+    const expSingleEnd = localParts("2031-07-01T11:30:00.000Z");
+    assert.equal(single.date, expSingleStart.date);
+    assert.equal(single.startTime, expSingleStart.time);
+    assert.equal(single.endTime, expSingleEnd.time);
+    assert.equal(single.location, "会议室 A");
+
+    const allDay = evs.filter((e) => e.title === "外部全天活动");
+    assert.equal(allDay.length, 1);
+    assert.equal(allDay[0].allDay, true);
+    assert.equal(allDay[0].date, "2031-07-02");
+
+    const recur = evs.filter((e) => e.title === "隔天站会");
+    assert.deepEqual(
+      recur.map((e) => e.date).sort(),
+      ["2031-07-01", "2031-07-05", "2031-07-07"],
+    );
+    assert.equal(recur.every((e) => e.allDay === false), true);
+
+    const tzEv = evs.find((e) => e.title === "上海时区日程");
+    assert.ok(tzEv);
+    const expTzStart = localParts(zonedToUtc("2031-07-04", "10:00", "Asia/Shanghai"));
+    const expTzEnd = localParts(zonedToUtc("2031-07-04", "11:00", "Asia/Shanghai"));
+    assert.equal(tzEv.date, expTzStart.date);
+    assert.equal(tzEv.startTime, expTzStart.time);
+    assert.equal(tzEv.endTime, expTzEnd.time);
+
+    const multi = evs.filter((e) => e.title === "多日全天");
+    assert.deepEqual(multi.map((e) => e.date).sort(), ["2031-07-10", "2031-07-11"]);
+    assert.equal(evs.some((e) => e.title === "已取消日程"), false);
+
+    // 修改名称/颜色/停用，日历聚合随之变化
+    const renamed = await admin.patch(`/external-calendars/${cal.id}`, {
+      name: "外部日历-改",
+      color: "#123456",
+    });
+    assert.equal(renamed.status, 200, renamed.text);
+    assert.equal(renamed.data.name, "外部日历-改");
+    const renamedRange = await admin.get("/calendar?from=2031-07-01&to=2031-07-01");
+    assert.ok(renamedRange.data.externalEvents.some((e: any) => e.calendarName === "外部日历-改"));
+    assert.equal((await admin.patch(`/external-calendars/${cal.id}`, { enabled: false })).status, 200);
+    const disabledRange = await admin.get("/calendar?from=2031-07-01&to=2031-07-12");
+    assert.equal(disabledRange.data.externalEvents.length, 0);
+    assert.equal((await admin.patch(`/external-calendars/${cal.id}`, { enabled: true })).status, 200);
+
+    // 刷新失败保留旧缓存并写 lastError；恢复后刷新成功
+    feedState.fail = true;
+    const failedRefresh = await admin.post(`/external-calendars/${cal.id}/refresh`, {});
+    assert.equal(failedRefresh.status, 200, failedRefresh.text);
+    assert.ok(failedRefresh.data.lastError);
+    const staleRange = await admin.get("/calendar?from=2031-07-01&to=2031-07-01");
+    assert.ok(staleRange.data.externalEvents.some((e: any) => e.title === "外部单次会议"));
+    feedState.fail = false;
+    feedState.ics = feedState.ics.replace("外部单次会议", "外部单次会议-更新");
+    const refreshed = await admin.post(`/external-calendars/${cal.id}/refresh`, {});
+    assert.equal(refreshed.data.lastError, null);
+    assert.equal(refreshed.data.lastStatus, 200);
+    const updatedRange = await admin.get("/calendar?from=2031-07-01&to=2031-07-01");
+    assert.ok(updatedRange.data.externalEvents.some((e: any) => e.title === "外部单次会议-更新"));
+
+    // 用户隔离
+    assert.equal((await alice.get("/external-calendars")).data.items.some((x: any) => x.id === cal.id), false);
+    assert.equal((await alice.patch(`/external-calendars/${cal.id}`, { name: "越权" })).status, 404);
+    assert.equal((await alice.post(`/external-calendars/${cal.id}/refresh`, {})).status, 404);
+    assert.equal((await alice.delete(`/external-calendars/${cal.id}`)).status, 404);
+    assert.equal((await admin.delete(`/external-calendars/${cal.id}`)).status, 200);
+    assert.equal((await admin.get("/external-calendars")).data.items.some((x: any) => x.id === cal.id), false);
+  } finally {
+    await new Promise<void>((resolve) => feedServer.close(() => resolve()));
+  }
 });

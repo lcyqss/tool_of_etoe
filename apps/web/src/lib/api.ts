@@ -1,4 +1,4 @@
-import type { DailyPlan, DailyPlanPatch, Goal, GoalInput, Instance, Project, Repeat, SavedView, SavedViewFilters, Settings, Task, TimeBlock, TimeBlockInput } from "../types";
+import type { DailyPlan, DailyPlanPatch, ExternalCalendar, ExternalEventSegment, Goal, GoalInput, Instance, Project, Repeat, SavedView, SavedViewFilters, Settings, Subtask, Task, TaskTemplate, TaskTemplateData, TimeBlock, TimeBlockInput } from "../types";
 
 export class ApiError extends Error {
   status: number;
@@ -396,6 +396,7 @@ export interface ApiTask {
   priority: 0 | 1 | 2;
   tags: string[];
   checklist: { text: string; done: boolean }[];
+  subtasks?: Subtask[];
   kind: "once" | "recurring";
   startDate: string;
   dueDate: string | null;
@@ -506,6 +507,7 @@ export function taskFromApi(t: ApiTask): Task {
     priority: t.priority,
     tags: t.tags ?? [],
     checklist: t.checklist ?? [],
+    subtasks: (t.subtasks ?? []).map((s) => ({ id: s.id, title: s.title, done: !!s.done })),
     repeat: toRepeat(t.rrule),
     startDate: t.startDate,
     dueDate: t.dueDate ?? null,
@@ -550,6 +552,7 @@ export interface TaskPayload {
   priority: number;
   tags: string[];
   checklist: { text: string; done: boolean }[];
+  subtasks: Subtask[];
   kind: "once" | "recurring";
   startDate: string;
   dueDate: string | null;
@@ -569,6 +572,7 @@ export function toPayload(task: Task): TaskPayload {
     priority: task.priority,
     tags: task.tags,
     checklist: task.checklist,
+    subtasks: (task.subtasks ?? []).map((s) => ({ id: s.id, title: s.title, done: s.done })),
     kind: task.repeat.kind === "once" ? "once" : "recurring",
     startDate: task.startDate,
     dueDate: task.dueDate ?? null,
@@ -602,8 +606,41 @@ export const api = {
       goals?: Goal[];
       savedViews?: SavedView[];
       dailyPlans?: DailyPlan[];
+      taskTemplates?: TaskTemplate[];
       trashCount?: number;
     }>("/bootstrap"),
+
+  taskTemplates: () => request<{ items: TaskTemplate[] }>("/task-templates"),
+  saveTaskTemplate: (taskId: number, name?: string) =>
+    request<TaskTemplate>(`/tasks/${taskId}/template`, {
+      method: "POST",
+      body: JSON.stringify(name ? { name } : {}),
+    }),
+  useTaskTemplate: (id: number, startDate?: string) =>
+    request<ApiTask & { generated: number }>(`/task-templates/${id}/use`, {
+      method: "POST",
+      body: JSON.stringify(startDate ? { startDate } : {}),
+    }),
+  renameTaskTemplate: (id: number, name: string) =>
+    request<TaskTemplate>(`/task-templates/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ name }),
+    }),
+  deleteTaskTemplate: (id: number) => request<{ ok: true }>(`/task-templates/${id}`, { method: "DELETE" }),
+  duplicateTask: (id: number) =>
+    request<ApiTask & { generated: number }>(`/tasks/${id}/duplicate`, { method: "POST", body: "{}" }),
+
+  externalCalendars: () => request<{ items: ExternalCalendar[] }>("/external-calendars"),
+  createExternalCalendar: (payload: { name: string; url: string; color?: string }) =>
+    request<ExternalCalendar>("/external-calendars", { method: "POST", body: JSON.stringify(payload) }),
+  updateExternalCalendar: (
+    id: number,
+    patch: { name?: string; url?: string; color?: string; enabled?: boolean },
+  ) => request<ExternalCalendar>(`/external-calendars/${id}`, { method: "PATCH", body: JSON.stringify(patch) }),
+  refreshExternalCalendar: (id: number) =>
+    request<ExternalCalendar>(`/external-calendars/${id}/refresh`, { method: "POST", body: "{}" }),
+  deleteExternalCalendar: (id: number) =>
+    request<{ ok: true }>(`/external-calendars/${id}`, { method: "DELETE" }),
 
   dailyPlans: (from: string, to: string) =>
     request<{ from: string; to: string; today: string; items: DailyPlan[] }>(
@@ -826,6 +863,7 @@ export const api = {
       planVersion: number;
       items: ApiInstance[];
       blocks?: TimeBlock[];
+      externalEvents?: ExternalEventSegment[];
     }>(`/calendar?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`),
   /** 服务端全量 JSON 导出（含窗口外的历史记录），带鉴权 */
   exportJson: () => request<unknown>("/export.json"),
@@ -844,6 +882,7 @@ export const api = {
         timeBlocks: number;
         savedViews?: number;
         dailyPlans?: number;
+        taskTemplates?: number;
       };
     }>("/import", {
       method: "POST",

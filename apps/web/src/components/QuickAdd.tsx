@@ -57,6 +57,7 @@ export function QuickAdd({ onClose, initial = "" }: { onClose: () => void; initi
       priority: parsed.priority,
       tags: parsed.tags.slice(0, 5),
       checklist: [],
+      subtasks: [],
       repeat: parsed.repeat ?? { kind: "once" },
       startDate: parsed.date ?? today,
       dueDate: null,

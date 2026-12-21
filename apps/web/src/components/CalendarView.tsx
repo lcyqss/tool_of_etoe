@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
-import type { Instance, Row, Task, TimeBlock, TimeBlockInput } from "../types";
+import type { ExternalEventSegment, Instance, Row, Task, TimeBlock, TimeBlockInput } from "../types";
 import { useStore } from "../store";
 import { api, instanceFromApi } from "../lib/api";
 import { addDays, clockOf, dateKey, isoWeekday, parseKey } from "../lib/date";
@@ -64,7 +64,10 @@ function blockSegments(block: TimeBlock): BlockSegment[] {
 
 type CalEntry =
   | { kind: "block"; block: TimeBlock; segment: BlockSegment; sort: string }
+  | { kind: "external"; event: ExternalEventSegment; sort: string }
   | { kind: "task"; row: Row; virtual: boolean; sort: string };
+
+const ENTRY_ORDER: Record<CalEntry["kind"], number> = { external: 0, block: 1, task: 2 };
 
 type DragState =
   | { kind: "instance"; id: number; from: string }
@@ -163,6 +166,7 @@ export function CalendarView({
 
   const [fetched, setFetched] = useState<Instance[]>([]);
   const [blocks, setBlocks] = useState<TimeBlock[]>([]);
+  const [externalEvents, setExternalEvents] = useState<ExternalEventSegment[]>([]);
   const [blocksVersion, setBlocksVersion] = useState(0);
   const [blockDialog, setBlockDialog] = useState<TimeBlock | "new" | null>(null);
   const [loading, setLoading] = useState(false);
@@ -182,6 +186,7 @@ export function CalendarView({
         if (!cancelled) {
           setFetched(r.items.map(instanceFromApi));
           setBlocks(r.blocks ?? []);
+          setExternalEvents(r.externalEvents ?? []);
         }
       })
       .catch((e) => {
@@ -453,10 +458,30 @@ export function CalendarView({
     for (const list of map.values()) list.sort((a, b) => a.segment.start.localeCompare(b.segment.start));
     return map;
   }, [blocks, range.from, range.to]);
+  const externalByDay = useMemo(() => {
+    const map = new Map<string, ExternalEventSegment[]>();
+    for (const ev of externalEvents) {
+      if (ev.date < range.from || ev.date > range.to) continue;
+      const list = map.get(ev.date) ?? [];
+      list.push(ev);
+      map.set(ev.date, list);
+    }
+    for (const list of map.values()) {
+      list.sort(
+        (a, b) =>
+          Number(b.allDay) - Number(a.allDay) ||
+          (a.startTime ?? "00:00").localeCompare(b.startTime ?? "00:00") ||
+          a.title.localeCompare(b.title),
+      );
+    }
+    return map;
+  }, [externalEvents, range.from, range.to]);
   const visibleBlockIds = new Set<string>();
   for (const list of segmentsByDay.values()) for (const { block } of list) visibleBlockIds.add(`${block.id}`);
   const blockCount = visibleBlockIds.size;
-  const totalCount = range.days.reduce((n, d) => n + (byDay.get(d)?.length ?? 0), 0) + blockCount;
+  const externalCount = range.days.reduce((n, d) => n + (externalByDay.get(d)?.length ?? 0), 0);
+  const totalCount =
+    range.days.reduce((n, d) => n + (byDay.get(d)?.length ?? 0), 0) + blockCount + externalCount;
   const unplannedTasks = useMemo(() => {
     const linked = new Set<number>();
     for (const b of blocks) if (b.taskId) linked.add(b.taskId);
@@ -523,6 +548,10 @@ export function CalendarView({
           <i className="cal-legend-swatch task" />
           任务（拖到另一天只改这一次）
         </span>
+        <span>
+          <i className="cal-legend-swatch external" />
+          外部日历（只读，在 设置 → 自动化与集成 添加）
+        </span>
         <span className="hint">从左侧「待安排任务」拖到日历或日视图时间轴即可排期</span>
       </div>
 
@@ -581,6 +610,7 @@ export function CalendarView({
               date={anchor}
               rows={byDay.get(anchor) ?? []}
               blocks={blocks}
+              externalEvents={externalByDay.get(anchor) ?? []}
               today={today}
               activeDrag={!!dragging}
               timelineOver={timelineOver}
@@ -602,7 +632,13 @@ export function CalendarView({
           {range.days.map((date) => {
             const dayItems = byDay.get(date) ?? [];
             const dayBlocks = segmentsByDay.get(date) ?? [];
+            const dayExternal = externalByDay.get(date) ?? [];
             const entries: CalEntry[] = [
+              ...dayExternal.map((event) => ({
+                kind: "external" as const,
+                event,
+                sort: event.allDay ? "00:00" : event.startTime ?? "00:00",
+              })),
               ...dayBlocks.map(({ block, segment }) => ({
                 kind: "block" as const,
                 block,
@@ -615,7 +651,10 @@ export function CalendarView({
                 virtual,
                 sort: row.task.dueTime ?? (clockOf(row.inst.dueAt) || row.task.remindAt || "99:99"),
               })),
-            ].sort((a, b) => a.sort.localeCompare(b.sort) || (a.kind === "block" ? -1 : 1));
+            ].sort(
+              (a, b) =>
+                a.sort.localeCompare(b.sort) || ENTRY_ORDER[a.kind] - ENTRY_ORDER[b.kind],
+            );
             const inMonth = mode === "week" || date.slice(0, 7) === anchor.slice(0, 7);
             const shownEntries = mode === "month" ? entries.slice(0, MAX_MONTH_ITEMS) : entries;
             const hidden = entries.length - shownEntries.length;
@@ -639,6 +678,32 @@ export function CalendarView({
                 </div>
                 <div className="cal-items">
                   {shownEntries.map((entry) => {
+                    if (entry.kind === "external") {
+                      const { event } = entry;
+                      const time =
+                        event.allDay || !event.startTime
+                          ? "全天"
+                          : `${event.startTime}–${event.endTime ?? ""}`;
+                      return (
+                        <div
+                          key={event.key}
+                          className="cal-item cal-external"
+                          style={{
+                            borderLeftColor: event.color,
+                            background: `${event.color}1a`,
+                          }}
+                          title={`${time} ${event.title} · ${event.calendarName}${
+                            event.location ? ` · ${event.location}` : ""
+                          } · 外部日历（只读）`}
+                        >
+                          <span className="cal-item-main cal-external-main">
+                            <i className="cal-dot" style={{ background: event.color }} />
+                            <span className="cal-time">{time}</span>
+                            <span className="cal-item-title">{event.title}</span>
+                          </span>
+                        </div>
+                      );
+                    }
                     if (entry.kind === "block") {
                       const { block, segment } = entry;
                       const project = block.projectId
@@ -761,6 +826,7 @@ function DayTimeline({
   date,
   rows,
   blocks,
+  externalEvents,
   today,
   activeDrag,
   timelineOver,
@@ -774,6 +840,7 @@ function DayTimeline({
   date: string;
   rows: DayItem[];
   blocks: TimeBlock[];
+  externalEvents: ExternalEventSegment[];
   today: string;
   activeDrag: boolean;
   timelineOver: number | null;
@@ -792,6 +859,14 @@ function DayTimeline({
       .map((seg) => ({ block, seg })),
   );
   const allDayRows = rows.filter(({ row }) => !row.task.dueTime);
+  const externalAllDay = externalEvents.filter((ev) => ev.allDay);
+  const externalTimed = externalEvents
+    .filter((ev) => !ev.allDay && ev.startTime && ev.endTime)
+    .map((ev) => {
+      const startMin = clockMinutes(ev.startTime!);
+      const endMin = ev.endTime === "24:00" ? 1440 : clockMinutes(ev.endTime!);
+      return { ev, startMin, endMin };
+    });
   const timedRows = rows
     .map(({ row, virtual }) => {
       const clock = row.task.dueTime ?? (clockOf(row.inst.dueAt) || row.task.remindAt || "");
@@ -811,9 +886,20 @@ function DayTimeline({
         <span className="hint">拖任务到小时格排期，拖时间块调整开始时间</span>
       </div>
 
-      {allDayRows.length > 0 && (
+      {(allDayRows.length > 0 || externalAllDay.length > 0) && (
         <div className="tl-allday">
-          <span className="hint">全天任务</span>
+          <span className="hint">全天</span>
+          {externalAllDay.map((ev) => (
+            <span
+              key={ev.key}
+              className="tl-allday-chip tl-external-chip"
+              style={{ borderLeftColor: ev.color, background: `${ev.color}1a` }}
+              title={`${ev.title} · ${ev.calendarName} · 外部日历（只读）`}
+            >
+              <i className="cal-dot" style={{ background: ev.color }} />
+              <span>{ev.title}</span>
+            </span>
+          ))}
           {allDayRows.map(({ row, virtual }) => {
             const { task, project, inst } = row;
             return (
@@ -896,6 +982,28 @@ function DayTimeline({
                   <span className="tl-block-title">{block.title}</span>
                   {linked && <span className="tl-block-link">任务</span>}
                 </button>
+              </div>
+            );
+          })}
+          {externalTimed.map(({ ev, startMin, endMin }) => {
+            const height = Math.max(24, ((Math.max(startMin, endMin) - startMin) / 60) * HOUR_H);
+            return (
+              <div
+                key={ev.key}
+                className="tl-block tl-external"
+                style={{ top: (startMin / 60) * HOUR_H, height }}
+                title={`${ev.startTime}–${ev.endTime} ${ev.title} · ${ev.calendarName} · 外部日历（只读）`}
+              >
+                <div
+                  className="tl-block-main tl-external-main"
+                  style={{ borderLeftColor: ev.color, background: `${ev.color}1a` }}
+                >
+                  <span className="tl-block-time">
+                    {ev.startTime}–{ev.endTime}
+                  </span>
+                  <i className="cal-dot" style={{ background: ev.color }} />
+                  <span className="tl-block-title">{ev.title}</span>
+                </div>
               </div>
             );
           })}

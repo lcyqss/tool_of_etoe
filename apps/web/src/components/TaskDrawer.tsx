@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import type { Priority, Repeat, Task } from "../types";
+import type { Priority, Repeat, Subtask, Task } from "../types";
 import { useStore } from "../store";
 import { nextOccurrence, remindLabel, repeatLabel } from "../lib/recurrence";
 import { WEEK_CN, addDays, clockOf, dateLabel, nowTimeLabel, relativeDay, todayKey } from "../lib/date";
@@ -30,7 +30,7 @@ function initRepeat(r: Repeat): { type: RepeatType; interval: number; days: numb
 }
 
 export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void }) {
-  const { state, saveTask, archiveTask, today, syncMinutes, setTaskPaused, reload, notify } = useStore();
+  const { state, saveTask, archiveTask, today, syncMinutes, setTaskPaused, reload, notify, duplicateTask, saveTaskTemplate } = useStore();
   const isEdit = state.tasks.some((t) => t.id === task.id);
   const [pauseBusy, setPauseBusy] = useState(false);
   const [customMin, setCustomMin] = useState("");
@@ -54,6 +54,8 @@ export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void 
   const [tagText, setTagText] = useState("");
   const [checklist, setChecklist] = useState(task.checklist ?? []);
   const [checkText, setCheckText] = useState("");
+  const [subtasks, setSubtasks] = useState<Subtask[]>(task.subtasks ?? []);
+  const [subTaskText, setSubTaskText] = useState("");
   const [notes, setNotes] = useState(task.notes ?? "");
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [fromToday, setFromToday] = useState(true);
@@ -192,6 +194,13 @@ export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void 
     setCheckText("");
   }
 
+  function addSubtask() {
+    const text = subTaskText.trim();
+    if (!text || subtasks.length >= 30) return;
+    setSubtasks([...subtasks, { title: text.slice(0, 80), done: false }]);
+    setSubTaskText("");
+  }
+
   async function save() {
     if (!title.trim()) {
       setError("先写点什么吧");
@@ -221,6 +230,10 @@ export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void 
         .map((c) => ({ text: c.text.trim().slice(0, 60), done: c.done === true }))
         .filter((c) => c.text.length > 0)
         .slice(0, 20),
+      subtasks: subtasks
+        .map((s) => ({ title: s.title.trim().slice(0, 80), done: s.done === true }))
+        .filter((s) => s.title.length > 0)
+        .slice(0, 30),
       repeat,
       startDate: date,
       dueDate: dueDate || null,
@@ -664,6 +677,74 @@ export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void 
             )}
           </div>
 
+          <div className="field field-subtasks">
+            <label>子任务</label>
+            <div className="subtasks">
+              {subtasks.map((item, idx) => (
+                <div key={idx} className="check-item subtask-item">
+                  <label className="check-box">
+                    <input
+                      type="checkbox"
+                      checked={item.done}
+                      onChange={(e) =>
+                        setSubtasks((cur) =>
+                          cur.map((s, i) => (i === idx ? { ...s, done: e.target.checked } : s)),
+                        )
+                      }
+                    />
+                    <span />
+                  </label>
+                  <input
+                    className={`control check-input${item.done ? " done" : ""}`}
+                    value={item.title}
+                    maxLength={80}
+                    placeholder="子任务"
+                    aria-label="子任务内容"
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      setSubtasks((cur) => cur.map((s, i) => (i === idx ? { ...s, title: v } : s)));
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="icon-btn tiny"
+                    aria-label="删除子任务"
+                    onClick={() => setSubtasks((cur) => cur.filter((_, i) => i !== idx))}
+                  >
+                    <X size={13} />
+                  </button>
+                </div>
+              ))}
+              {subtasks.length < 30 && (
+                <div className="check-add">
+                  <input
+                    className="control"
+                    value={subTaskText}
+                    maxLength={80}
+                    placeholder="添加子任务…"
+                    aria-label="新子任务"
+                    onChange={(e) => setSubTaskText(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                        e.preventDefault();
+                        addSubtask();
+                      }
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="ghost sm"
+                    onClick={addSubtask}
+                    disabled={!subTaskText.trim()}
+                  >
+                    添加子任务
+                  </button>
+                </div>
+              )}
+            </div>
+            <div className="hint mt6">最多 30 项，每项 80 字；可与任务一起勾选并保存</div>
+          </div>
+
           <div className="field advanced-field field-checklist">
             <label>检查清单</label>
             <div className="checklist">
@@ -844,6 +925,28 @@ export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void 
               >
                 <ClockIcon size={14} />
                 专注
+              </button>
+            )}
+            {isEdit && task.id > 0 && task.status !== "archived" && (
+              <button
+                className="ghost template-save-btn"
+                title="把已保存的任务属性存为模板"
+                onClick={() => void saveTaskTemplate(task.id).catch(() => undefined)}
+              >
+                存为模板
+              </button>
+            )}
+            {isEdit && task.id > 0 && task.status !== "archived" && (
+              <button
+                className="ghost"
+                title="复制任务（含子任务，勾选重置）"
+                onClick={() => {
+                  void duplicateTask(task.id)
+                    .then(onClose)
+                    .catch(() => undefined);
+                }}
+              >
+                复制
               </button>
             )}
             {isEdit && task.status !== "archived" && (

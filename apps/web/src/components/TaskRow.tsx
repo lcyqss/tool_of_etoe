@@ -35,7 +35,7 @@ export function TaskRow({
   /** 改期（只改这一次）打开的实例编辑；不传则等同 onOpen */
   onMore?: () => void;
 }) {
-  const { toggle, today, mute, skip, archiveTask } = useStore();
+  const { toggle, today, mute, skip, archiveTask, duplicateTask } = useStore();
   const [menuOpen, setMenuOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -60,6 +60,7 @@ export function TaskRow({
   const overdue = isOverdue(row);
   const deadline = dueDateBadge(task.dueDate, today, !done && !skipped);
   const checklistDone = task.checklist.filter((c) => c.done).length;
+  const subtaskDone = (task.subtasks ?? []).filter((s) => s.done).length;
   const remindersLeft = Math.max(0, task.remindMax - inst.remindCount);
   // 没有设置具体时间的任务，也用实例的真实时刻（全天任务 = 提醒时刻），
   // 否则列表里只有"今天"，看不出什么时候该做。
@@ -127,6 +128,11 @@ export function TaskRow({
               清单 {checklistDone}/{task.checklist.length}
             </span>
           )}
+          {(task.subtasks?.length ?? 0) > 0 && (
+            <span className="num">
+              子任务 {subtaskDone}/{task.subtasks.length}
+            </span>
+          )}
           {skipped && <span>已跳过</span>}
           {remindersLeft === 0 && !done && !skipped && (
             <span className="warn">今日自动提醒已用完</span>
@@ -189,6 +195,17 @@ export function TaskRow({
                   }}
                 >
                   开始专注
+                </button>
+              )}
+              {task.id > 0 && task.status !== "archived" && (
+                <button
+                  role="menuitem"
+                  onClick={() => {
+                    closeMenu();
+                    void duplicateTask(task.id).catch(() => undefined);
+                  }}
+                >
+                  复制任务
                 </button>
               )}
               <button

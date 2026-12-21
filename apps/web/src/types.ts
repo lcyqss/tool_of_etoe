@@ -17,6 +17,12 @@ export interface Project {
 
 export type TaskStatus = "active" | "paused" | "archived";
 
+export interface Subtask {
+  id?: number;
+  title: string;
+  done: boolean;
+}
+
 export interface Task {
   id: number;
   title: string;
@@ -25,6 +31,7 @@ export interface Task {
   priority: Priority;
   tags: string[];
   checklist: { text: string; done: boolean }[];
+  subtasks: Subtask[];
   repeat: Repeat;
   startDate: string; // 计划日期 YYYY-MM-DD（决定何时出现与提醒）
   dueDate: string | null; // 截止日期 YYYY-MM-DD，null = 不设截止
@@ -118,6 +125,60 @@ export interface DailyPlanPatch {
   closed?: boolean;
 }
 
+export interface TaskTemplateData {
+  title: string;
+  projectId: number | null;
+  notes: string;
+  priority: Priority;
+  tags: string[];
+  checklist: { text: string; done: boolean }[];
+  subtasks: string[];
+  kind: "once" | "recurring";
+  rrule: { type: "daily" | "weekly" | "monthly"; interval?: number; days?: number[]; day?: number } | null;
+  dueTime: string | null;
+  remindAt: string | null;
+  remindOffsets: number[];
+  remindMax: number;
+  estimateMinutes: number | null;
+}
+
+export interface TaskTemplate {
+  id: number;
+  name: string;
+  data: TaskTemplateData;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ExternalCalendar {
+  id: number;
+  name: string;
+  url: string;
+  color: string;
+  enabled: boolean;
+  eventCount: number;
+  lastFetchedAt: string | null;
+  lastStatus: number | null;
+  lastError: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ExternalEventSegment {
+  key: string;
+  calendarId: number;
+  calendarName: string;
+  color: string;
+  uid: string;
+  title: string;
+  location: string;
+  description: string;
+  allDay: boolean;
+  date: string;
+  startTime: string | null;
+  endTime: string | null;
+}
+
 export interface Device {
   id: string;
   name: string;
@@ -196,6 +257,7 @@ export interface AppState {
   goals: Goal[];
   savedViews: SavedView[];
   dailyPlans: DailyPlan[];
+  taskTemplates: TaskTemplate[];
   settings: Settings;
   devices: Device[];
   planVersion: number;

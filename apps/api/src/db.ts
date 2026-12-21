@@ -327,6 +327,47 @@ function initDailyPlan(): void {
   `);
 }
 
+function initSubtasksTemplatesExternalCalendars(): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS task_subtask (
+      id         INTEGER PRIMARY KEY,
+      user_id    INTEGER NOT NULL,
+      task_id    INTEGER NOT NULL,
+      title      TEXT NOT NULL,
+      done       INTEGER NOT NULL DEFAULT 0,
+      sort       INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS task_template (
+      id         INTEGER PRIMARY KEY,
+      user_id    INTEGER NOT NULL,
+      name       TEXT NOT NULL,
+      data       TEXT NOT NULL DEFAULT '{}',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS external_calendar (
+      id              INTEGER PRIMARY KEY,
+      user_id         INTEGER NOT NULL REFERENCES user(id),
+      name            TEXT NOT NULL,
+      url             TEXT NOT NULL,
+      color           TEXT NOT NULL DEFAULT '#7c5cd6',
+      enabled         INTEGER NOT NULL DEFAULT 1,
+      events          TEXT NOT NULL DEFAULT '[]',
+      last_fetched_at TEXT,
+      last_status     INTEGER,
+      last_error      TEXT,
+      created_at      TEXT NOT NULL,
+      updated_at      TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS ix_task_subtask_task ON task_subtask(task_id, sort, id);
+    CREATE INDEX IF NOT EXISTS ix_task_subtask_user ON task_subtask(user_id);
+    CREATE INDEX IF NOT EXISTS ix_task_template_user ON task_template(user_id, id);
+    CREATE UNIQUE INDEX IF NOT EXISTS ux_task_template_name ON task_template(user_id, name COLLATE NOCASE);
+    CREATE INDEX IF NOT EXISTS ix_external_calendar_user ON external_calendar(user_id, id);
+  `);
+}
+
 function initWebhookHeaders(): void {
   const cols = db.prepare("PRAGMA table_info(webhook_endpoint)").all() as unknown as { name: string }[];
   if (!cols.some((c) => c.name === "headers")) {
@@ -425,6 +466,7 @@ function runMigrations(): void {
     { version: 16, name: "task-estimate-block-task-link", up: initTaskEstimateAndBlockLink },
     { version: 17, name: "task-due-date-saved-views", up: initTaskDueDateAndSavedViews },
     { version: 18, name: "daily-plan-ritual", up: initDailyPlan },
+    { version: 19, name: "subtasks-templates-external-calendars", up: initSubtasksTemplatesExternalCalendars },
   ];
   for (const m of migrations) {
     if (applied.has(m.version)) continue;

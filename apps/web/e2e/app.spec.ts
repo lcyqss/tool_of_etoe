@@ -1,4 +1,5 @@
 ﻿import { test, expect } from "@playwright/test";
+import { createServer } from "node:http";
 
 test("核心日常流程：初始化 → 快记 → 单次改期 → 完成 → 搜索 → 回顾", async ({ page }) => {
   // 1. 首次初始化管理员
@@ -314,6 +315,44 @@ test("核心日常流程：初始化 → 快记 → 单次改期 → 完成 → 
   await expect(page.locator('.row:has-text("普通任务")')).toBeVisible();
   await page.locator(".page-tabs button", { hasText: "今天" }).click();
 
+  // 5.7 子任务、存为模板、复制任务与从模板新建
+  await page.locator(".quick-btn").click();
+  await page.locator(".quick input").fill("今天 17点 模板子任务任务");
+  await page.locator(".quick input").press("Enter");
+  await expect(page.locator(".quick")).toBeHidden();
+  const tplTaskRow = page.locator('.row:has-text("模板子任务任务")').first();
+  await expect(tplTaskRow).toBeVisible();
+  await tplTaskRow.locator(".row-body").click();
+  await expect(page.locator(".drawer")).toBeVisible();
+  await page.locator('.drawer input[aria-label="新子任务"]').fill("子步骤一");
+  await page.getByRole("button", { name: "添加子任务" }).click();
+  await page.locator('.drawer input[aria-label="新子任务"]').fill("子步骤二");
+  await page.getByRole("button", { name: "添加子任务" }).click();
+  await expect(page.locator(".drawer .subtask-item")).toHaveCount(2);
+  await page.locator(".drawer .subtask-item input[type=checkbox]").nth(0).check();
+  await page.locator(".drawer-foot button.primary").click();
+  await expect(page.locator(".drawer")).toBeHidden({ timeout: 10_000 });
+  const savedTplRow = page.locator('.row:has-text("模板子任务任务")').first();
+  await expect(savedTplRow).toContainText("子任务 1/2");
+  await savedTplRow.locator(".row-body").click();
+  await expect(page.locator(".drawer")).toBeVisible();
+  await page.locator(".drawer-foot").getByRole("button", { name: "存为模板" }).click();
+  await expect(page.getByRole("status")).toContainText("已保存为模板");
+  await page.locator(".drawer-foot").getByRole("button", { name: "复制", exact: true }).click();
+  await expect(page.locator(".drawer")).toBeHidden({ timeout: 10_000 });
+  const dupRow = page.locator('.row:has-text("模板子任务任务（副本）")');
+  await expect(dupRow).toBeVisible();
+  await expect(dupRow).toContainText("子任务 0/2");
+  await page.locator(".template-btn").click();
+  const templateDialog = page.locator(".template-dialog");
+  await expect(templateDialog).toBeVisible();
+  const templateRow = templateDialog.locator(".template-row", { hasText: "模板子任务任务" });
+  await expect(templateRow).toContainText("子任务 2");
+  await templateRow.getByRole("button", { name: "使用模板" }).click();
+  await expect(templateDialog).toBeHidden();
+  await expect(page.getByRole("status")).toContainText("已从模板创建");
+  await expect(page.locator(".row-title", { hasText: /^模板子任务任务$/ })).toHaveCount(2);
+
   // 6. 全局搜索命令面板（Ctrl+P）
   await page.keyboard.press("Control+P");
   await expect(page.locator(".palette")).toBeVisible();
@@ -432,6 +471,42 @@ test("核心日常流程：初始化 → 快记 → 单次改期 → 完成 → 
   await expect(page.locator(".caldav-url")).toContainText("/api/v1/caldav/");
   await page.getByRole("button", { name: "生成订阅地址" }).click();
   await expect(page.locator(".calendar-sub-url")).toContainText("/api/v1/calendar.ics?token=cal_");
+  // 8.3.1 外部日历：添加本地 ICS 订阅并刷新
+  await expect(page.locator(".settings")).toContainText("外部日历");
+  const nodeNow = new Date();
+  const nodeFmt = (d: Date) =>
+    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  const compactDay = (k: string) => k.replace(/-/g, "");
+  const nodeToday = nodeFmt(nodeNow);
+  const nodeTomorrow = nodeFmt(new Date(nodeNow.getFullYear(), nodeNow.getMonth(), nodeNow.getDate() + 1));
+  const feedIcs = [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "BEGIN:VEVENT",
+    "UID:e2e-ext-1",
+    `DTSTART;VALUE=DATE:${compactDay(nodeToday)}`,
+    `DTEND;VALUE=DATE:${compactDay(nodeTomorrow)}`,
+    "SUMMARY:外部日历事件E2E",
+    "LOCATION:线上会议室",
+    "END:VEVENT",
+    "END:VCALENDAR",
+  ].join("\r\n");
+  const feedServer = createServer((_req, res) => {
+    res.writeHead(200, { "Content-Type": "text/calendar; charset=utf-8" });
+    res.end(feedIcs);
+  });
+  await new Promise<void>((resolve) => feedServer.listen(0, "127.0.0.1", () => resolve()));
+  const feedPort = (feedServer.address() as { port: number }).port;
+  const feedUrl = `http://127.0.0.1:${feedPort}/e2e.ics`;
+  await page.locator(".external-name-input").fill("E2E 外部历");
+  await page.locator(".external-url-input").fill(feedUrl);
+  await page.getByRole("button", { name: "添加外部日历" }).click();
+  const extRow = page.locator(".external-cal-row", { hasText: "E2E 外部历" });
+  await expect(extRow).toBeVisible({ timeout: 10_000 });
+  await expect(extRow).toContainText("1 个事件");
+  await extRow.getByRole("button", { name: "刷新" }).click();
+  await expect(page.getByRole("status")).toContainText("已刷新", { timeout: 10_000 });
+  await expect(extRow).not.toContainText("刷新失败");
   // 8.4 多端提醒路由（提醒与时间）与提醒排障（同步与设备）：切到主设备优先后策略面板同步更新
   await page.locator(".settings-tabs button", { hasText: "提醒与时间" }).click();
   await expect(page.locator(".settings")).toContainText("多端提醒路由");
@@ -443,6 +518,13 @@ test("核心日常流程：初始化 → 快记 → 单次改期 → 完成 → 
   await page.locator(".routing-chips").getByRole("button", { name: "全部设备" }).click();
   await page.locator(".settings-tabs button", { hasText: "同步与设备" }).click();
   await expect(page.locator(".diag-routing")).toContainText("全部设备都会提醒", { timeout: 10_000 });
+
+  // 8.4.1 外部日历事件聚合到日历视图（只读）
+  await page.locator(".sidebar .nav", { hasText: "日历" }).click();
+  await expect(page.locator(".cal-legend")).toContainText("外部日历");
+  const extCalItem = page.locator(".cal-item.cal-external", { hasText: "外部日历事件E2E" }).first();
+  await expect(extCalItem).toBeVisible({ timeout: 10_000 });
+  await expect(extCalItem).toHaveAttribute("title", /外部日历（只读）/);
 
   // 8.5 回收站：任务/项目/目标/时间块/速记统一展示，恢复、彻底删除与清空
   await page.evaluate(async () => {
@@ -705,4 +787,5 @@ test("核心日常流程：初始化 → 快记 → 单次改期 → 完成 → 
   await expect(page.locator(".more-sheet .chip", { hasText: "高优截止" })).toBeVisible();
   await page.locator('.more-sheet button[aria-label="关闭更多"]').click();
   await expect(page.locator(".more-sheet")).toBeHidden();
+  await new Promise<void>((resolve) => feedServer.close(() => resolve()));
 });

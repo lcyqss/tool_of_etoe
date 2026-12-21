@@ -51,7 +51,8 @@ import {
   revokeAll,
   startSession,
 } from "./session.ts";
-import { ApiError, bad, icsEscape, str, intIn, dateStr, timeStr, isPlainObject, boolField, validTimezone, tagsField, checklistField, offsetsField, estimateMinutesField, optionalDateField, positiveIntArrayField, DEFAULT_SETTINGS, normalizeSettingsPatch, normalizeSavedViewFilters, DEFAULT_SAVED_VIEW_FILTERS, savedViewOut, dailyPlanOut, getSettings, putSettings, projectOut, goalOut, blockOut, focusSessionOut, deviceOut, snoozeMinutesFor, repeatLabel, taskOut, instanceOut, instanceById, type JoinedInstance } from "./domain.ts";
+import { fetchIcsText, parseFeedUrl, parseIcsEvents, expandExternalCalendarEvents, type ExternalEventDef } from "./externalCalendar.ts";
+import { ApiError, bad, icsEscape, str, intIn, dateStr, timeStr, isPlainObject, boolField, validTimezone, tagsField, checklistField, subtasksField, subtasksForTask, taskTemplateOut, externalCalendarOut, offsetsField, estimateMinutesField, optionalDateField, positiveIntArrayField, DEFAULT_SETTINGS, normalizeSettingsPatch, normalizeSavedViewFilters, DEFAULT_SAVED_VIEW_FILTERS, savedViewOut, dailyPlanOut, getSettings, putSettings, projectOut, goalOut, blockOut, focusSessionOut, deviceOut, snoozeMinutesFor, repeatLabel, taskOut, instanceOut, instanceById, type JoinedInstance } from "./domain.ts";
 
 export async function registerRoutes(app: FastifyInstance) {
   app.setErrorHandler((err, req, reply) => {
@@ -526,6 +527,9 @@ export async function registerRoutes(app: FastifyInstance) {
         "SELECT * FROM daily_plan WHERE user_id = ? AND date BETWEEN ? AND ? ORDER BY date DESC",
       )
       .all(user.id, addDays(today, -30), addDays(today, 1)) as unknown as Record<string, unknown>[];
+    const taskTemplates = db
+      .prepare("SELECT * FROM task_template WHERE user_id = ? ORDER BY updated_at DESC, id DESC")
+      .all(user.id) as unknown as Record<string, unknown>[];
 
     const trashTotal =
       (db.prepare("SELECT COUNT(*) AS n FROM task WHERE user_id = ? AND status = 'archived'").get(user.id) as { n: number }).n +
@@ -555,6 +559,7 @@ export async function registerRoutes(app: FastifyInstance) {
       goals: goals.map(goalOut),
       savedViews: savedViews.map(savedViewOut),
       dailyPlans: dailyPlans.map(dailyPlanOut),
+      taskTemplates: taskTemplates.map(taskTemplateOut),
       trashCount: trashTotal,
     };
   });
@@ -1550,6 +1555,492 @@ export async function registerRoutes(app: FastifyInstance) {
     return dailyPlanOut(dailyPlanRow(user.id, date)!);
   });
 
+  // ---------- 外部日历订阅聚合 ----------
+  function externalCalendarRow(userId: number, id: number): Record<string, unknown> | undefined {
+    return db
+      .prepare("SELECT * FROM external_calendar WHERE id = ? AND user_id = ?")
+      .get(id, userId) as unknown as Record<string, unknown> | undefined;
+  }
+
+  function calendarColorField(v: unknown, fallback = "#7c5cd6"): string {
+    if (v === undefined || v === null || v === "") return fallback;
+    if (typeof v !== "string" || !/^#[0-9a-fA-F]{6}$/.test(v.trim())) {
+      throw bad("颜色格式要是 #RRGGBB", "color");
+    }
+    return v.trim().toLowerCase();
+  }
+
+  function parseFeedUrlChecked(raw: string): URL {
+    return parseFeedUrl(raw);
+  }
+
+  async function fetchFeedEvents(url: string, timezone: string): Promise<ExternalEventDef[]> {
+    const { text } = await fetchIcsText(url);
+    return parseIcsEvents(text, timezone);
+  }
+
+  async function fetchFeedOrThrow(url: string, timezone: string): Promise<ExternalEventDef[]> {
+    try {
+      return await fetchFeedEvents(url, timezone);
+    } catch (err) {
+      throw new ApiError(422, "CALENDAR_FETCH_FAILED", err instanceof Error ? err.message : "获取外部日历失败", "url");
+    }
+  }
+
+  app.get("/api/v1/external-calendars", async (req) => {
+    const user = requireUser(req);
+    const rows = db
+      .prepare("SELECT * FROM external_calendar WHERE user_id = ? ORDER BY id")
+      .all(user.id) as unknown as Record<string, unknown>[];
+    return { items: rows.map(externalCalendarOut) };
+  });
+
+  app.post("/api/v1/external-calendars", async (req, reply) => {
+    const user = requireUser(req);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const name = str(body.name, "name", 1, 40);
+    const rawUrl = str(body.url, "url", 1, 1000);
+    const color = calendarColorField(body.color);
+    const count = (
+      db.prepare("SELECT COUNT(*) AS n FROM external_calendar WHERE user_id = ?").get(user.id) as { n: number }
+    ).n;
+    if (count >= 10) throw new ApiError(400, "CALENDAR_LIMIT", "最多添加 10 个外部日历");
+    try {
+      parseFeedUrlChecked(rawUrl);
+    } catch (err) {
+      throw bad(err instanceof Error ? err.message : "日历地址不合法", "url");
+    }
+    const events = await fetchFeedOrThrow(rawUrl, user.timezone);
+    const ts = nowIso();
+    const info = db
+      .prepare(
+        `INSERT INTO external_calendar(user_id, name, url, color, enabled, events, last_fetched_at, last_status, last_error, created_at, updated_at)
+         VALUES(?,?,?,?,1,?,?,200,NULL,?,?)`,
+      )
+      .run(user.id, name, rawUrl.trim(), color, JSON.stringify(events), ts, ts, ts);
+    bumpPlan(user.id);
+    return reply.status(201).send(externalCalendarOut(externalCalendarRow(user.id, Number(info.lastInsertRowid))!));
+  });
+
+  app.patch("/api/v1/external-calendars/:id", async (req) => {
+    const user = requireUser(req);
+    const id = Number((req.params as { id: string }).id);
+    const row = externalCalendarRow(user.id, id);
+    if (!row) throw new ApiError(404, "NOT_FOUND", "外部日历不存在");
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const sets: string[] = [];
+    const vals: unknown[] = [];
+    if (body.name !== undefined) {
+      sets.push("name = ?");
+      vals.push(str(body.name, "name", 1, 40));
+    }
+    if (body.color !== undefined) {
+      sets.push("color = ?");
+      vals.push(calendarColorField(body.color, row.color as string));
+    }
+    if (body.enabled !== undefined) {
+      if (typeof body.enabled !== "boolean") throw bad("enabled 必须是 true 或 false", "enabled");
+      sets.push("enabled = ?");
+      vals.push(body.enabled ? 1 : 0);
+    }
+    if (body.url !== undefined) {
+      const rawUrl = str(body.url, "url", 1, 1000).trim();
+      try {
+        parseFeedUrlChecked(rawUrl);
+      } catch (err) {
+        throw bad(err instanceof Error ? err.message : "日历地址不合法", "url");
+      }
+      if (rawUrl !== row.url) {
+        const events = await fetchFeedOrThrow(rawUrl, user.timezone);
+        const ts = nowIso();
+        sets.push("url = ?", "events = ?", "last_fetched_at = ?", "last_status = ?", "last_error = NULL");
+        vals.push(rawUrl, JSON.stringify(events), ts, 200);
+      }
+    }
+    if (!sets.length) return externalCalendarOut(row);
+    sets.push("updated_at = ?");
+    vals.push(nowIso(), id, user.id);
+    db.prepare(`UPDATE external_calendar SET ${sets.join(", ")} WHERE id = ? AND user_id = ?`).run(
+      ...(vals as never[]),
+    );
+    bumpPlan(user.id);
+    return externalCalendarOut(externalCalendarRow(user.id, id)!);
+  });
+
+  app.post("/api/v1/external-calendars/:id/refresh", async (req) => {
+    const user = requireUser(req);
+    const id = Number((req.params as { id: string }).id);
+    const row = externalCalendarRow(user.id, id);
+    if (!row) throw new ApiError(404, "NOT_FOUND", "外部日历不存在");
+    const ts = nowIso();
+    try {
+      const events = await fetchFeedEvents(row.url as string, user.timezone);
+      db.prepare(
+        "UPDATE external_calendar SET events = ?, last_fetched_at = ?, last_status = 200, last_error = NULL, updated_at = ? WHERE id = ? AND user_id = ?",
+      ).run(JSON.stringify(events), ts, ts, id, user.id);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "获取外部日历失败";
+      db.prepare(
+        "UPDATE external_calendar SET last_status = 0, last_error = ?, updated_at = ? WHERE id = ? AND user_id = ?",
+      ).run(message, ts, id, user.id);
+    }
+    bumpPlan(user.id);
+    return externalCalendarOut(externalCalendarRow(user.id, id)!);
+  });
+
+  app.delete("/api/v1/external-calendars/:id", async (req) => {
+    const user = requireUser(req);
+    const id = Number((req.params as { id: string }).id);
+    const info = db
+      .prepare("DELETE FROM external_calendar WHERE id = ? AND user_id = ?")
+      .run(id, user.id);
+    if (Number(info.changes) === 0) throw new ApiError(404, "NOT_FOUND", "外部日历不存在");
+    bumpPlan(user.id);
+    return { ok: true };
+  });
+
+  // ---------- 子任务 / 任务模板 ----------
+  function replaceSubtasks(userId: number, taskId: number, items: { title: string; done: boolean }[]): void {
+    db.prepare("DELETE FROM task_subtask WHERE task_id = ? AND user_id = ?").run(taskId, userId);
+    const stmt = db.prepare(
+      "INSERT INTO task_subtask(user_id, task_id, title, done, sort, created_at) VALUES(?,?,?,?,?,?)",
+    );
+    const ts = nowIso();
+    items.forEach((item, idx) => stmt.run(userId, taskId, item.title, item.done ? 1 : 0, idx, ts));
+  }
+
+  function parseTaskJson<T>(raw: unknown, fallback: T): T {
+    if (typeof raw !== "string" || !raw) return fallback;
+    try {
+      const parsed = JSON.parse(raw) as T;
+      return parsed ?? fallback;
+    } catch {
+      return fallback;
+    }
+  }
+
+  interface TaskInsertFields {
+    projectId: number | null;
+    title: string;
+    notes: string | null;
+    priority: number;
+    tags: string[];
+    checklist: { text: string; done: boolean }[];
+    kind: "once" | "recurring";
+    startDate: string;
+    dueDate: string | null;
+    dueTime: string | null;
+    remindAt: string | null;
+    rrule: unknown | null;
+    remindOffsets: number[];
+    remindMax: number;
+    estimateMinutes: number | null;
+  }
+
+  function insertTaskFromFields(userId: number, f: TaskInsertFields): TaskRow {
+    const ts = nowIso();
+    const info = db
+      .prepare(
+        `INSERT INTO task(user_id, project_id, title, notes, priority, tags, checklist, kind, start_date,
+                          due_date, due_time, remind_at, rrule, remind_offsets, remind_max, estimate_minutes,
+                          status, version, effective_from, sort, created_at, updated_at)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'active', 1, ?, 0, ?, ?)`,
+      )
+      .run(
+        userId,
+        f.projectId,
+        f.title,
+        f.notes,
+        f.priority,
+        JSON.stringify(f.tags),
+        JSON.stringify(f.checklist),
+        f.kind,
+        f.startDate,
+        f.dueDate,
+        f.dueTime,
+        f.remindAt,
+        f.kind === "recurring" && f.rrule ? JSON.stringify(f.rrule) : null,
+        JSON.stringify(f.remindOffsets),
+        f.remindMax,
+        f.estimateMinutes,
+        f.startDate,
+        ts,
+        ts,
+      );
+    return db.prepare("SELECT * FROM task WHERE id = ?").get(Number(info.lastInsertRowid)) as unknown as TaskRow;
+  }
+
+  function normalizeTemplateData(body: Record<string, unknown>, userId: number) {
+    const title = str(body.title, "title", 1, 80);
+    let projectId: number | null = null;
+    if (body.projectId !== undefined && body.projectId !== null && body.projectId !== "") {
+      const pid = Number(body.projectId);
+      if (!Number.isInteger(pid) || pid <= 0) throw bad("项目不存在", "projectId");
+      const owned = db
+        .prepare("SELECT id FROM project WHERE id = ? AND user_id = ? AND deleted_at IS NULL")
+        .get(pid, userId);
+      if (!owned) throw bad("项目不存在", "projectId");
+      projectId = pid;
+    }
+    const notes = body.notes === undefined || body.notes === null ? "" : String(body.notes).slice(0, 2000);
+    const priority = intIn(body.priority, "priority", 0, 2, 1);
+    const tags = body.tags === undefined ? [] : tagsField(body.tags, "tags");
+    const checklist = (body.checklist === undefined ? [] : checklistField(body.checklist, "checklist")).map(
+      (c) => ({ text: c.text, done: false }),
+    );
+    const rawSubtasks = body.subtasks === undefined ? [] : body.subtasks;
+    if (!Array.isArray(rawSubtasks)) throw bad("子任务格式不对", "subtasks");
+    if (rawSubtasks.length > 30) throw bad("子任务最多 30 项", "subtasks");
+    const subtasks: string[] = [];
+    for (const item of rawSubtasks) {
+      let title = "";
+      if (typeof item === "string") title = item.trim();
+      else if (isPlainObject(item) && typeof item.title === "string") title = item.title.trim();
+      else throw bad("子任务格式不对", "subtasks");
+      if (!title) continue;
+      if (title.length > 80) throw bad("每个子任务最多 80 个字", "subtasks");
+      subtasks.push(title);
+    }
+    const kind: "once" | "recurring" = body.kind === "recurring" ? "recurring" : "once";
+    if (body.kind !== undefined && body.kind !== "once" && body.kind !== "recurring") {
+      throw bad("循环类型只能是 once 或 recurring", "kind");
+    }
+    const rrule = body.rrule ?? null;
+    if (kind === "recurring") {
+      const err = validateRrule(rrule);
+      if (err) throw bad(err, "rrule");
+    }
+    const dueTime = body.dueTime === null || body.dueTime === undefined || body.dueTime === ""
+      ? null
+      : timeStr(body.dueTime, "dueTime");
+    const remindAt = body.remindAt === null || body.remindAt === undefined || body.remindAt === ""
+      ? null
+      : timeStr(body.remindAt, "remindAt");
+    const remindOffsets = body.remindOffsets === undefined ? [0] : offsetsField(body.remindOffsets, "remindOffsets");
+    const remindMax = intIn(body.remindMax, "remindMax", 1, 5, 3);
+    const estimateMinutes = estimateMinutesField(body.estimateMinutes);
+    return {
+      title,
+      projectId,
+      notes,
+      priority,
+      tags,
+      checklist,
+      subtasks,
+      kind,
+      rrule: kind === "recurring" ? rrule : null,
+      dueTime,
+      remindAt,
+      remindOffsets,
+      remindMax,
+      estimateMinutes,
+    };
+  }
+
+  function templateDataFromTaskRow(row: TaskRow, userId: number): Record<string, unknown> {
+    const tags = parseTaskJson<unknown>(row.tags, []);
+    const checklistRaw = parseTaskJson<unknown>(row.checklist, []);
+    const checklist = Array.isArray(checklistRaw)
+      ? checklistRaw
+          .filter((x): x is Record<string, unknown> => !!x && typeof x === "object")
+          .map((x) => ({ text: String(x.text ?? ""), done: false }))
+          .filter((x) => x.text)
+      : [];
+    const offsets = parseTaskJson<unknown>(row.remind_offsets, [0]);
+    const rrule = parseTaskJson<unknown>(row.rrule, null);
+    const projectAlive = row.project_id
+      ? db
+          .prepare("SELECT id FROM project WHERE id = ? AND user_id = ? AND deleted_at IS NULL")
+          .get(row.project_id, userId)
+      : null;
+    const subtasks = (
+      db
+        .prepare("SELECT title FROM task_subtask WHERE task_id = ? AND user_id = ? ORDER BY sort, id")
+        .all(row.id, userId) as unknown as { title: string }[]
+    ).map((s) => s.title);
+    return normalizeTemplateData(
+      {
+        title: row.title,
+        projectId: projectAlive ? row.project_id : null,
+        notes: row.notes ?? "",
+        priority: row.priority,
+        tags: Array.isArray(tags) ? tags : [],
+        checklist,
+        subtasks: subtasks.map((title) => ({ title, done: false })),
+        kind: row.kind,
+        rrule,
+        dueTime: row.due_time,
+        remindAt: row.remind_at,
+        remindOffsets: Array.isArray(offsets) ? offsets : [0],
+        remindMax: row.remind_max,
+        estimateMinutes: row.estimate_minutes,
+      },
+      userId,
+    );
+  }
+
+  function templateDataForUse(input: unknown, userId: number): ReturnType<typeof normalizeTemplateData> {
+    const raw = isPlainObject(input) ? input : {};
+    let projectId: unknown = raw.projectId ?? null;
+    if (projectId !== null) {
+      const owned = db
+        .prepare("SELECT id FROM project WHERE id = ? AND user_id = ? AND deleted_at IS NULL")
+        .get(Number(projectId), userId);
+      if (!owned) projectId = null;
+    }
+    try {
+      return normalizeTemplateData({ ...raw, projectId }, userId);
+    } catch {
+      return normalizeTemplateData({ title: typeof raw.title === "string" ? raw.title : "模板任务" }, userId);
+    }
+  }
+
+  function templateNameTaken(userId: number, name: string, exceptId?: number): boolean {
+    const row = db
+      .prepare("SELECT id FROM task_template WHERE user_id = ? AND name = ? COLLATE NOCASE")
+      .get(userId, name) as { id: number } | undefined;
+    return !!row && row.id !== exceptId;
+  }
+
+  function templateRow(userId: number, id: number): Record<string, unknown> | undefined {
+    return db
+      .prepare("SELECT * FROM task_template WHERE id = ? AND user_id = ?")
+      .get(id, userId) as unknown as Record<string, unknown> | undefined;
+  }
+
+  function assertTemplateNameFree(userId: number, name: string, exceptId?: number): void {
+    if (templateNameTaken(userId, name, exceptId)) {
+      throw new ApiError(409, "NAME_CONFLICT", "已有同名模板", "name");
+    }
+  }
+
+  function assertTemplateLimit(userId: number): void {
+    const n = (
+      db.prepare("SELECT COUNT(*) AS n FROM task_template WHERE user_id = ?").get(userId) as { n: number }
+    ).n;
+    if (n >= 50) throw new ApiError(400, "TEMPLATE_LIMIT", "最多保存 50 个模板");
+  }
+
+  app.get("/api/v1/task-templates", async (req) => {
+    const user = requireUser(req);
+    const rows = db
+      .prepare("SELECT * FROM task_template WHERE user_id = ? ORDER BY updated_at DESC, id DESC")
+      .all(user.id) as unknown as Record<string, unknown>[];
+    return { items: rows.map(taskTemplateOut) };
+  });
+
+  app.post("/api/v1/task-templates", async (req, reply) => {
+    const user = requireUser(req);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const name = str(body.name, "name", 1, 40);
+    assertTemplateNameFree(user.id, name);
+    assertTemplateLimit(user.id);
+    const data = normalizeTemplateData(body, user.id);
+    const ts = nowIso();
+    const info = db
+      .prepare("INSERT INTO task_template(user_id, name, data, created_at, updated_at) VALUES(?,?,?,?,?)")
+      .run(user.id, name, JSON.stringify(data), ts, ts);
+    bumpPlan(user.id);
+    return reply.status(201).send(taskTemplateOut(templateRow(user.id, Number(info.lastInsertRowid))!));
+  });
+
+  app.post("/api/v1/tasks/:id/template", async (req, reply) => {
+    const user = requireUser(req);
+    const id = Number((req.params as { id: string }).id);
+    const row = db
+      .prepare("SELECT * FROM task WHERE id = ? AND user_id = ? AND status <> 'archived'")
+      .get(id, user.id) as unknown as TaskRow | undefined;
+    if (!row) throw new ApiError(404, "NOT_FOUND", "任务不存在");
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const name = body.name !== undefined ? str(body.name, "name", 1, 40) : row.title.slice(0, 40);
+    assertTemplateNameFree(user.id, name);
+    assertTemplateLimit(user.id);
+    const data = templateDataFromTaskRow(row, user.id);
+    const ts = nowIso();
+    const info = db
+      .prepare("INSERT INTO task_template(user_id, name, data, created_at, updated_at) VALUES(?,?,?,?,?)")
+      .run(user.id, name, JSON.stringify(data), ts, ts);
+    bumpPlan(user.id);
+    return reply.status(201).send(taskTemplateOut(templateRow(user.id, Number(info.lastInsertRowid))!));
+  });
+
+  app.patch("/api/v1/task-templates/:id", async (req) => {
+    const user = requireUser(req);
+    const id = Number((req.params as { id: string }).id);
+    const existing = templateRow(user.id, id);
+    if (!existing) throw new ApiError(404, "NOT_FOUND", "模板不存在");
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    if (body.name === undefined) return taskTemplateOut(existing);
+    const name = str(body.name, "name", 1, 40);
+    assertTemplateNameFree(user.id, name, id);
+    db.prepare("UPDATE task_template SET name = ?, updated_at = ? WHERE id = ? AND user_id = ?").run(
+      name,
+      nowIso(),
+      id,
+      user.id,
+    );
+    bumpPlan(user.id);
+    return taskTemplateOut(templateRow(user.id, id)!);
+  });
+
+  app.delete("/api/v1/task-templates/:id", async (req) => {
+    const user = requireUser(req);
+    const id = Number((req.params as { id: string }).id);
+    const info = db.prepare("DELETE FROM task_template WHERE id = ? AND user_id = ?").run(id, user.id);
+    if (Number(info.changes) === 0) throw new ApiError(404, "NOT_FOUND", "模板不存在");
+    bumpPlan(user.id);
+    return { ok: true };
+  });
+
+  app.post("/api/v1/task-templates/:id/use", async (req, reply) => {
+    const user = requireUser(req);
+    const id = Number((req.params as { id: string }).id);
+    const tpl = templateRow(user.id, id);
+    if (!tpl) throw new ApiError(404, "NOT_FOUND", "模板不存在");
+    const parsed = taskTemplateOut(tpl);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const startDate =
+      body.startDate === undefined || body.startDate === null || body.startDate === ""
+        ? localDate(user.timezone)
+        : dateStr(body.startDate, "startDate");
+    const data = templateDataForUse(parsed.data, user.id);
+    const created = insertTaskFromFields(user.id, {
+      projectId: data.projectId,
+      title: data.title,
+      notes: data.notes || null,
+      priority: data.priority,
+      tags: data.tags,
+      checklist: data.checklist,
+      kind: data.kind,
+      startDate,
+      dueDate: null,
+      dueTime: data.dueTime,
+      remindAt: data.remindAt,
+      rrule: data.rrule,
+      remindOffsets: data.remindOffsets,
+      remindMax: data.remindMax,
+      estimateMinutes: data.estimateMinutes,
+    });
+    replaceSubtasks(
+      user.id,
+      created.id,
+      data.subtasks.map((title) => ({ title, done: false })),
+    );
+    recordTaskRevision(null, created);
+    const generated = materialize(user);
+    bumpPlan(user.id);
+    dispatchWebhookEvent(user.id, "task.created", {
+      taskId: created.id,
+      title: created.title,
+      projectId: created.project_id,
+      kind: created.kind,
+      startDate: created.start_date,
+      dueDate: created.due_date,
+      dueTime: created.due_time,
+    });
+    return reply.status(201).send({ ...taskOut(created), generated });
+  });
+
   // ---------- 任务 ----------
   app.get("/api/v1/tasks", async (req) => {
     const user = requireUser(req);
@@ -1607,6 +2098,7 @@ export async function registerRoutes(app: FastifyInstance) {
     const offsets = body.remindOffsets === undefined ? [0] : offsetsField(body.remindOffsets, "remindOffsets");
     const tags = body.tags === undefined ? [] : tagsField(body.tags, "tags");
     const checklist = body.checklist === undefined ? [] : checklistField(body.checklist, "checklist");
+    const subtasks = body.subtasks === undefined ? [] : subtasksField(body.subtasks, "subtasks");
     const estimateMinutes = estimateMinutesField(body.estimateMinutes);
     const projectId = body.projectId === null || body.projectId === undefined ? null : Number(body.projectId);
     if (projectId !== null) {
@@ -1643,6 +2135,7 @@ export async function registerRoutes(app: FastifyInstance) {
         ts,
       );
     const created = db.prepare("SELECT * FROM task WHERE id = ?").get(Number(info.lastInsertRowid)) as unknown as TaskRow;
+    if (subtasks.length > 0) replaceSubtasks(user.id, created.id, subtasks);
     recordTaskRevision(null, created);
     const generated = materialize(user);
     dispatchWebhookEvent(user.id, "task.created", {
@@ -1703,6 +2196,7 @@ export async function registerRoutes(app: FastifyInstance) {
     }
     if (body.remindMax !== undefined) set("remind_max", intIn(body.remindMax, "remindMax", 1, 5, 3));
     if (body.estimateMinutes !== undefined) set("estimate_minutes", estimateMinutesField(body.estimateMinutes));
+    const nextSubtasks = body.subtasks === undefined ? null : subtasksField(body.subtasks, "subtasks");
     if (body.dueTime !== undefined) set("due_time", body.dueTime === null ? null : timeStr(body.dueTime, "dueTime"));
     if (body.remindAt !== undefined) set("remind_at", body.remindAt === null ? null : timeStr(body.remindAt, "remindAt"));
     let nextStartDate = row.start_date;
@@ -1747,7 +2241,7 @@ export async function registerRoutes(app: FastifyInstance) {
       }
     }
 
-    if (!sets.length) return taskOut(row);
+    if (!sets.length && nextSubtasks === null) return taskOut(row);
 
     if (effectiveFrom) set("effective_from", effectiveFrom);
     set("version", row.version + 1);
@@ -1756,6 +2250,7 @@ export async function registerRoutes(app: FastifyInstance) {
     db.prepare(`UPDATE task SET ${sets.join(", ")} WHERE id = ? AND user_id = ?`).run(...(vals as never[]));
 
     const updated = db.prepare("SELECT * FROM task WHERE id = ?").get(id) as unknown as TaskRow;
+    if (nextSubtasks !== null) replaceSubtasks(user.id, id, nextSubtasks);
 
     // 元数据（标题）立即反映到未完成的实例上
     if (body.title !== undefined) {
@@ -1769,6 +2264,73 @@ export async function registerRoutes(app: FastifyInstance) {
     materialize(user);
     bumpPlan(user.id);
     return taskOut(updated);
+  });
+
+  app.post("/api/v1/tasks/:id/duplicate", async (req, reply) => {
+    const user = requireUser(req);
+    const id = Number((req.params as { id: string }).id);
+    const row = db
+      .prepare("SELECT * FROM task WHERE id = ? AND user_id = ? AND status <> 'archived'")
+      .get(id, user.id) as unknown as TaskRow | undefined;
+    if (!row) throw new ApiError(404, "NOT_FOUND", "任务不存在");
+    const today = localDate(user.timezone);
+    const suffix = "（副本）";
+    const title = row.title.slice(0, 80 - suffix.length) + suffix;
+    const startDate = row.kind === "once" && row.start_date < today ? today : row.start_date;
+    let dueDate = row.due_date ?? null;
+    if (dueDate && dueDate < startDate) dueDate = null;
+    const tagsRaw = parseTaskJson<unknown>(row.tags, []);
+    const checklistRaw = parseTaskJson<unknown>(row.checklist, []);
+    const offsetsRaw = parseTaskJson<unknown>(row.remind_offsets, [0]);
+    const rrule = parseTaskJson<unknown>(row.rrule, null);
+    const checklist = Array.isArray(checklistRaw)
+      ? checklistRaw
+          .filter((x): x is Record<string, unknown> => !!x && typeof x === "object")
+          .map((x) => ({ text: String(x.text ?? ""), done: false }))
+          .filter((x) => x.text)
+      : [];
+    const created = insertTaskFromFields(user.id, {
+      projectId: row.project_id,
+      title,
+      notes: row.notes,
+      priority: row.priority,
+      tags: Array.isArray(tagsRaw) ? tagsRaw.filter((x): x is string => typeof x === "string") : [],
+      checklist,
+      kind: row.kind,
+      startDate,
+      dueDate,
+      dueTime: row.due_time,
+      remindAt: row.remind_at,
+      rrule,
+      remindOffsets: Array.isArray(offsetsRaw)
+        ? offsetsRaw.filter((x): x is number => typeof x === "number")
+        : [0],
+      remindMax: row.remind_max,
+      estimateMinutes: row.estimate_minutes,
+    });
+    const sourceSubs = db
+      .prepare("SELECT title FROM task_subtask WHERE task_id = ? AND user_id = ? ORDER BY sort, id")
+      .all(id, user.id) as unknown as { title: string }[];
+    if (sourceSubs.length > 0) {
+      replaceSubtasks(
+        user.id,
+        created.id,
+        sourceSubs.map((s) => ({ title: s.title, done: false })),
+      );
+    }
+    recordTaskRevision(null, created);
+    const generated = materialize(user);
+    bumpPlan(user.id);
+    dispatchWebhookEvent(user.id, "task.created", {
+      taskId: created.id,
+      title: created.title,
+      projectId: created.project_id,
+      kind: created.kind,
+      startDate: created.start_date,
+      dueDate: created.due_date,
+      dueTime: created.due_time,
+    });
+    return reply.status(201).send({ ...taskOut(created), generated });
   });
 
   app.get("/api/v1/tasks/:id/revisions", async (req) => {
@@ -2056,6 +2618,7 @@ export async function registerRoutes(app: FastifyInstance) {
           .prepare("SELECT id FROM task WHERE id = ? AND user_id = ? AND status = 'archived'")
           .get(id, user.id);
         if (!row) throw new ApiError(404, "NOT_FOUND", "任务不在回收站");
+        db.prepare("DELETE FROM task_subtask WHERE task_id = ? AND user_id = ?").run(id, user.id);
         db.prepare("DELETE FROM task_revision WHERE task_id = ? AND user_id = ?").run(id, user.id);
         db.prepare("DELETE FROM task_instance WHERE task_id = ? AND user_id = ?").run(id, user.id);
         db.prepare("DELETE FROM task WHERE id = ? AND user_id = ?").run(id, user.id);
@@ -2129,6 +2692,9 @@ export async function registerRoutes(app: FastifyInstance) {
           )
           .get(user.id, user.id) as { n: number }
       ).n;
+      db.prepare(
+        "DELETE FROM task_subtask WHERE user_id = ? AND task_id IN (SELECT id FROM task WHERE user_id = ? AND status = 'archived')",
+      ).run(user.id, user.id);
       db.prepare(
         "DELETE FROM task_revision WHERE user_id = ? AND task_id IN (SELECT id FROM task WHERE user_id = ? AND status = 'archived')",
       ).run(user.id, user.id);
@@ -2214,6 +2780,9 @@ export async function registerRoutes(app: FastifyInstance) {
           ORDER BY i.due_date, i.due_at`,
       )
       .all(user.id, from, to) as unknown as JoinedInstance[];
+    const externalFeeds = db
+      .prepare("SELECT id, name, color, events FROM external_calendar WHERE user_id = ? AND enabled = 1 ORDER BY id")
+      .all(user.id) as unknown as { id: number; name: string; color: string; events: string }[];
     return {
       from,
       to,
@@ -2221,6 +2790,7 @@ export async function registerRoutes(app: FastifyInstance) {
       planVersion: planVersion(user.id),
       items: rows.map(instanceOut),
       blocks: blocksInRange(user.id, from, to).map(blockOut),
+      externalEvents: expandExternalCalendarEvents(externalFeeds, from, to, user.timezone),
     };
   });
 
@@ -3519,9 +4089,12 @@ export async function registerRoutes(app: FastifyInstance) {
     const dailyPlans = db
       .prepare("SELECT * FROM daily_plan WHERE user_id = ? ORDER BY date")
       .all(user.id) as unknown as Record<string, unknown>[];
+    const taskTemplates = db
+      .prepare("SELECT * FROM task_template WHERE user_id = ? ORDER BY id")
+      .all(user.id) as unknown as Record<string, unknown>[];
     reply.header("Content-Disposition", 'attachment; filename="etoe-export.json"');
     return {
-      schemaVersion: 4,
+      schemaVersion: 5,
       exportedAt: nowIso(),
       user: { username: user.username, timezone: user.timezone },
       projects,
@@ -3533,6 +4106,7 @@ export async function registerRoutes(app: FastifyInstance) {
       timeBlocks: blockRows.map(blockOut),
       savedViews: savedViews.map(savedViewOut),
       dailyPlans: dailyPlans.map(dailyPlanOut),
+      taskTemplates: taskTemplates.map(taskTemplateOut),
       settings: getSettings(user.id),
       serverTime: localTime(user.timezone),
     };
@@ -3564,6 +4138,7 @@ export async function registerRoutes(app: FastifyInstance) {
     const rawBlocks = Array.isArray(data.timeBlocks) ? data.timeBlocks : [];
     const rawSavedViews = Array.isArray(data.savedViews) ? data.savedViews : [];
     const rawDailyPlans = Array.isArray(data.dailyPlans) ? data.dailyPlans : [];
+    const rawTaskTemplates = Array.isArray(data.taskTemplates) ? data.taskTemplates : [];
     if (
       rawProjects.length > 500 ||
       rawTasks.length > 5000 ||
@@ -3573,7 +4148,8 @@ export async function registerRoutes(app: FastifyInstance) {
       rawFocus.length > 50000 ||
       rawBlocks.length > 20000 ||
       rawSavedViews.length > 100 ||
-      rawDailyPlans.length > 5000
+      rawDailyPlans.length > 5000 ||
+      rawTaskTemplates.length > 100
     ) {
       throw bad("导入数据量过大", "data");
     }
@@ -3592,12 +4168,15 @@ export async function registerRoutes(app: FastifyInstance) {
       timeBlocks: 0,
       savedViews: 0,
       dailyPlans: 0,
+      taskTemplates: 0,
     };
     const merge = mode === "merge";
     let importedTz: string | null = null;
     db.exec("BEGIN");
     try {
       if (!merge) {
+        db.prepare("DELETE FROM task_subtask WHERE user_id = ?").run(user.id);
+        db.prepare("DELETE FROM task_template WHERE user_id = ?").run(user.id);
         db.prepare("DELETE FROM daily_plan WHERE user_id = ?").run(user.id);
         db.prepare("DELETE FROM saved_view WHERE user_id = ?").run(user.id);
         db.prepare("DELETE FROM time_block WHERE user_id = ?").run(user.id);
@@ -3656,6 +4235,9 @@ export async function registerRoutes(app: FastifyInstance) {
          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       );
       const taskStatuses = new Set(["active", "paused", "archived"]);
+      const insertImportedSubtask = db.prepare(
+        "INSERT INTO task_subtask(user_id, task_id, title, done, sort, created_at) VALUES(?,?,?,?,?,?)",
+      );
       for (const raw of rawTasks) {
         if (!isPlainObject(raw)) throw bad("任务数据格式不对", "tasks");
         const title = str(raw.title, "tasks.title", 1, 80);
@@ -3712,6 +4294,11 @@ export async function registerRoutes(app: FastifyInstance) {
         );
         const newId = Number(info.lastInsertRowid);
         if (typeof raw.id === "number") taskMap.set(raw.id, newId);
+        const importedSubtasks =
+          raw.subtasks === undefined ? [] : subtasksField(raw.subtasks, "tasks.subtasks");
+        importedSubtasks.forEach((s, idx) => {
+          insertImportedSubtask.run(user.id, newId, s.title, s.done ? 1 : 0, idx, now);
+        });
         counts.tasks++;
       }
 
@@ -3967,6 +4554,33 @@ export async function registerRoutes(app: FastifyInstance) {
         counts.dailyPlans++;
       }
 
+      const existingTemplateNames = new Set<string>();
+      if (merge) {
+        const rows = db
+          .prepare("SELECT name FROM task_template WHERE user_id = ?")
+          .all(user.id) as unknown as { name: string }[];
+        for (const r of rows) existingTemplateNames.add(r.name.toLowerCase());
+      }
+      const insertTemplate = db.prepare(
+        "INSERT INTO task_template(user_id, name, data, created_at, updated_at) VALUES(?,?,?,?,?)",
+      );
+      for (const raw of rawTaskTemplates) {
+        if (!isPlainObject(raw)) throw bad("模板数据格式不对", "taskTemplates");
+        const name = str(raw.name, "taskTemplates.name", 1, 40);
+        if (merge && existingTemplateNames.has(name.toLowerCase())) continue;
+        const rawData = isPlainObject(raw.data) ? raw.data : {};
+        let projectId: number | null = null;
+        if (typeof rawData.projectId === "number") {
+          projectId = projectMap.get(rawData.projectId) ?? null;
+        }
+        const data = normalizeTemplateData({ ...rawData, projectId }, user.id);
+        const createdAt = ts(raw.createdAt ?? raw.created_at, now);
+        const updatedAt = ts(raw.updatedAt ?? raw.updated_at, createdAt);
+        insertTemplate.run(user.id, name, JSON.stringify(data), createdAt, updatedAt);
+        existingTemplateNames.add(name.toLowerCase());
+        counts.taskTemplates++;
+      }
+
       if (!merge && data.settings !== undefined && isPlainObject(data.settings)) {
         const normalized = normalizeSettingsPatch(data.settings, DEFAULT_SETTINGS);
         db.prepare("DELETE FROM setting WHERE user_id = ?").run(user.id);
@@ -4091,6 +4705,9 @@ export async function registerRoutes(app: FastifyInstance) {
           "DELETE FROM task_revision WHERE task_id IN (SELECT id FROM task WHERE user_id = ? AND status = 'archived')",
         ).run(user.id);
         db.prepare(
+          "DELETE FROM task_subtask WHERE user_id = ? AND task_id IN (SELECT id FROM task WHERE user_id = ? AND status = 'archived')",
+        ).run(user.id, user.id);
+        db.prepare(
           "DELETE FROM task_instance WHERE task_id IN (SELECT id FROM task WHERE user_id = ? AND status = 'archived')",
         ).run(user.id);
         db.prepare("DELETE FROM task WHERE user_id = ? AND status = 'archived'").run(user.id);
@@ -4100,6 +4717,8 @@ export async function registerRoutes(app: FastifyInstance) {
         removed.projects = count("SELECT COUNT(*) AS n FROM project WHERE user_id = ?");
         db.prepare("UPDATE goal SET project_id = NULL, updated_at = ? WHERE user_id = ?").run(nowIso(), user.id);
         db.prepare("UPDATE time_block SET project_id = NULL, updated_at = ? WHERE user_id = ?").run(nowIso(), user.id);
+        db.prepare("DELETE FROM task_subtask WHERE user_id = ?").run(user.id);
+        db.prepare("DELETE FROM task_template WHERE user_id = ?").run(user.id);
         db.prepare("DELETE FROM task_revision WHERE user_id = ?").run(user.id);
         db.prepare("DELETE FROM task_instance WHERE user_id = ?").run(user.id);
         db.prepare("DELETE FROM task WHERE user_id = ?").run(user.id);
@@ -4232,6 +4851,9 @@ export async function registerRoutes(app: FastifyInstance) {
       db.prepare("DELETE FROM setting WHERE user_id = ?").run(id);
       db.prepare("DELETE FROM saved_view WHERE user_id = ?").run(id);
       db.prepare("DELETE FROM daily_plan WHERE user_id = ?").run(id);
+      db.prepare("DELETE FROM task_subtask WHERE user_id = ?").run(id);
+      db.prepare("DELETE FROM task_template WHERE user_id = ?").run(id);
+      db.prepare("DELETE FROM external_calendar WHERE user_id = ?").run(id);
       db.prepare("DELETE FROM calendar_subscription WHERE user_id = ?").run(id);
       db.prepare("DELETE FROM webhook_endpoint WHERE user_id = ?").run(id);
       db.prepare("DELETE FROM api_token WHERE user_id = ?").run(id);

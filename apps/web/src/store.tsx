@@ -44,6 +44,7 @@ const EMPTY_STATE: AppState = {
   goals: [],
   savedViews: [],
   dailyPlans: [],
+  taskTemplates: [],
   settings: {
     quietHours: { enabled: true, from: "23:00", to: "07:30" },
     digestMorning: { enabled: true, time: "07:30" },
@@ -136,6 +137,12 @@ interface StoreValue {
   removeSavedView: (id: number) => Promise<void>;
   /** 每日规划 / 日终收尾（PUT 幂等保存并更新本地状态） */
   saveDailyPlan: (date: string, patch: DailyPlanPatch) => Promise<DailyPlan>;
+  /** 复制任务（含子任务，勾选状态重置） */
+  duplicateTask: (id: number) => Promise<Task>;
+  /** 把任务保存为模板 / 从模板创建任务 / 删除模板 */
+  saveTaskTemplate: (taskId: number, name?: string) => Promise<void>;
+  useTaskTemplate: (id: number) => Promise<Task>;
+  removeTaskTemplate: (id: number) => Promise<void>;
 }
 
 const Ctx = createContext<StoreValue | null>(null);
@@ -167,7 +174,12 @@ function loadSnapshot(): Snapshot | null {
     if (!Array.isArray(o.state.goals)) o.state.goals = [];
     if (!Array.isArray(o.state.savedViews)) o.state.savedViews = [];
     if (!Array.isArray(o.state.dailyPlans)) o.state.dailyPlans = [];
-    o.state.tasks = o.state.tasks.map((t) => ({ ...t, dueDate: t.dueDate ?? null }));
+    if (!Array.isArray(o.state.taskTemplates)) o.state.taskTemplates = [];
+    o.state.tasks = o.state.tasks.map((t) => ({
+      ...t,
+      dueDate: t.dueDate ?? null,
+      subtasks: Array.isArray(t.subtasks) ? t.subtasks : [],
+    }));
     if (Array.isArray(o.state.devices)) {
       o.state.devices = o.state.devices.map((d) => ({ ...d, isPrimary: !!d.isPrimary }));
     }
@@ -516,6 +528,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       goals: boot.goals ?? [],
       savedViews: boot.savedViews ?? [],
       dailyPlans: boot.dailyPlans ?? [],
+      taskTemplates: boot.taskTemplates ?? [],
       settings: {
         ...me.settings,
         mobileTabs: Array.isArray(me.settings.mobileTabs)
@@ -1641,6 +1654,64 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [notify],
   );
 
+  const duplicateTask = useCallback(
+    async (id: number) => {
+      try {
+        const created = await api.duplicateTask(id);
+        await loadAll();
+        notify(`已复制为「${created.title}」`);
+        return taskFromApi(created);
+      } catch (err) {
+        notify(err instanceof Error ? err.message : "复制任务失败");
+        throw err;
+      }
+    },
+    [loadAll, notify],
+  );
+
+  const saveTaskTemplate = useCallback(
+    async (taskId: number, name?: string) => {
+      try {
+        const tpl = await api.saveTaskTemplate(taskId, name);
+        await loadAll();
+        notify(`已保存为模板「${tpl.name}」`);
+      } catch (err) {
+        notify(err instanceof Error ? err.message : "保存模板失败");
+        throw err;
+      }
+    },
+    [loadAll, notify],
+  );
+
+  const useTaskTemplate = useCallback(
+    async (id: number) => {
+      try {
+        const created = await api.useTaskTemplate(id);
+        await loadAll();
+        notify(`已从模板创建「${created.title}」`);
+        return taskFromApi(created);
+      } catch (err) {
+        notify(err instanceof Error ? err.message : "使用模板失败");
+        throw err;
+      }
+    },
+    [loadAll, notify],
+  );
+
+  const removeTaskTemplate = useCallback(
+    async (id: number) => {
+      try {
+        await api.deleteTaskTemplate(id);
+        await loadAll();
+        notify("已删除模板");
+      } catch (err) {
+        notify(err instanceof Error ? err.message : "删除模板失败");
+        throw err;
+      }
+    },
+    [loadAll, notify],
+  );
+
   const rows = useMemo(() => toRows(state.instances, state.tasks, state.projects), [state]);
 
   const value: StoreValue = {
@@ -1692,6 +1763,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     updateSavedView,
     removeSavedView,
     saveDailyPlan,
+    duplicateTask,
+    saveTaskTemplate,
+    useTaskTemplate,
+    removeTaskTemplate,
   };
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
@@ -1714,6 +1789,7 @@ export function emptyTask(allDayRemindAt = "09:00"): Task {
     priority: 1,
     tags: [],
     checklist: [],
+    subtasks: [],
     repeat: { kind: "once" },
     startDate: today,
     dueDate: null,

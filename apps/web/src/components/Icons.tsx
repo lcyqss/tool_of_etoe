@@ -155,6 +155,12 @@ export const Target = ({ size, className }: P) => (
   </svg>
 );
 
+export const Bookmark = ({ size, className }: P) => (
+  <svg {...base(size)} className={className}>
+    <path d="M6 3h12v18l-6-4-6 4V3Z" />
+  </svg>
+);
+
 export const Filter = ({ size, className }: P) => (
   <svg {...base(size)} className={className}>
     <path d="M3 5h18l-7 8v6l-4 2v-8L3 5Z" />

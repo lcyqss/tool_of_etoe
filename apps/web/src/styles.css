@@ -3959,26 +3959,29 @@ textarea.control {
 .drawer-body > .field-tags {
   order: 7;
 }
-.drawer-body > .field-notes {
+.drawer-body > .field-subtasks {
   order: 8;
 }
-.drawer-body > .advanced-toggle {
+.drawer-body > .field-notes {
   order: 9;
 }
-.drawer-body > .field-repeat {
+.drawer-body > .advanced-toggle {
   order: 10;
 }
-.drawer-body > .field-remind {
+.drawer-body > .field-repeat {
   order: 11;
 }
-.drawer-body > .field-checklist {
+.drawer-body > .field-remind {
   order: 12;
 }
-.drawer-body > .field-effect {
+.drawer-body > .field-checklist {
   order: 13;
 }
-.drawer-body > .field-history {
+.drawer-body > .field-effect {
   order: 14;
+}
+.drawer-body > .field-history {
+  order: 15;
 }
 .estimate-input {
   width: 130px;
@@ -4687,5 +4690,207 @@ textarea.control {
 @media (max-width: 880px) {
   .ritual-btn span {
     display: none;
+  }
+}
+
+/* ---------- 子任务 / 模板 / 外部日历 ---------- */
+.subtasks {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.subtask-item .check-input {
+  min-width: 0;
+}
+.cal-legend-swatch.external {
+  background: repeating-linear-gradient(
+    135deg,
+    #7c5cd6 0 3px,
+    #e8e1fb 3px 6px
+  );
+  border: 1px solid #c9baf0;
+}
+.cal-external {
+  background: #f3effb;
+  box-shadow: inset 3px 0 0 #7c5cd6;
+  cursor: default;
+}
+.cal-external .cal-external-main {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  min-width: 0;
+  cursor: default;
+}
+.tl-external {
+  pointer-events: auto;
+}
+.tl-external-main {
+  border-left: 3px solid #7c5cd6;
+  background: #f3effb;
+  cursor: default;
+}
+.tl-external-main:hover {
+  background: #ebe4fa;
+}
+.tl-external-chip {
+  cursor: default;
+  border-left: 3px solid #7c5cd6;
+}
+.template-dialog {
+  width: 560px;
+  max-height: 86vh;
+  overflow: auto;
+}
+.template-dialog-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.template-dialog-head h3 {
+  margin: 0 0 4px;
+}
+.template-dialog-head p {
+  margin: 0;
+  line-height: 1.6;
+}
+.template-empty {
+  margin: 18px 0;
+}
+.template-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.template-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fbfaf7;
+}
+.template-main {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.template-name {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.template-task-title {
+  font-size: 12.5px;
+  color: #4d4a43;
+}
+.template-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.template-meta span {
+  background: #eeece6;
+  border-radius: 5px;
+  padding: 1px 6px;
+}
+.template-subtasks {
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.template-actions {
+  flex: none;
+}
+.external-cal-form {
+  display: grid;
+  grid-template-columns: minmax(130px, 0.7fr) minmax(220px, 1.6fr) auto auto;
+  gap: 8px;
+  align-items: center;
+  margin: 10px 0 6px;
+}
+.external-cal-form .control {
+  min-width: 0;
+}
+.external-cal-colors {
+  flex-wrap: nowrap;
+  gap: 5px;
+}
+.external-cal-colors .swatch {
+  width: 20px;
+  height: 20px;
+}
+.external-cal-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+.external-cal-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fbfaf7;
+}
+.external-cal-row.is-off {
+  opacity: 0.72;
+}
+.external-cal-main {
+  min-width: 0;
+  flex: 1;
+}
+.external-cal-main .setting-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.external-cal-url {
+  display: block;
+  margin: 4px 0;
+  font-size: 11.5px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+.external-cal-actions {
+  flex: none;
+  align-items: center;
+}
+@media (max-width: 880px) {
+  .template-btn span {
+    display: none;
+  }
+  .external-cal-form {
+    grid-template-columns: 1fr;
+  }
+  .external-cal-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .external-cal-actions {
+    justify-content: flex-end;
+  }
+  .template-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .template-actions {
+    justify-content: flex-end;
   }
 }

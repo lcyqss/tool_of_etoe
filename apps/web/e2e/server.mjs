@@ -41,6 +41,7 @@ const api = spawn(
       PORT: String(apiPort),
       HOST: "127.0.0.1",
       ETOE_TRUST_PROXY: "0",
+      ETOE_CALENDAR_ALLOW_PRIVATE: "1",
     },
     stdio: ["ignore", "pipe", "pipe"],
   },
