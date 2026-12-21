@@ -170,9 +170,20 @@ export function blockOut(b: Record<string, unknown>) {
     startTime: b.start_time as string,
     endTime: b.end_time as string,
     projectId: (b.project_id as number) ?? null,
+    taskId: (b.task_id as number) ?? null,
     createdAt: b.created_at as string,
     updatedAt: b.updated_at as string,
   };
+}
+
+/** 任务预计时长（分钟）：null 表示未设置；1–1440 分钟 */
+export function estimateMinutesField(v: unknown, field = "estimateMinutes"): number | null {
+  if (v === undefined || v === null || v === "") return null;
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < 1 || n > 1440) {
+    throw bad("预计时长要在 1–1440 分钟之间", field);
+  }
+  return n;
 }
 
 export function focusSessionOut(f: Record<string, unknown>) {
@@ -375,6 +386,7 @@ export function taskOut(t: TaskRow) {
     rrule: t.rrule ? (JSON.parse(t.rrule) as Rrule) : null,
     remindOffsets: JSON.parse(t.remind_offsets) as number[],
     remindMax: t.remind_max,
+    estimateMinutes: t.estimate_minutes ?? null,
     status: t.status,
     version: t.version,
     effectiveFrom: t.effective_from,

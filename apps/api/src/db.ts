@@ -279,6 +279,17 @@ function initTokenScopesExpiry(): void {
   `);
 }
 
+function initTaskEstimateAndBlockLink(): void {
+  const taskCols = db.prepare("PRAGMA table_info(task)").all() as unknown as { name: string }[];
+  if (!taskCols.some((c) => c.name === "estimate_minutes")) {
+    db.exec("ALTER TABLE task ADD COLUMN estimate_minutes INTEGER");
+  }
+  const blockCols = db.prepare("PRAGMA table_info(time_block)").all() as unknown as { name: string }[];
+  if (!blockCols.some((c) => c.name === "task_id")) {
+    db.exec("ALTER TABLE time_block ADD COLUMN task_id INTEGER");
+  }
+}
+
 function initWebhookHeaders(): void {
   const cols = db.prepare("PRAGMA table_info(webhook_endpoint)").all() as unknown as { name: string }[];
   if (!cols.some((c) => c.name === "headers")) {
@@ -374,6 +385,7 @@ function runMigrations(): void {
     { version: 13, name: "task-revisions", up: initTaskRevisions },
     { version: 14, name: "caldav-sync", up: initCalDav },
     { version: 15, name: "webhook-custom-headers", up: initWebhookHeaders },
+    { version: 16, name: "task-estimate-block-task-link", up: initTaskEstimateAndBlockLink },
   ];
   for (const m of migrations) {
     if (applied.has(m.version)) continue;
@@ -426,6 +438,7 @@ export interface TaskRow {
   rrule: string | null;
   remind_offsets: string;
   remind_max: number;
+  estimate_minutes: number | null;
   status: string;
   version: number;
   effective_from: string;

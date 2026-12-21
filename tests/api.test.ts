@@ -2710,3 +2710,112 @@ test("Webhook 自定义请求头与编辑：校验、测试投递/事件投递�
     await new Promise<void>((resolve) => receiver.close(() => resolve()));
   }
 });
+
+test("任务预计时长与时间块关联任务：校验、创建/更新、权限隔离、导出与导入映射", async () => {
+  const proj = await admin.post("/projects", { name: "时长关联项目", color: "#336699" });
+  assert.equal(proj.status, 201, proj.text);
+  const task = await createTask(admin, {
+    title: "预计时长任务",
+    startDate: "2031-03-01",
+    estimateMinutes: 90,
+    projectId: proj.data.id,
+  });
+  assert.equal(task.estimateMinutes, 90);
+  for (const estimateMinutes of [0, -5, 1441, 1.5, "abc"]) {
+    const r = await admin.post("/tasks", { title: "坏时长", estimateMinutes });
+    assert.equal(r.status, 400, `应拒绝非法预计时长 ${String(estimateMinutes)}：${r.text}`);
+  }
+  const patchedEst = await admin.patch(`/tasks/${task.id}`, { estimateMinutes: 45 });
+  assert.equal(patchedEst.status, 200, patchedEst.text);
+  assert.equal(patchedEst.data.estimateMinutes, 45);
+  const revs = await admin.get(`/tasks/${task.id}/revisions`);
+  assert.ok(revs.data.items.some((r: any) => r.summary.includes("预计时长")));
+  assert.equal((await admin.patch(`/tasks/${task.id}`, { estimateMinutes: null })).data.estimateMinutes, null);
+
+  const block = await admin.post("/blocks", {
+    title: "预计时长任务",
+    date: "2031-03-01",
+    startTime: "09:00",
+    endTime: "10:30",
+    taskId: task.id,
+  });
+  assert.equal(block.status, 201, block.text);
+  assert.equal(block.data.taskId, task.id);
+  assert.equal(block.data.projectId, proj.data.id);
+  const badLink = await admin.post("/blocks", {
+    title: "坏关联",
+    date: "2031-03-01",
+    startTime: "11:00",
+    endTime: "12:00",
+    taskId: 999999,
+  });
+  assert.equal(badLink.status, 400, badLink.text);
+
+  // 不能关联别人的任务
+  const aliceClient = new Client();
+  assert.equal(
+    (await aliceClient.post("/auth/login", { username: "alice", password: "password123" })).status,
+    200,
+  );
+  const cross = await aliceClient.post("/blocks", {
+    title: "越权关联",
+    date: "2031-03-01",
+    startTime: "09:00",
+    endTime: "10:00",
+    taskId: task.id,
+  });
+  assert.equal(cross.status, 400, cross.text);
+
+  // PATCH 只改标题保留关联，传 null 解除，再关联恢复
+  const p1 = await admin.patch(`/blocks/${block.data.id}`, { title: "预计时长任务-改" });
+  assert.equal(p1.status, 200, p1.text);
+  assert.equal(p1.data.taskId, task.id);
+  const p2 = await admin.patch(`/blocks/${block.data.id}`, { taskId: null });
+  assert.equal(p2.data.taskId, null);
+  const p3 = await admin.patch(`/blocks/${block.data.id}`, { taskId: task.id });
+  assert.equal(p3.data.taskId, task.id);
+
+  const exp = await admin.get("/export.json");
+  const exTask = exp.data.tasks.find((t: any) => t.id === task.id);
+  assert.ok(exTask && "estimateMinutes" in exTask);
+  const exBlock = exp.data.timeBlocks.find((b: any) => b.id === block.data.id);
+  assert.equal(exBlock.taskId, task.id);
+
+  // 导入时把旧任务 ID 映射成新任务 ID，再写入时间块关联
+  const imp = await admin.post("/import", {
+    mode: "merge",
+    confirm: "",
+    data: {
+      projects: [],
+      tasks: [
+        {
+          id: 777001,
+          title: "导入关联任务",
+          startDate: "2031-03-02",
+          kind: "once",
+          estimateMinutes: 30,
+        },
+      ],
+      instances: [],
+      timeBlocks: [
+        {
+          title: "导入关联时间块",
+          date: "2031-03-02",
+          startTime: "08:00",
+          endTime: "08:30",
+          taskId: 777001,
+        },
+      ],
+    },
+  });
+  assert.equal(imp.status, 200, imp.text);
+  const importedTask = (await admin.get("/tasks?status=active")).data.find(
+    (t: any) => t.title === "导入关联任务",
+  );
+  assert.ok(importedTask);
+  assert.equal(importedTask.estimateMinutes, 30);
+  const importedBlocks = (await admin.get("/blocks?from=2031-03-02&to=2031-03-02")).data.blocks;
+  const importedBlock = importedBlocks.find((b: any) => b.title === "导入关联时间块");
+  assert.ok(importedBlock);
+  assert.equal(importedBlock.taskId, importedTask.id);
+});

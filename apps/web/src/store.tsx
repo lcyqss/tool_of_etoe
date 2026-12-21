@@ -1623,6 +1623,7 @@ export function emptyTask(allDayRemindAt = "09:00"): Task {
     remindAt: allDayRemindAt || "09:00",
     remindOffsets: [0],
     remindMax: 3,
+    estimateMinutes: null,
     status: "active",
     version: 1,
     effectiveFrom: today,

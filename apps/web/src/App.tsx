@@ -1316,6 +1316,7 @@ function InboxView({ onOpen }: { onOpen: (t: Task) => void }) {
       remindAt: state.settings.allDayRemindAt || "09:00",
       remindOffsets: parsed.remindOffsets ?? [0],
       remindMax: 3,
+      estimateMinutes: parsed.estimateMinutes,
       status: "active",
       version: 1,
       effectiveFrom: parsed.date ?? today,

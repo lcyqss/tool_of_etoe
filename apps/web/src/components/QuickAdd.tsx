@@ -3,6 +3,7 @@ import { useStore } from "../store";
 import { parseQuickAdd } from "../lib/quickparse";
 import { relativeDay } from "../lib/date";
 import { remindLabel, repeatLabel } from "../lib/recurrence";
+import { durationLabel } from "../lib/duration";
 import type { Task } from "../types";
 
 export function QuickAdd({ onClose, initial = "" }: { onClose: () => void; initial?: string }) {
@@ -62,6 +63,7 @@ export function QuickAdd({ onClose, initial = "" }: { onClose: () => void; initi
       remindAt: state.settings.allDayRemindAt || "09:00",
       remindOffsets: parsed.remindOffsets ?? [0],
       remindMax: 3,
+      estimateMinutes: parsed.estimateMinutes,
       status: "active",
       version: 1,
       effectiveFrom: parsed.date ?? today,
@@ -83,7 +85,7 @@ export function QuickAdd({ onClose, initial = "" }: { onClose: () => void; initi
           <input
             ref={inputRef}
             value={text}
-            placeholder="快记一句话：明天 9点 交周报 @工作 #汇报 提前1小时"
+            placeholder="快记一句话：明天 9点 交周报 @工作 #汇报 90分钟 提前1小时"
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.nativeEvent.isComposing) submit();
@@ -94,6 +96,7 @@ export function QuickAdd({ onClose, initial = "" }: { onClose: () => void; initi
         <div className="quick-parse">
           {parsed.date && <span className="pill">{relativeDay(parsed.date, today)}</span>}
           {parsed.time && <span className="pill">{parsed.time}</span>}
+          {parsed.estimateMinutes && <span className="pill">预计 {durationLabel(parsed.estimateMinutes)}</span>}
           {project && (
             <span className="pill">
               <i className="dot" style={{ background: project.color }} />@{project.name}

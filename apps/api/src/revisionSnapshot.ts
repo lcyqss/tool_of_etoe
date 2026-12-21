@@ -16,6 +16,7 @@ export interface TaskSnapshot {
   rrule: Rrule | null;
   remindOffsets: number[];
   remindMax: number;
+  estimateMinutes: number | null;
 }
 
 function parseJson<T>(raw: string | null, fallback: T): T {
@@ -50,6 +51,7 @@ export function snapshotFromTaskRow(t: TaskRow): TaskSnapshot {
     rrule: rrule && typeof rrule === "object" ? rrule : null,
     remindOffsets: Array.isArray(offsets) ? offsets.filter((x): x is number => typeof x === "number") : [],
     remindMax: t.remind_max,
+    estimateMinutes: t.estimate_minutes ?? null,
   };
 }
 
@@ -77,6 +79,12 @@ export function snapshotFromJson(raw: string, fallback: TaskSnapshot): TaskSnaps
         ? parsed.remindOffsets.filter((x): x is number => typeof x === "number")
         : fallback.remindOffsets,
       remindMax: typeof parsed.remindMax === "number" ? parsed.remindMax : fallback.remindMax,
+      estimateMinutes:
+        typeof parsed.estimateMinutes === "number"
+          ? parsed.estimateMinutes
+          : parsed.estimateMinutes === null
+            ? null
+            : fallback.estimateMinutes,
     };
   } catch {
     return fallback;
@@ -97,6 +105,7 @@ const FIELD_LABELS: { key: keyof TaskSnapshot; label: string }[] = [
   { key: "remindAt", label: "提醒时刻" },
   { key: "remindOffsets", label: "提醒提前量" },
   { key: "remindMax", label: "每日提醒次数" },
+  { key: "estimateMinutes", label: "预计时长" },
 ];
 
 export function changedFieldLabels(before: TaskSnapshot, after: TaskSnapshot): string[] {

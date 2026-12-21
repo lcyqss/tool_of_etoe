@@ -51,6 +51,23 @@ describe("快速添加自然语言解析", () => {
     });
   });
 
+  it("预计时长：90分钟 / 1.5小时，且不误伤时间和提前量", () => {
+    const a = parseQuickAdd("写方案 90分钟", TODAY);
+    expect(a.title).toBe("写方案");
+    expect(a.estimateMinutes).toBe(90);
+    const b = parseQuickAdd("复习 1.5小时 明天", TODAY);
+    expect(b.title).toBe("复习");
+    expect(b.estimateMinutes).toBe(90);
+    expect(b.date).toBe("2026-12-21");
+    const c = parseQuickAdd("10点30分 开会", TODAY);
+    expect(c.time).toBe("10:30");
+    expect(c.title).toBe("开会");
+    expect(c.estimateMinutes).toBeNull();
+    const d = parseQuickAdd("明天 9点 交周报 提前1小时", TODAY);
+    expect(d.remindOffsets).toEqual([-60]);
+    expect(d.estimateMinutes).toBeNull();
+  });
+
   it("循环规则、优先级、不提醒、未知项目保留", () => {
     expect(parseQuickAdd("每2天 喝水", TODAY).repeat).toEqual({ kind: "daily", interval: 2 });
     expect(parseQuickAdd("每两天 喝水", TODAY).repeat).toEqual({ kind: "daily", interval: 2 });
@@ -82,6 +99,7 @@ describe("循环规则与文案", () => {
     remindAt: "09:00",
     remindOffsets: [0],
     remindMax: 3,
+    estimateMinutes: null,
     status: "active",
     version: 1,
     effectiveFrom: "2026-12-01",
@@ -128,6 +146,7 @@ describe("离线任务本地实例合成", () => {
     remindAt: "09:00",
     remindOffsets: [0],
     remindMax: 3,
+    estimateMinutes: null,
     status: "active",
     version: 1,
     effectiveFrom: TODAY,

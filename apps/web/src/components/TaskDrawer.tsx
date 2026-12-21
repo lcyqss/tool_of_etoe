@@ -3,6 +3,7 @@ import type { Priority, Repeat, Task } from "../types";
 import { useStore } from "../store";
 import { nextOccurrence, remindLabel, repeatLabel } from "../lib/recurrence";
 import { WEEK_CN, addDays, clockOf, dateLabel, nowTimeLabel, relativeDay, todayKey } from "../lib/date";
+import { durationLabel } from "../lib/duration";
 import { api, toRepeat, type ApiTaskRevision } from "../lib/api";
 import { Plus, Trash, X } from "./Icons";
 import { Inbox } from "./Icons";
@@ -37,6 +38,7 @@ export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void 
   const [title, setTitle] = useState(task.title);
   const [projectId, setProjectId] = useState<number | null>(task.projectId);
   const [date, setDate] = useState(task.startDate);
+  const [estimate, setEstimate] = useState(task.estimateMinutes ? String(task.estimateMinutes) : "");
   const [allDay, setAllDay] = useState(task.dueTime === null);
   const [time, setTime] = useState(task.dueTime ?? task.remindAt ?? "09:00");
   const [rType, setRType] = useState<RepeatType>(init.type);
@@ -193,12 +195,21 @@ export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void 
       setError("先写点什么吧");
       return;
     }
+    const estimateRaw = estimate.trim();
+    if (estimateRaw) {
+      const n = Number(estimateRaw);
+      if (!Number.isInteger(n) || n < 1 || n > 1440) {
+        setError("预计时长要在 1–1440 分钟之间");
+        return;
+      }
+    }
     const next: Task = {
       ...task,
       title: title.trim(),
       projectId,
       notes,
       priority,
+      estimateMinutes: estimateRaw ? Number(estimateRaw) : null,
       tags,
       checklist: checklist
         .map((c) => ({ text: c.text.trim().slice(0, 60), done: c.done === true }))
@@ -489,6 +500,45 @@ export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void 
                 <span className="hint">次（推迟和逾期催促不占次数）</span>
               </div>
             )}
+          </div>
+
+          <div className="field field-estimate">
+            <label>预计时长</label>
+            <div className="chips">
+              <button
+                type="button"
+                className={`chip${estimate === "" ? " on" : ""}`}
+                onClick={() => setEstimate("")}
+              >
+                不设置
+              </button>
+              {[15, 30, 60, 90, 120].map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  className={`chip${estimate === String(m) ? " on" : ""}`}
+                  onClick={() => setEstimate(String(m))}
+                >
+                  {durationLabel(m)}
+                </button>
+              ))}
+            </div>
+            <div className="inline mt8">
+              <input
+                className="control estimate-input"
+                type="number"
+                min={1}
+                max={1440}
+                placeholder="自定义分钟"
+                value={estimate}
+                aria-label="预计时长（分钟）"
+                onChange={(e) => {
+                  setEstimate(e.target.value);
+                  setError("");
+                }}
+              />
+              <span className="hint">用于日历排期；不影响提醒时间</span>
+            </div>
           </div>
 
           <div className="field field-priority">

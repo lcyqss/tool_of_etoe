@@ -31,6 +31,8 @@ export interface Task {
   remindAt: string; // 全天任务的提醒时刻
   remindOffsets: number[];
   remindMax: number;
+  /** 预计时长（分钟），用于日历排期；null 表示未设置 */
+  estimateMinutes: number | null;
   status: TaskStatus;
   version: number;
   effectiveFrom: string;
@@ -121,6 +123,8 @@ export interface TimeBlock {
   startTime: string;
   endTime: string;
   projectId: number | null;
+  /** 关联任务（从任务安排到日历时写入） */
+  taskId: number | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -132,6 +136,7 @@ export interface TimeBlockInput {
   startTime: string;
   endTime: string;
   projectId: number | null;
+  taskId?: number | null;
 }
 
 /** 收集箱速记：还没决定时间/项目，稍后再整理成任务 */

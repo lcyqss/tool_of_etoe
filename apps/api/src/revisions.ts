@@ -119,6 +119,7 @@ export interface RestoredTaskFields {
   rrule: string | null;
   remindOffsets: string;
   remindMax: number;
+  estimateMinutes: number | null;
 }
 
 function tryOr<T>(fn: () => T, fallback: T): T {
@@ -173,5 +174,13 @@ export function restoreTaskFieldsFromRevision(task: TaskRow, revision: TaskRevis
       tryOr(() => (rawOffsets.length ? offsetsField(rawOffsets, "remindOffsets") : fallback.remindOffsets), fallback.remindOffsets),
     ),
     remindMax: tryOr(() => intIn(snap.remindMax, "remindMax", 1, 5, fallback.remindMax), fallback.remindMax),
+    estimateMinutes:
+      snap.estimateMinutes === null
+        ? null
+        : tryOr(() => {
+            const n = Number(snap.estimateMinutes);
+            if (!Number.isInteger(n) || n < 1 || n > 1440) throw new Error("bad estimate");
+            return n;
+          }, fallback.estimateMinutes),
   };
 }

@@ -33,14 +33,16 @@ test("核心日常流程：初始化 → 快记 → 单次改期 → 完成 → 
   // 3. 顶栏可见「快记」：创建明天的任务
   await page.locator(".quick-btn").click();
   await expect(page.locator(".quick")).toBeVisible();
-  await page.locator(".quick input").fill("明天 9点 测试任务 #工作");
+  await page.locator(".quick input").fill("明天 9点 测试任务 #工作 90分钟");
+  await expect(page.locator(".quick")).toContainText("预计 1 小时 30 分钟");
   await page.locator(".quick input").press("Enter");
   await expect(page.locator(".quick")).toBeHidden();
 
-  // 3. 今日页「接下来 7 天」标签能看到明天任务
+  // 3. 今日页「接下来 7 天」标签能看到明天任务（含预计时长）
   await page.locator(".sidebar .nav", { hasText: "今日" }).click();
   await page.locator(".page-tabs button", { hasText: "接下来 7 天" }).click();
   await expect(page.locator(".row-title", { hasText: "测试任务" })).toBeVisible();
+  await expect(page.locator('.row:has-text("测试任务")')).toContainText("预计 1 小时 30 分钟");
 
   // 4. 行尾操作菜单 →「改期（只改这一次）」，改到今天
   await page.locator('.row:has-text("测试任务") button[aria-label="更多操作"]').click();
@@ -56,6 +58,7 @@ test("核心日常流程：初始化 → 快记 → 单次改期 → 完成 → 
   // 5.0 任务版本历史：改标题后查看历史并恢复旧版本
   await page.locator('.row:has-text("测试任务") .row-body').click();
   await expect(page.locator(".drawer")).toBeVisible();
+  await expect(page.locator(".drawer .estimate-input")).toHaveValue("90");
   await page.locator(".drawer .title-input").fill("测试任务-版本改");
   await page.locator(".drawer-foot button.primary").click();
   await expect(page.locator(".drawer")).toBeHidden({ timeout: 10_000 });
@@ -150,6 +153,29 @@ test("核心日常流程：初始化 → 快记 → 单次改期 → 完成 → 
   await expect(
     page.locator(`.cal-cell[data-date="${dateKeys.today}"] .cal-item.cal-block`, { hasText: "团队周会" }),
   ).toHaveCount(0);
+
+  // 5.4 日视图时间轴：待安排任务拖到小时格生成关联时间块，时间块可再拖到另一小时
+  await expect(page.locator(".cal-plan")).toBeVisible();
+  await page.locator(".cal-mode button", { hasText: "日" }).click();
+  await expect(page.locator(".day-timeline")).toBeVisible();
+  const planItem = page.locator('.cal-plan-item:has-text("收件箱速记测试")');
+  await expect(planItem).toBeVisible();
+  await planItem.dragTo(page.locator('.tl-hour[data-hour="11"]'));
+  const scheduledBlock = page.locator(".tl-block", { hasText: "收件箱速记测试" });
+  await expect(scheduledBlock).toBeVisible({ timeout: 10_000 });
+  await expect(scheduledBlock).toContainText("任务");
+  await expect(scheduledBlock).toContainText("11:00–12:00");
+  await expect(page.locator('.cal-plan-item:has-text("收件箱速记测试")')).toHaveCount(0);
+  await scheduledBlock.dragTo(page.locator('.tl-hour[data-hour="13"]'));
+  await expect(page.locator(".tl-block", { hasText: "收件箱速记测试" })).toContainText("13:00–14:00", {
+    timeout: 10_000,
+  });
+  await page.locator(".tl-block-main", { hasText: "收件箱速记测试" }).click();
+  await expect(page.locator(".block-dialog")).toBeVisible();
+  await expect(page.locator(".block-dialog select").last()).not.toHaveValue("");
+  await page.getByRole("button", { name: "取消" }).click();
+  await expect(page.locator(".block-dialog")).toBeHidden();
+  await page.locator(".cal-mode button", { hasText: "周" }).click();
 
   // 6. 全局搜索命令面板（Ctrl+P）
   await page.keyboard.press("Control+P");

@@ -52,6 +52,7 @@ interface BlockRow {
   start_time: string;
   end_time: string;
   project_id: number | null;
+  task_id: number | null;
   created_at: string;
   updated_at: string;
   deleted_at: string | null;

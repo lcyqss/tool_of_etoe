@@ -12,6 +12,8 @@ export interface Parsed {
   project: string | null;
   /** 显式写了「提前 X」时为对应偏移数组；没写为 null（调用方用默认 [0]） */
   remindOffsets: number[] | null;
+  /** 预计时长（分钟）：如「写方案 90分钟」「复习 1.5小时」 */
+  estimateMinutes: number | null;
 }
 
 const CN_NUM: Record<string, number> = {
@@ -48,6 +50,7 @@ export function parseQuickAdd(raw: string, today: string, projectNames: string[]
     repeat: null,
     project: null,
     remindOffsets: null,
+    estimateMinutes: null,
   };
 
   const cut = (re: RegExp): RegExpExecArray | null => {
@@ -106,6 +109,17 @@ export function parseQuickAdd(raw: string, today: string, projectNames: string[]
     }
   }
 
+  // 预计时长：90分钟 / 1.5小时 / 2钟头（排除「10点30分」这种时间片段与「提前1小时」）
+  if (
+    (m = cut(/(?:预计|耗时|时长)?\s*(?<![点:：\d])(\d+(?:\.\d+)?)\s*(分钟|分|小时|钟头)(?![后前])/))
+  ) {
+    const n = Number(m[1]);
+    if (Number.isFinite(n) && n > 0) {
+      const minutes = Math.round(n * (/小时|钟头/.test(m[2]) ? 60 : 1));
+      out.estimateMinutes = Math.min(1440, Math.max(1, minutes));
+    }
+  }
+
   const hourMod = (mod: string | undefined, h: number) => {
     if (!mod) return h;
     if (/下午|傍晚|晚上|夜里/.test(mod) && h < 12) return h + 12;
@@ -118,7 +132,7 @@ export function parseQuickAdd(raw: string, today: string, projectNames: string[]
     const h = hourMod(m[1], Number(m[2]));
     out.time = `${pad2(Math.min(23, h))}:${pad2(Math.min(59, Number(m[3])))}`;
   } else if (
-    (m = cut(/(上午|早上|早晨|中午|下午|傍晚|晚上|夜里)?\s*(\d{1,2})\s*[点时](半|\d{1,2})?/))
+    (m = cut(/(上午|早上|早晨|中午|下午|傍晚|晚上|夜里)?\s*(\d{1,2})\s*[点时](半|\d{1,2})?\s*分?/))
   ) {
     const h = hourMod(m[1], Number(m[2]));
     const min = !m[3] ? 0 : m[3] === "半" ? 30 : Number(m[3]);

@@ -394,6 +394,7 @@ export interface ApiTask {
   rrule: ApiRrule | null;
   remindOffsets: number[];
   remindMax: number;
+  estimateMinutes: number | null;
   status: "active" | "paused" | "archived";
   version: number;
   effectiveFrom: string;
@@ -501,6 +502,7 @@ export function taskFromApi(t: ApiTask): Task {
     remindAt: t.remindAt ?? "09:00",
     remindOffsets: t.remindOffsets ?? [0],
     remindMax: t.remindMax,
+    estimateMinutes: t.estimateMinutes ?? null,
     status: t.status,
     version: t.version,
     effectiveFrom: t.effectiveFrom,
@@ -544,6 +546,7 @@ export interface TaskPayload {
   rrule: ApiRrule | null;
   remindOffsets: number[];
   remindMax: number;
+  estimateMinutes: number | null;
 }
 
 export function toPayload(task: Task): TaskPayload {
@@ -561,6 +564,7 @@ export function toPayload(task: Task): TaskPayload {
     rrule: toRrule(task.repeat),
     remindOffsets: task.remindOffsets,
     remindMax: task.remindMax,
+    estimateMinutes: task.estimateMinutes ?? null,
   };
 }
 

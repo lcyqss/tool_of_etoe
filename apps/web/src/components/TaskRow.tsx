@@ -3,6 +3,7 @@ import type { Row } from "../types";
 import { useStore } from "../store";
 import { isOverdue, repeatLabel } from "../lib/recurrence";
 import { clockOf, dateLabel, diffDays, minutesLabel, nowMinutes, relativeDay, toMinutes } from "../lib/date";
+import { durationLabel } from "../lib/duration";
 import { Bell, Check, Dots } from "./Icons";
 
 function overdueText(row: Row, today: string): string {
@@ -103,6 +104,7 @@ export function TaskRow({
             <span className={overdue ? "warn" : ""}>{relativeDay(inst.dueDate, today)}</span>
           )}
           {clock && <span className={overdue ? "warn" : "num"}>{clock}</span>}
+          {task.estimateMinutes ? <span className="tag">预计 {durationLabel(task.estimateMinutes)}</span> : null}
           {inst.isOverridden && (inst.movedFrom?.length ?? 0) > 0 && !done && (
             <span className="tag">顺延自 {dateLabel(inst.movedFrom![0])}</span>
           )}

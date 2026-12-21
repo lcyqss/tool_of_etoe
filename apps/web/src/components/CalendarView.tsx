@@ -1,14 +1,15 @@
-import { useEffect, useMemo, useState, type DragEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import type { Instance, Row, Task, TimeBlock, TimeBlockInput } from "../types";
 import { useStore } from "../store";
 import { api, instanceFromApi } from "../lib/api";
 import { addDays, clockOf, dateKey, isoWeekday, parseKey } from "../lib/date";
 import { dueAtFor, occursOn } from "../lib/recurrence";
+import { durationLabel } from "../lib/duration";
 
 const WEEK_HEADERS = ["一", "二", "三", "四", "五", "六", "日"];
 const MAX_MONTH_ITEMS = 4;
 
-type Mode = "month" | "week";
+type Mode = "day" | "week" | "month";
 
 interface CalRange {
   from: string;
@@ -67,9 +68,13 @@ type CalEntry =
 
 type DragState =
   | { kind: "instance"; id: number; from: string }
-  | { kind: "block"; id: number; from: string };
+  | { kind: "block"; id: number; from: string }
+  | { kind: "task"; id: number };
 
 function buildRange(mode: Mode, anchor: string): CalRange {
+  if (mode === "day") {
+    return { from: anchor, to: anchor, days: [anchor] };
+  }
   if (mode === "week") {
     const start = addDays(anchor, -(isoWeekday(parseKey(anchor)) - 1));
     return {
@@ -111,6 +116,7 @@ function addMinutesToClock(start: string, minutes: number): string {
 }
 
 function shiftAnchor(mode: Mode, anchor: string, delta: number): string {
+  if (mode === "day") return addDays(anchor, delta);
   if (mode === "week") return addDays(anchor, delta * 7);
   const d = parseKey(anchor);
   const target = new Date(d.getFullYear(), d.getMonth() + delta, 1);
@@ -120,6 +126,10 @@ function shiftAnchor(mode: Mode, anchor: string, delta: number): string {
 }
 
 function rangeTitle(mode: Mode, anchor: string, range: CalRange): string {
+  if (mode === "day") {
+    const d = parseKey(anchor);
+    return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日 · ${["周日", "周一", "周二", "周三", "周四", "周五", "周六"][d.getDay()]}`;
+  }
   if (mode === "month") {
     const d = parseKey(anchor);
     return `${d.getFullYear()}年${d.getMonth() + 1}月`;
@@ -158,7 +168,9 @@ export function CalendarView({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [dragging, setDragging] = useState<DragState | null>(null);
+  const draggingRef = useRef<DragState | null>(null);
   const [dragOver, setDragOver] = useState<string | null>(null);
+  const [timelineOver, setTimelineOver] = useState<number | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -257,6 +269,7 @@ export function CalendarView({
 
   function startDrag(e: DragEvent<HTMLDivElement>, row: Row) {
     const payload: DragState = { kind: "instance", id: row.inst.id, from: row.inst.dueDate };
+    draggingRef.current = payload;
     setDragging(payload);
     setDragOver(null);
     e.dataTransfer.effectAllowed = "move";
@@ -265,15 +278,114 @@ export function CalendarView({
 
   function startBlockDrag(e: DragEvent<HTMLDivElement>, block: TimeBlock, fromDate: string) {
     const payload: DragState = { kind: "block", id: block.id, from: fromDate };
+    draggingRef.current = payload;
     setDragging(payload);
     setDragOver(null);
     e.dataTransfer.effectAllowed = "move";
     e.dataTransfer.setData("text/plain", JSON.stringify(payload));
   }
 
+  function startTaskDrag(e: DragEvent<HTMLDivElement>, task: Task) {
+    const payload: DragState = { kind: "task", id: task.id };
+    draggingRef.current = payload;
+    setDragging(payload);
+    setDragOver(null);
+    setTimelineOver(null);
+    e.dataTransfer.effectAllowed = "move";
+    e.dataTransfer.setData("text/plain", JSON.stringify(payload));
+  }
+
   function endDrag() {
+    draggingRef.current = null;
     setDragging(null);
     setDragOver(null);
+    setTimelineOver(null);
+  }
+
+  /** 把任务安排成时间块：预计时长优先，默认 1 小时，自动避开 24 小时等长边界 */
+  async function scheduleTaskToSlot(taskId: number, date: string, startTime?: string) {
+    const task = state.tasks.find((t) => t.id === taskId);
+    if (!task || task.status === "archived") {
+      notify("任务不存在或已归档");
+      return;
+    }
+    const start = startTime ?? task.dueTime ?? "09:00";
+    const dur = Math.min(1439, Math.max(5, task.estimateMinutes ?? 60));
+    const end = addMinutesToClock(start, dur);
+    const payload: TimeBlockInput = {
+      title: task.title.slice(0, 60),
+      notes: (task.notes ?? "").slice(0, 1000),
+      date,
+      startTime: start,
+      endTime: end,
+      projectId: task.projectId,
+      taskId: task.id,
+    };
+    try {
+      await api.createBlock(payload);
+      notify(`已安排「${task.title}」到 ${date} ${start}–${end}`);
+      setBlocksVersion((v) => v + 1);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "安排失败";
+      setError(msg);
+      notify(msg);
+    }
+  }
+
+  async function moveBlockToSlot(blockId: number, date: string, hour: number) {
+    const block = blocks.find((b) => b.id === blockId);
+    if (!block) return;
+    const s = clockMinutes(block.startTime);
+    const e = clockMinutes(block.endTime);
+    const duration = e > s ? e - s : 1440 - s + e;
+    const start = `${String(hour).padStart(2, "0")}:00`;
+    const end = addMinutesToClock(start, duration);
+    const previous = blocks;
+    setBlocks((cur) =>
+      cur.map((b) => (b.id === blockId ? { ...b, date, startTime: start, endTime: end } : b)),
+    );
+    try {
+      await api.updateBlock(blockId, { date, startTime: start, endTime: end });
+      notify("已移动时间块");
+      setBlocksVersion((v) => v + 1);
+    } catch (err) {
+      setBlocks(previous);
+      const msg = err instanceof Error ? err.message : "移动时间块失败";
+      setError(msg);
+      notify(msg);
+    }
+  }
+
+  function dropOnTimeline(e: DragEvent<HTMLDivElement>, hour: number) {
+    e.preventDefault();
+    const current = draggingRef.current ?? dragging;
+    let kind: DragState["kind"] | null = current?.kind ?? null;
+    let id = current?.id ?? 0;
+    let from = current && current.kind !== "task" ? current.from : "";
+    try {
+      const raw = e.dataTransfer.getData("text/plain");
+      if (raw) {
+        const parsed = JSON.parse(raw) as { kind?: unknown; id?: unknown; from?: unknown };
+        if (parsed.kind === "instance" || parsed.kind === "block" || parsed.kind === "task") kind = parsed.kind;
+        if (typeof parsed.id === "number") id = parsed.id;
+        if (typeof parsed.from === "string") from = parsed.from;
+      }
+    } catch {
+      /* 用 state 里的拖拽信息兜底 */
+    }
+    if (kind === null || !id) {
+      endDrag();
+      return;
+    }
+    const start = `${String(hour).padStart(2, "0")}:00`;
+    if (kind === "task") {
+      void scheduleTaskToSlot(id, anchor, start);
+    } else if (kind === "block") {
+      void moveBlockToSlot(id, anchor, hour);
+    } else if (kind === "instance" && id > 0 && anchor !== from) {
+      reschedule(id, anchor);
+    }
+    endDrag();
   }
 
   async function moveBlockToDate(id: number, date: string, fromDate: string) {
@@ -293,30 +405,33 @@ export function CalendarView({
   }
 
   function overCell(e: DragEvent<HTMLDivElement>, date: string) {
-    if (!dragging) return;
+    if (!draggingRef.current && !dragging) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = "move";
     if (dragOver !== date) setDragOver(date);
   }
 
   function dropCell(e: DragEvent<HTMLDivElement>, date: string) {
-    if (!dragging) return;
+    const current = draggingRef.current ?? dragging;
+    if (!current) return;
     e.preventDefault();
-    let kind: DragState["kind"] = dragging.kind;
-    let id = dragging.id;
-    let from = dragging.from;
+    let kind: DragState["kind"] = current.kind;
+    let id = current.id;
+    let from = current.kind === "task" ? "" : current.from;
     try {
       const raw = e.dataTransfer.getData("text/plain");
       if (raw) {
         const parsed = JSON.parse(raw) as { kind?: unknown; id?: unknown; from?: unknown };
-        if (parsed.kind === "instance" || parsed.kind === "block") kind = parsed.kind;
+        if (parsed.kind === "instance" || parsed.kind === "block" || parsed.kind === "task") kind = parsed.kind;
         if (typeof parsed.id === "number") id = parsed.id;
         if (typeof parsed.from === "string") from = parsed.from;
       }
     } catch {
       /* 用 state 里的拖拽信息兜底 */
     }
-    if (kind === "instance") {
+    if (kind === "task") {
+      void scheduleTaskToSlot(id, date);
+    } else if (kind === "instance") {
       if (id > 0 && date !== from) reschedule(id, date);
     } else if (date !== from) {
       void moveBlockToDate(id, date, from);
@@ -342,6 +457,17 @@ export function CalendarView({
   for (const list of segmentsByDay.values()) for (const { block } of list) visibleBlockIds.add(`${block.id}`);
   const blockCount = visibleBlockIds.size;
   const totalCount = range.days.reduce((n, d) => n + (byDay.get(d)?.length ?? 0), 0) + blockCount;
+  const unplannedTasks = useMemo(() => {
+    const linked = new Set<number>();
+    for (const b of blocks) if (b.taskId) linked.add(b.taskId);
+    return state.tasks
+      .filter((t) => t.status === "active" && !linked.has(t.id))
+      .sort((a, b) => {
+        if (a.priority !== b.priority) return b.priority - a.priority;
+        return `${a.startDate} ${a.dueTime ?? ""}`.localeCompare(`${b.startDate} ${b.dueTime ?? ""}`);
+      })
+      .slice(0, 80);
+  }, [state.tasks, blocks]);
 
   return (
     <div className="calendar">
@@ -349,7 +475,8 @@ export function CalendarView({
         <div>
           <div className="cal-title">{title}</div>
           <div className="hint">
-            {loading ? "加载中…" : mode === "month" ? "月视图" : "周视图"} · 共 {totalCount} 条安排
+            {loading ? "加载中…" : mode === "day" ? "日视图 · 时间轴" : mode === "month" ? "月视图" : "周视图"} · 共{" "}
+            {totalCount} 条安排
           </div>
         </div>
         <div className="cal-controls">
@@ -357,11 +484,14 @@ export function CalendarView({
             新建时间块
           </button>
           <div className="seg small cal-mode">
-            <button className={mode === "month" ? "on" : ""} onClick={() => setMode("month")}>
-              月
+            <button className={mode === "day" ? "on" : ""} onClick={() => setMode("day")}>
+              日
             </button>
             <button className={mode === "week" ? "on" : ""} onClick={() => setMode("week")}>
               周
+            </button>
+            <button className={mode === "month" ? "on" : ""} onClick={() => setMode("month")}>
+              月
             </button>
           </div>
           <button className="ghost sm" onClick={() => setAnchor(today)}>
@@ -387,13 +517,13 @@ export function CalendarView({
       <div className="cal-legend">
         <span>
           <i className="cal-legend-swatch block" />
-          时间块（可整体拖到另一天）
+          时间块（可拖到另一天或时间轴）
         </span>
         <span>
           <i className="cal-legend-swatch task" />
           任务（拖到另一天只改这一次）
         </span>
-        <span className="hint">顶部「新建 / 快记」加任务，右上角「新建时间块」排日程</span>
+        <span className="hint">从左侧「待安排任务」拖到日历或日视图时间轴即可排期</span>
       </div>
 
       {(error || offline) && (
@@ -404,7 +534,65 @@ export function CalendarView({
         </div>
       )}
 
-      <div className="cal-grid-wrap">
+      <div className="cal-workspace">
+        <aside className="cal-plan">
+          <div className="cal-plan-head">
+            <span className="setting-title">待安排任务</span>
+            <span className="count">{unplannedTasks.length}</span>
+          </div>
+          <div className="hint cal-plan-hint">
+            {mode === "day" ? "拖到右侧时间轴小时格" : "拖到日历某一天"}即可创建关联时间块
+          </div>
+          <div className="cal-plan-list">
+            {unplannedTasks.length === 0 ? (
+              <div className="hint">任务都已排进日历，或暂无进行中的任务。</div>
+            ) : (
+              unplannedTasks.map((task) => {
+                const project = task.projectId
+                  ? state.projects.find((p) => p.id === task.projectId) ?? null
+                  : null;
+                return (
+                  <div
+                    key={task.id}
+                    className="cal-plan-item"
+                    draggable
+                    onDragStart={(e) => startTaskDrag(e, task)}
+                    onDragEnd={endDrag}
+                    title={`${task.title} · ${
+                      task.estimateMinutes ? `预计 ${durationLabel(task.estimateMinutes)}` : "默认 1 小时"
+                    } · 拖到日历安排时间`}
+                  >
+                    <button type="button" className="cal-plan-main" onClick={() => onOpen(task)}>
+                      {project && <i className="cal-dot" style={{ background: project.color }} />}
+                      <span className="cal-plan-title">{task.title}</span>
+                    </button>
+                    <span className="hint cal-plan-est">
+                      {task.estimateMinutes ? durationLabel(task.estimateMinutes) : "1 小时"}
+                    </span>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </aside>
+        <div className="cal-main">
+          {mode === "day" ? (
+            <DayTimeline
+              date={anchor}
+              rows={byDay.get(anchor) ?? []}
+              blocks={blocks}
+              today={today}
+              activeDrag={!!dragging}
+              timelineOver={timelineOver}
+              onOpen={onOpen}
+              onOpenBlock={(b) => setBlockDialog(b)}
+              onBlockDragStart={(e, b) => startBlockDrag(e, b, anchor)}
+              onBlockDragEnd={endDrag}
+              onDragOverHour={(hour) => setTimelineOver(hour)}
+              onDropHour={(e, hour) => dropOnTimeline(e, hour)}
+            />
+          ) : (
+            <div className="cal-grid-wrap">
         <div className={`cal-grid${mode === "week" ? " cal-grid-week" : ""}`}>
           {WEEK_HEADERS.map((w) => (
             <div key={w} className="cal-weekday">
@@ -547,10 +735,13 @@ export function CalendarView({
             );
           })}
         </div>
+            </div>
+          )}
+        </div>
       </div>
 
       <div className="hint cal-foot">
-        提示：拖拽待办色块到另一天可只改这一次，拖拽时间块到另一天可整体移动；点待办打开任务，点「⋯」精确改期或跳过这次；点时间块可编辑或删除。超出服务器生成窗口的未来安排按循环规则推算显示。
+        提示：把左侧任务拖到日历某天或日视图时间轴即可排入日程；拖拽待办色块到另一天只改这一次，拖拽时间块可改日期或时间轴开始时间；点任务打开抽屉，点「⋯」精确改期或跳过这次，点时间块可编辑或删除。
       </div>
 
       {blockDialog && (
@@ -561,6 +752,177 @@ export function CalendarView({
           onSaved={() => setBlocksVersion((v) => v + 1)}
         />
       )}
+    </div>
+  );
+}
+
+/** 日视图时间轴：24 小时网格 + 时间块 + 定时任务，可把任务/时间块拖到小时格 */
+function DayTimeline({
+  date,
+  rows,
+  blocks,
+  today,
+  activeDrag,
+  timelineOver,
+  onOpen,
+  onOpenBlock,
+  onBlockDragStart,
+  onBlockDragEnd,
+  onDragOverHour,
+  onDropHour,
+}: {
+  date: string;
+  rows: DayItem[];
+  blocks: TimeBlock[];
+  today: string;
+  activeDrag: boolean;
+  timelineOver: number | null;
+  onOpen: (t: Task) => void;
+  onOpenBlock: (b: TimeBlock) => void;
+  onBlockDragStart: (e: DragEvent<HTMLDivElement>, block: TimeBlock) => void;
+  onBlockDragEnd: () => void;
+  onDragOverHour: (hour: number | null) => void;
+  onDropHour: (e: DragEvent<HTMLDivElement>, hour: number) => void;
+}) {
+  const { state } = useStore();
+  const HOUR_H = 44;
+  const dayBlocks = blocks.flatMap((block) =>
+    blockSegments(block)
+      .filter((seg) => seg.date === date)
+      .map((seg) => ({ block, seg })),
+  );
+  const allDayRows = rows.filter(({ row }) => !row.task.dueTime);
+  const timedRows = rows
+    .map(({ row, virtual }) => {
+      const clock = row.task.dueTime ?? (clockOf(row.inst.dueAt) || row.task.remindAt || "");
+      const [h, m] = clock.split(":").map(Number);
+      if (!Number.isFinite(h)) return null;
+      return { row, virtual, clock, minutes: h * 60 + (Number.isFinite(m) ? m : 0) };
+    })
+    .filter((x): x is NonNullable<typeof x> => x !== null);
+
+  return (
+    <div className="day-view">
+      <div className="day-timeline-head">
+        <div>
+          <span className="setting-title">{date === today ? "今天" : date}</span>
+          <span className="hint"> · 24 小时时间轴</span>
+        </div>
+        <span className="hint">拖任务到小时格排期，拖时间块调整开始时间</span>
+      </div>
+
+      {allDayRows.length > 0 && (
+        <div className="tl-allday">
+          <span className="hint">全天任务</span>
+          {allDayRows.map(({ row, virtual }) => {
+            const { task, project, inst } = row;
+            return (
+              <button
+                key={`${task.id}-${inst.id}`}
+                type="button"
+                className={`tl-allday-chip${inst.status === "done" ? " is-done" : ""}`}
+                onClick={() => onOpen(task)}
+                title={virtual ? "按循环规则推算，点击打开任务" : "点击打开任务"}
+              >
+                {project && <i className="cal-dot" style={{ background: project.color }} />}
+                <span>{task.title}</span>
+                {task.estimateMinutes ? (
+                  <em className="tl-task-est">{durationLabel(task.estimateMinutes)}</em>
+                ) : null}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      <div
+        className="day-timeline"
+        style={{ height: HOUR_H * 24 }}
+        onDragOver={(e) => {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "move";
+          const rect = e.currentTarget.getBoundingClientRect();
+          const hour = Math.max(0, Math.min(23, Math.floor((e.clientY - rect.top) / HOUR_H)));
+          onDragOverHour(hour);
+        }}
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) onDragOverHour(null);
+        }}
+        onDrop={(e) => {
+          e.preventDefault();
+          const rect = e.currentTarget.getBoundingClientRect();
+          const hour = Math.max(0, Math.min(23, Math.floor((e.clientY - rect.top) / HOUR_H)));
+          onDropHour(e, hour);
+        }}
+      >
+        {Array.from({ length: 24 }, (_, hour) => (
+          <div
+            key={hour}
+            data-hour={hour}
+            className={`tl-hour${timelineOver === hour ? " drag-over" : ""}`}
+            style={{ height: HOUR_H }}
+          >
+            <span className="tl-hour-label">{String(hour).padStart(2, "0")}:00</span>
+          </div>
+        ))}
+        <div className="tl-layer">
+          {dayBlocks.map(({ block, seg }) => {
+            const startMin = seg.start === "24:00" ? 1440 : clockMinutes(seg.start);
+            const endMin = seg.end === "24:00" ? 1440 : clockMinutes(seg.end);
+            const height = Math.max(24, ((Math.max(startMin, endMin) - startMin) / 60) * HOUR_H);
+            const project = block.projectId
+              ? state.projects.find((p) => p.id === block.projectId) ?? null
+              : null;
+            const linked = block.taskId ? state.tasks.find((t) => t.id === block.taskId) : null;
+            return (
+              <div
+                key={`${block.id}-${seg.date}`}
+                className="tl-block"
+                draggable
+                onDragStart={(e) => onBlockDragStart(e, block)}
+                onDragEnd={onBlockDragEnd}
+                style={{ top: (startMin / 60) * HOUR_H, height }}
+              >
+                <button
+                  type="button"
+                  className="tl-block-main"
+                  onClick={() => onOpenBlock(block)}
+                  title={`${block.title} · ${block.startTime}–${block.endTime} · 点击编辑时间块`}
+                >
+                  <span className="tl-block-time">
+                    {seg.start}–{seg.continuesNext ? "24:00" : seg.end}
+                  </span>
+                  {project && <i className="cal-dot" style={{ background: project.color }} />}
+                  <span className="tl-block-title">{block.title}</span>
+                  {linked && <span className="tl-block-link">任务</span>}
+                </button>
+              </div>
+            );
+          })}
+          {timedRows.map(({ row, virtual, clock, minutes }) => {
+            const { inst, task, project } = row;
+            const done = inst.status === "done";
+            const skipped = inst.status === "skipped";
+            return (
+              <button
+                key={`${task.id}-${inst.id}`}
+                type="button"
+                className={`tl-task${done ? " is-done" : ""}${skipped ? " is-skipped" : ""}${
+                  virtual ? " is-virtual" : ""
+                }`}
+                style={{ top: (minutes / 60) * HOUR_H }}
+                onClick={() => onOpen(task)}
+                title={`${clock} ${task.title}${virtual ? "（按循环规则推算）" : ""}`}
+              >
+                {project && <i className="cal-dot" style={{ background: project.color }} />}
+                <span className="tl-task-time">{clock}</span>
+                <span className="tl-task-title">{task.title}</span>
+                {task.estimateMinutes ? <span className="tl-task-est">{durationLabel(task.estimateMinutes)}</span> : null}
+              </button>
+            );
+          })}
+        </div>
+      </div>
     </div>
   );
 }
@@ -583,6 +945,7 @@ function BlockDialog({
   const [startTime, setStartTime] = useState(block?.startTime ?? "09:00");
   const [endTime, setEndTime] = useState(block?.endTime ?? "10:00");
   const [projectId, setProjectId] = useState(block?.projectId ? String(block.projectId) : "");
+  const [taskId, setTaskId] = useState(block?.taskId ? String(block.taskId) : "");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [armed, setArmed] = useState(false);
@@ -605,13 +968,15 @@ function BlockDialog({
       setError("开始和结束时间不能相同（跨午夜请让结束时间早于开始时间）");
       return;
     }
+    const selectedTask = taskId ? state.tasks.find((task) => task.id === Number(taskId)) ?? null : null;
     const payload: TimeBlockInput = {
       title: t,
       notes: notes.trim(),
       date,
       startTime,
       endTime,
-      projectId: projectId ? Number(projectId) : null,
+      projectId: projectId ? Number(projectId) : selectedTask?.projectId ?? null,
+      taskId: taskId ? Number(taskId) : null,
     };
     setBusy(true);
     setError("");
@@ -693,6 +1058,24 @@ function BlockDialog({
             </select>
           </div>
         </div>
+
+        <label className="auth-label">关联任务（可选）</label>
+        <select
+          className="control"
+          value={taskId}
+          onChange={(e) => {
+            setTaskId(e.target.value);
+            setError("");
+          }}
+        >
+          <option value="">不关联任务</option>
+          {state.tasks.map((task) => (
+            <option key={task.id} value={task.id}>
+              {task.title}
+              {task.status === "archived" ? "（已归档）" : ""}
+            </option>
+          ))}
+        </select>
 
         <label className="auth-label">时间</label>
         <div className="block-time-row">

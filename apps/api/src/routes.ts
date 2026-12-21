@@ -51,7 +51,7 @@ import {
   revokeAll,
   startSession,
 } from "./session.ts";
-import { ApiError, bad, icsEscape, str, intIn, dateStr, timeStr, isPlainObject, boolField, validTimezone, tagsField, checklistField, offsetsField, positiveIntArrayField, DEFAULT_SETTINGS, normalizeSettingsPatch, getSettings, putSettings, projectOut, goalOut, blockOut, focusSessionOut, deviceOut, snoozeMinutesFor, repeatLabel, taskOut, instanceOut, instanceById, type JoinedInstance } from "./domain.ts";
+import { ApiError, bad, icsEscape, str, intIn, dateStr, timeStr, isPlainObject, boolField, validTimezone, tagsField, checklistField, offsetsField, estimateMinutesField, positiveIntArrayField, DEFAULT_SETTINGS, normalizeSettingsPatch, getSettings, putSettings, projectOut, goalOut, blockOut, focusSessionOut, deviceOut, snoozeMinutesFor, repeatLabel, taskOut, instanceOut, instanceById, type JoinedInstance } from "./domain.ts";
 
 export async function registerRoutes(app: FastifyInstance) {
   app.setErrorHandler((err, req, reply) => {
@@ -1199,6 +1199,19 @@ export async function registerRoutes(app: FastifyInstance) {
     }
   }
 
+  /** 时间块关联任务：返回校验后的任务 ID 与任务所属项目（未提供 taskId 时 taskId=null） */
+  function blockTaskLink(raw: unknown, userId: number): { taskId: number | null; projectId: number | null | undefined } {
+    if (raw === undefined) return { taskId: null, projectId: undefined };
+    if (raw === null || raw === "") return { taskId: null, projectId: undefined };
+    const tid = Number(raw);
+    if (!Number.isInteger(tid) || tid <= 0) throw bad("关联任务不存在", "taskId");
+    const task = db
+      .prepare("SELECT id, project_id FROM task WHERE id = ? AND user_id = ? AND deleted_at IS NULL AND status <> 'archived'")
+      .get(tid, userId) as { id: number; project_id: number | null } | undefined;
+    if (!task) throw bad("关联任务不存在", "taskId");
+    return { taskId: task.id, projectId: task.project_id ?? null };
+  }
+
   function blocksInRange(userId: number, from: string, to: string): Record<string, unknown>[] {
     // 同时带上 from 前一天跨午夜延续到 from 的时间块，日历可在首日显示续接段
     return db
@@ -1229,15 +1242,21 @@ export async function registerRoutes(app: FastifyInstance) {
     const date = dateStr(body.date, "date");
     const startTime = timeStr(body.startTime, "startTime");
     const endTime = timeStr(body.endTime, "endTime");
-    const projectId = goalProjectId(body.projectId, user.id);
+    const link = blockTaskLink(body.taskId, user.id);
+    const projectId =
+      body.projectId !== undefined
+        ? goalProjectId(body.projectId, user.id)
+        : link.taskId !== null
+          ? (link.projectId ?? null)
+          : null;
     assertBlockSlot(user.id, date, startTime, endTime);
     const ts = nowIso();
     const info = db
       .prepare(
-        `INSERT INTO time_block(user_id, title, notes, date, start_time, end_time, project_id, created_at, updated_at)
-         VALUES(?,?,?,?,?,?,?,?,?)`,
+        `INSERT INTO time_block(user_id, title, notes, date, start_time, end_time, project_id, task_id, created_at, updated_at)
+         VALUES(?,?,?,?,?,?,?,?,?,?)`,
       )
-      .run(user.id, title, notes, date, startTime, endTime, projectId, ts, ts);
+      .run(user.id, title, notes, date, startTime, endTime, projectId, link.taskId, ts, ts);
     bumpPlan(user.id);
     const row = db.prepare("SELECT * FROM time_block WHERE id = ?").get(Number(info.lastInsertRowid)) as unknown as Record<
       string,
@@ -1266,13 +1285,20 @@ export async function registerRoutes(app: FastifyInstance) {
     const nextDate = body.date !== undefined ? dateStr(body.date, "date") : (row.date as string);
     const nextStart = body.startTime !== undefined ? timeStr(body.startTime, "startTime") : (row.start_time as string);
     const nextEnd = body.endTime !== undefined ? timeStr(body.endTime, "endTime") : (row.end_time as string);
-    const nextProject = body.projectId !== undefined ? goalProjectId(body.projectId, user.id) : ((row.project_id as number | null) ?? null);
+    const link = blockTaskLink(body.taskId, user.id);
+    const nextTask = body.taskId !== undefined ? link.taskId : ((row.task_id as number | null) ?? null);
+    const nextProject =
+      body.projectId !== undefined
+        ? goalProjectId(body.projectId, user.id)
+        : body.taskId !== undefined && link.taskId !== null
+          ? (link.projectId ?? null)
+          : ((row.project_id as number | null) ?? null);
     assertBlockSlot(user.id, nextDate, nextStart, nextEnd, id);
     db.prepare(
       `UPDATE time_block
-          SET title = ?, notes = ?, date = ?, start_time = ?, end_time = ?, project_id = ?, updated_at = ?
+          SET title = ?, notes = ?, date = ?, start_time = ?, end_time = ?, project_id = ?, task_id = ?, updated_at = ?
         WHERE id = ? AND user_id = ?`,
-    ).run(nextTitle, nextNotes, nextDate, nextStart, nextEnd, nextProject, nowIso(), id, user.id);
+    ).run(nextTitle, nextNotes, nextDate, nextStart, nextEnd, nextProject, nextTask, nowIso(), id, user.id);
     bumpPlan(user.id);
     const next = db.prepare("SELECT * FROM time_block WHERE id = ?").get(id) as unknown as Record<string, unknown>;
     return blockOut(next);
@@ -1347,6 +1373,7 @@ export async function registerRoutes(app: FastifyInstance) {
     const offsets = body.remindOffsets === undefined ? [0] : offsetsField(body.remindOffsets, "remindOffsets");
     const tags = body.tags === undefined ? [] : tagsField(body.tags, "tags");
     const checklist = body.checklist === undefined ? [] : checklistField(body.checklist, "checklist");
+    const estimateMinutes = estimateMinutesField(body.estimateMinutes);
     const projectId = body.projectId === null || body.projectId === undefined ? null : Number(body.projectId);
     if (projectId !== null) {
       const p = db.prepare("SELECT id FROM project WHERE id = ? AND user_id = ? AND deleted_at IS NULL").get(projectId, user.id);
@@ -1356,9 +1383,9 @@ export async function registerRoutes(app: FastifyInstance) {
     const info = db
       .prepare(
         `INSERT INTO task(user_id, project_id, title, notes, priority, tags, checklist, kind, start_date,
-                          due_time, remind_at, rrule, remind_offsets, remind_max, status, version,
+                          due_time, remind_at, rrule, remind_offsets, remind_max, estimate_minutes, status, version,
                           effective_from, sort, created_at, updated_at)
-         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'active', 1, ?, 0, ?, ?)`,
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'active', 1, ?, 0, ?, ?)`,
       )
       .run(
         user.id,
@@ -1375,6 +1402,7 @@ export async function registerRoutes(app: FastifyInstance) {
         kind === "recurring" ? JSON.stringify(rrule) : null,
         JSON.stringify(offsets),
         intIn(body.remindMax, "remindMax", 1, 5, 3),
+        estimateMinutes,
         startDate,
         ts,
         ts,
@@ -1438,6 +1466,7 @@ export async function registerRoutes(app: FastifyInstance) {
       set("remind_offsets", JSON.stringify(offsetsField(body.remindOffsets, "remindOffsets")));
     }
     if (body.remindMax !== undefined) set("remind_max", intIn(body.remindMax, "remindMax", 1, 5, 3));
+    if (body.estimateMinutes !== undefined) set("estimate_minutes", estimateMinutesField(body.estimateMinutes));
     if (body.dueTime !== undefined) set("due_time", body.dueTime === null ? null : timeStr(body.dueTime, "dueTime"));
     if (body.remindAt !== undefined) set("remind_at", body.remindAt === null ? null : timeStr(body.remindAt, "remindAt"));
     if (body.startDate !== undefined) set("start_date", dateStr(body.startDate, "startDate"));
@@ -1525,7 +1554,7 @@ export async function registerRoutes(app: FastifyInstance) {
       `UPDATE task
           SET title = ?, project_id = ?, notes = ?, priority = ?, tags = ?, checklist = ?, kind = ?,
               start_date = ?, due_time = ?, remind_at = ?, rrule = ?, remind_offsets = ?, remind_max = ?,
-              effective_from = ?, version = ?, updated_at = ?
+              estimate_minutes = ?, effective_from = ?, version = ?, updated_at = ?
         WHERE id = ? AND user_id = ?`,
     ).run(
       fields.title,
@@ -1541,6 +1570,7 @@ export async function registerRoutes(app: FastifyInstance) {
       fields.rrule,
       fields.remindOffsets,
       fields.remindMax,
+      fields.estimateMinutes,
       localDate(user.timezone),
       before.version + 1,
       ts,
@@ -3333,9 +3363,9 @@ export async function registerRoutes(app: FastifyInstance) {
       const taskMap = new Map<number, number>();
       const insertTask = db.prepare(
         `INSERT INTO task(user_id, project_id, title, notes, priority, tags, checklist, kind, start_date,
-                          due_time, remind_at, rrule, remind_offsets, remind_max, status, version,
+                          due_time, remind_at, rrule, remind_offsets, remind_max, estimate_minutes, status, version,
                           effective_from, sort, created_at, updated_at, deleted_at)
-         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       );
       const taskStatuses = new Set(["active", "paused", "archived"]);
       for (const raw of rawTasks) {
@@ -3376,6 +3406,7 @@ export async function registerRoutes(app: FastifyInstance) {
           kind === "recurring" ? JSON.stringify(rrule) : null,
           JSON.stringify(offsets),
           intIn(raw.remindMax ?? raw.remind_max, "tasks.remindMax", 1, 5, 3),
+          estimateMinutesField(raw.estimateMinutes ?? raw.estimate_minutes, "tasks.estimateMinutes"),
           status,
           Math.max(1, num(raw.version, 1)),
           dateStr(raw.effectiveFrom ?? raw.effective_from ?? startDate, "tasks.effectiveFrom"),
@@ -3534,8 +3565,8 @@ export async function registerRoutes(app: FastifyInstance) {
       }
 
       const insertBlock = db.prepare(
-        `INSERT INTO time_block(user_id, title, notes, date, start_time, end_time, project_id, created_at, updated_at, deleted_at)
-         VALUES(?,?,?,?,?,?,?,?,?,?)`,
+        `INSERT INTO time_block(user_id, title, notes, date, start_time, end_time, project_id, task_id, created_at, updated_at, deleted_at)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
       );
       for (const raw of rawBlocks) {
         if (!isPlainObject(raw)) throw bad("时间块数据格式不对", "timeBlocks");
@@ -3547,6 +3578,8 @@ export async function registerRoutes(app: FastifyInstance) {
         if (endTime === startTime) throw bad("开始时间和结束时间不能相同", "timeBlocks.endTime");
         const oldProject = raw.projectId ?? raw.project_id;
         const projectId = typeof oldProject === "number" ? projectMap.get(oldProject) ?? null : null;
+        const oldTask = raw.taskId ?? raw.task_id;
+        const taskId = typeof oldTask === "number" ? taskMap.get(oldTask) ?? null : null;
         const createdAt = ts(raw.createdAt ?? raw.created_at, now);
         const updatedAt = ts(raw.updatedAt ?? raw.updated_at, createdAt);
         insertBlock.run(
@@ -3557,6 +3590,7 @@ export async function registerRoutes(app: FastifyInstance) {
           startTime,
           endTime,
           projectId,
+          taskId,
           createdAt,
           updatedAt,
           null,
