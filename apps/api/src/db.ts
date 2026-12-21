@@ -279,6 +279,13 @@ function initTokenScopesExpiry(): void {
   `);
 }
 
+function initWebhookHeaders(): void {
+  const cols = db.prepare("PRAGMA table_info(webhook_endpoint)").all() as unknown as { name: string }[];
+  if (!cols.some((c) => c.name === "headers")) {
+    db.exec("ALTER TABLE webhook_endpoint ADD COLUMN headers TEXT NOT NULL DEFAULT '{}'");
+  }
+}
+
 function initCalDav(): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS caldav_state (
@@ -366,6 +373,7 @@ function runMigrations(): void {
     { version: 12, name: "token-scopes-expiry", up: initTokenScopesExpiry },
     { version: 13, name: "task-revisions", up: initTaskRevisions },
     { version: 14, name: "caldav-sync", up: initCalDav },
+    { version: 15, name: "webhook-custom-headers", up: initWebhookHeaders },
   ];
   for (const m of migrations) {
     if (applied.has(m.version)) continue;

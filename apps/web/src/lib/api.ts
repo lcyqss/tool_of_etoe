@@ -179,6 +179,7 @@ export interface ApiWebhookEndpoint {
   url: string;
   secret: string;
   events: string[];
+  headers: Record<string, string>;
   createdAt: string;
   updatedAt: string;
   lastDeliveryAt: string | null;
@@ -636,10 +637,12 @@ export const api = {
   revokeToken: (id: number) => request<{ ok: true }>(`/tokens/${id}`, { method: "DELETE" }),
 
   webhooks: () => request<{ items: ApiWebhookEndpoint[] }>("/webhooks"),
-  createWebhook: (payload: { name: string; url: string; events: string[] }) =>
+  createWebhook: (payload: { name: string; url: string; events: string[]; headers?: Record<string, string> }) =>
     request<ApiWebhookEndpoint>("/webhooks", { method: "POST", body: JSON.stringify(payload) }),
-  updateWebhook: (id: number, patch: { name?: string; url?: string; events?: string[] }) =>
-    request<ApiWebhookEndpoint>(`/webhooks/${id}`, { method: "PATCH", body: JSON.stringify(patch) }),
+  updateWebhook: (
+    id: number,
+    patch: { name?: string; url?: string; events?: string[]; headers?: Record<string, string> },
+  ) => request<ApiWebhookEndpoint>(`/webhooks/${id}`, { method: "PATCH", body: JSON.stringify(patch) }),
   deleteWebhook: (id: number) => request<{ ok: true }>(`/webhooks/${id}`, { method: "DELETE" }),
   testWebhook: (id: number) =>
     request<{

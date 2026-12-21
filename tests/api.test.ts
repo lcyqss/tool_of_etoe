@@ -2608,3 +2608,105 @@ test("CalDAV 双向同步第一阶段：发现、任务 VTODO、时间块 VEVENT
   assert.ok(eventsSync3.text.includes("/caldav/calendars/admin/events/dav-event-1.ics"));
   assert.ok(eventsSync3.text.includes("HTTP/1.1 404 Not Found"));
 });
+
+test("Webhook 自定义请求头与编辑：校验、测试投递/事件投递携带、PATCH 更新与签名", async () => {
+  const received: { headers: Record<string, string | string[] | undefined>; body: string }[] = [];
+  const receiver = createServer((req, res) => {
+    let body = "";
+    req.on("data", (chunk) => (body += chunk));
+    req.on("end", () => {
+      received.push({ headers: req.headers, body });
+      res.writeHead(204);
+      res.end();
+    });
+  });
+  await new Promise<void>((resolve) => receiver.listen(0, "127.0.0.1", () => resolve()));
+  const port = (receiver.address() as net.AddressInfo).port;
+  const hookUrl = `http://127.0.0.1:${port}/custom-headers`;
+  try {
+    const invalidCases: Record<string, unknown>[] = [
+      ["Authorization: Bearer x"],
+      { "X-eToe-Signature": "evil" },
+      { "Content-Type": "text/plain" },
+      { "User-Agent": "fake" },
+      { "Bad Header": "x" },
+      { "X-Test": "line1\nline2" },
+      { "x-dup": "1", "X-Dup": "2" },
+      Object.fromEntries(Array.from({ length: 11 }, (_, i) => [`X-H${i}`, "v"])),
+    ];
+    for (const headers of invalidCases) {
+      const r = await admin.post("/webhooks", {
+        name: "非法请求头",
+        url: hookUrl,
+        events: ["task.created"],
+        headers,
+      });
+      assert.equal(r.status, 400, `应拒绝非法 headers ${JSON.stringify(headers)}: ${r.text}`);
+    }
+
+    const created = await admin.post("/webhooks", {
+      name: "自定义头测试",
+      url: hookUrl,
+      events: ["task.created", "inbox.captured"],
+      headers: { Authorization: "Bearer hook-token", "X-Custom": "one" },
+    });
+    assert.equal(created.status, 201, created.text);
+    assert.deepEqual(created.data.headers, { Authorization: "Bearer hook-token", "X-Custom": "one" });
+    const endpointId = created.data.id as number;
+    const secret = created.data.secret as string;
+
+    const tested = await admin.post(`/webhooks/${endpointId}/test`, {});
+    assert.equal(tested.status, 200, tested.text);
+    assert.equal(tested.data.ok, true);
+    assert.equal(received.length, 1);
+    assert.equal(received[0].headers.authorization, "Bearer hook-token");
+    assert.equal(received[0].headers["x-custom"], "one");
+    assert.equal(received[0].headers["x-etoe-event"], "ping");
+    assert.match(String(received[0].headers["x-etoe-signature"]), /^sha256=[0-9a-f]{64}$/);
+    assert.equal(JSON.parse(received[0].body).event, "ping");
+
+    // 触发 task.created 事件：同样携带自定义头，且保留头没有被覆盖
+    const task = await createTask(admin, { title: "Webhook 自定义头任务", startDate: "2030-04-01" });
+    for (let i = 0; i < 80 && received.length < 2; i++) await new Promise((r) => setTimeout(r, 50));
+    assert.ok(received.length >= 2, "应收到 task.created 事件投递");
+    const eventReq = received.find((r) => r.headers["x-etoe-event"] === "task.created");
+    assert.ok(eventReq);
+    assert.equal(eventReq.headers.authorization, "Bearer hook-token");
+    assert.equal(eventReq.headers["x-custom"], "one");
+    assert.equal(eventReq.headers["content-type"], "application/json");
+    assert.equal(JSON.parse(eventReq.body).data.taskId, task.id);
+    const expectedSig = "sha256=" + createHmac("sha256", secret).update(eventReq.body).digest("hex");
+    assert.equal(eventReq.headers["x-etoe-signature"], expectedSig);
+
+    // PATCH：编辑名称、地址、事件与自定义请求头，旧自定义头不再发送
+    const beforePatch = received.length;
+    const patched = await admin.patch(`/webhooks/${endpointId}`, {
+      name: "自定义头测试-改",
+      events: ["inbox.captured"],
+      headers: { "X-New": "two" },
+    });
+    assert.equal(patched.status, 200, patched.text);
+    assert.equal(patched.data.name, "自定义头测试-改");
+    assert.deepEqual(patched.data.events, ["inbox.captured"]);
+    assert.deepEqual(patched.data.headers, { "X-New": "two" });
+    const test2 = await admin.post(`/webhooks/${endpointId}/test`, {});
+    assert.equal(test2.status, 200, test2.text);
+    assert.equal(received.length, beforePatch + 1);
+    const req2 = received[received.length - 1];
+    assert.equal(req2.headers["x-new"], "two");
+    assert.equal(req2.headers["x-custom"], undefined);
+    assert.equal(req2.headers.authorization, undefined);
+    assert.equal(req2.headers["x-etoe-event"], "ping");
+
+    // 清空自定义请求头并确认列表返回 {}；删除端点清理
+    const cleared = await admin.patch(`/webhooks/${endpointId}`, { headers: {} });
+    assert.equal(cleared.status, 200, cleared.text);
+    assert.deepEqual(cleared.data.headers, {});
+    const listed = (await admin.get("/webhooks")).data.items.find((x: any) => x.id === endpointId);
+    assert.ok(listed);
+    assert.deepEqual(listed.headers, {});
+    assert.equal((await admin.delete(`/webhooks/${endpointId}`)).status, 200);
+  } finally {
+    await new Promise<void>((resolve) => receiver.close(() => resolve()));
+  }
+});

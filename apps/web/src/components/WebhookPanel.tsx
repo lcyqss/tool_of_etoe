@@ -18,6 +18,45 @@ const STATUS_LABEL: Record<ApiWebhookDelivery["status"], string> = {
   failed: "失败",
 };
 
+const HEADER_NAME_RE = /^[A-Za-z0-9!#$%&'*+\-.^_`|~]+$/;
+const RESERVED_HEADER_RE =
+  /^(?:host|content-length|transfer-encoding|connection|upgrade|expect|trailer|te|content-type|user-agent|x-etoe-.+)$/i;
+
+/** 把「每行一个 名称: 值」解析成自定义请求头对象，校验规则与服务端一致 */
+function parseHeaderLines(text: string): { headers: Record<string, string>; error: string } {
+  const headers: Record<string, string> = {};
+  const seen = new Set<string>();
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith("#")) continue;
+    const idx = line.indexOf(":");
+    if (idx <= 0) return { headers: {}, error: `请求头格式应为「名称: 值」：${line.slice(0, 30)}` };
+    const name = line.slice(0, idx).trim();
+    const value = line.slice(idx + 1).trim();
+    if (!name || name.length > 64 || !HEADER_NAME_RE.test(name)) {
+      return { headers: {}, error: `请求头名称不合法：${name.slice(0, 30)}` };
+    }
+    if (RESERVED_HEADER_RE.test(name)) {
+      return { headers: {}, error: `请求头 ${name} 由 eToe 保留，不能自定义` };
+    }
+    const lower = name.toLowerCase();
+    if (seen.has(lower)) return { headers: {}, error: `请求头 ${name} 重复` };
+    seen.add(lower);
+    if (value.length > 512 || /[\r\n\0]/.test(value)) {
+      return { headers: {}, error: `请求头 ${name} 的值过长或包含非法字符` };
+    }
+    headers[name] = value;
+    if (Object.keys(headers).length > 10) return { headers: {}, error: "自定义请求头最多 10 个" };
+  }
+  return { headers, error: "" };
+}
+
+function formatHeaderLines(headers: Record<string, string> | undefined): string {
+  return Object.entries(headers ?? {})
+    .map(([k, v]) => `${k}: ${v}`)
+    .join("\n");
+}
+
 /** 设置页：出站 Webhook 地址管理、事件订阅、签名密钥、测试投递与投递历史 */
 export function WebhookPanel() {
   const { notify } = useStore();
@@ -27,6 +66,7 @@ export function WebhookPanel() {
   const [name, setName] = useState("");
   const [url, setUrl] = useState("");
   const [events, setEvents] = useState<string[]>(ALL_EVENTS);
+  const [headersText, setHeadersText] = useState("");
   const [creating, setCreating] = useState(false);
   const [testingId, setTestingId] = useState<number | null>(null);
   const [armedId, setArmedId] = useState<number | null>(null);
@@ -35,6 +75,14 @@ export function WebhookPanel() {
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState("");
   const [retryingId, setRetryingId] = useState<number | null>(null);
+  const [bulkRetrying, setBulkRetrying] = useState(false);
+  const [editId, setEditId] = useState<number | null>(null);
+  const [editName, setEditName] = useState("");
+  const [editUrl, setEditUrl] = useState("");
+  const [editEvents, setEditEvents] = useState<string[]>([]);
+  const [editHeadersText, setEditHeadersText] = useState("");
+  const [editError, setEditError] = useState("");
+  const [editSaving, setEditSaving] = useState(false);
 
   async function refresh() {
     try {
@@ -93,18 +141,77 @@ export function WebhookPanel() {
       setError("至少选择一个事件");
       return;
     }
+    const parsedHeaders = parseHeaderLines(headersText);
+    if (parsedHeaders.error) {
+      setError(parsedHeaders.error);
+      return;
+    }
     setCreating(true);
     setError("");
     try {
-      await api.createWebhook({ name: n, url: u, events });
+      await api.createWebhook({ name: n, url: u, events, headers: parsedHeaders.headers });
       setName("");
       setUrl("");
+      setHeadersText("");
       await refresh();
       notify("已添加 Webhook");
     } catch (e) {
       setError(e instanceof Error ? e.message : "添加失败");
     } finally {
       setCreating(false);
+    }
+  }
+
+  function startEdit(ep: ApiWebhookEndpoint) {
+    setEditId(ep.id);
+    setEditName(ep.name);
+    setEditUrl(ep.url);
+    setEditEvents([...ep.events]);
+    setEditHeadersText(formatHeaderLines(ep.headers));
+    setEditError("");
+  }
+
+  function toggleEditEvent(id: string) {
+    setEditEvents((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+    setEditError("");
+  }
+
+  async function saveEdit(id: number) {
+    const n = editName.trim();
+    const u = editUrl.trim();
+    if (!n) {
+      setEditError("给 Webhook 起个名字");
+      return;
+    }
+    if (!u) {
+      setEditError("填写接收地址");
+      return;
+    }
+    if (editEvents.length === 0) {
+      setEditError("至少选择一个事件");
+      return;
+    }
+    const parsedHeaders = parseHeaderLines(editHeadersText);
+    if (parsedHeaders.error) {
+      setEditError(parsedHeaders.error);
+      return;
+    }
+    setEditSaving(true);
+    setEditError("");
+    try {
+      const updated = await api.updateWebhook(id, {
+        name: n,
+        url: u,
+        events: editEvents,
+        headers: parsedHeaders.headers,
+      });
+      setItems((prev) => prev.map((x) => (x.id === id ? updated : x)));
+      setEditId(null);
+      notify("已保存 Webhook");
+    } catch (e) {
+      setEditError(e instanceof Error ? e.message : "保存失败");
+    } finally {
+      setEditSaving(false);
     }
   }
 
@@ -145,11 +252,32 @@ export function WebhookPanel() {
     }
   }
 
+  async function retryAllFailed(endpointId: number) {
+    if (bulkRetrying || retryingId !== null) return;
+    const failed = deliveries.filter((d) => d.status === "failed");
+    if (failed.length === 0) return;
+    setBulkRetrying(true);
+    let ok = 0;
+    for (const d of failed) {
+      try {
+        const r = await api.retryWebhookDelivery(d.id);
+        if (r.status === "success") ok += 1;
+      } catch {
+        /* 单条失败继续处理下一条 */
+      }
+    }
+    setBulkRetrying(false);
+    notify(`已重投 ${failed.length} 条失败记录，成功 ${ok} 条`);
+    await refresh();
+    await loadDeliveries(endpointId);
+  }
+
   async function remove(id: number) {
     try {
       await api.deleteWebhook(id);
       setItems((prev) => prev.filter((x) => x.id !== id));
       if (openId === id) setOpenId(null);
+      if (editId === id) setEditId(null);
       notify("已删除 Webhook");
     } catch (e) {
       notify(e instanceof Error ? e.message : "删除失败");
@@ -186,7 +314,9 @@ export function WebhookPanel() {
             <code>X-eToe-Event</code> 为事件名，<code>X-eToe-Signature</code> 为{" "}
             <code>sha256=HMAC-SHA256(secret, 原始请求体)</code>。事件先写入持久化队列：单次请求 5 秒超时，失败自动退避重试最多 5 次
             （30 秒 / 2 分钟 / 8 分钟 / 32 分钟），同一条投递的各次重试共用同一个{" "}
-            <code>X-eToe-Delivery</code> 便于接收端去重；可在下方查看最近投递历史并手动重投失败记录（最多保留 200 条）。
+            <code>X-eToe-Delivery</code> 便于接收端去重；可在下方查看最近投递历史、手动重投失败记录或一键重投全部失败项（最多保留 200 条）。
+            每个地址支持最多 10 个自定义请求头（例如 <code>Authorization</code>），但不能覆盖 <code>Content-Type</code>、{" "}
+            <code>User-Agent</code> 或 <code>X-eToe-*</code> 等保留头；地址、订阅事件与请求头可随时编辑。
             最多 10 个地址，配置与投递历史不进入导出备份。
           </div>
         </div>
@@ -238,6 +368,16 @@ export function WebhookPanel() {
             {creating ? "添加中…" : "添加 Webhook"}
           </button>
         </div>
+        <textarea
+          className="control webhook-headers-input"
+          rows={2}
+          value={headersText}
+          placeholder={"自定义请求头（可选，每行一个，例如：\nAuthorization: Bearer xxx"}
+          onChange={(e) => {
+            setHeadersText(e.target.value);
+            setError("");
+          }}
+        />
       </div>
       {error && <div className="field-error">{error}</div>}
 
@@ -256,6 +396,16 @@ export function WebhookPanel() {
                     <em className="badge">{ep.events.map(eventLabel).join(" / ")}</em>
                   </div>
                   <div className="hint webhook-url">{ep.url}</div>
+                  {Object.keys(ep.headers ?? {}).length > 0 && (
+                    <div className="hint webhook-headers-view">
+                      自定义请求头：
+                      {Object.entries(ep.headers).map(([k, v]) => (
+                        <code key={k} className="webhook-header-chip" title={`${k}: ${v}`}>
+                          {k}: {v}
+                        </code>
+                      ))}
+                    </div>
+                  )}
                   <div className="hint webhook-secret-row">
                     签名密钥：<code className="webhook-secret">{ep.secret}</code>
                     <button className="ghost sm" onClick={() => void copy(ep.secret)}>
@@ -271,6 +421,12 @@ export function WebhookPanel() {
                   </div>
                 </div>
                 <div className="webhook-actions">
+                  <button
+                    className="ghost sm"
+                    onClick={() => (editId === ep.id ? setEditId(null) : startEdit(ep))}
+                  >
+                    {editId === ep.id ? "收起编辑" : "编辑"}
+                  </button>
                   <button className="ghost sm" onClick={() => toggleHistory(ep.id)}>
                     {openId === ep.id ? "收起记录" : "投递记录"}
                   </button>
@@ -286,13 +442,87 @@ export function WebhookPanel() {
                 </div>
               </div>
 
+              {editId === ep.id && (
+                <div className="webhook-edit">
+                  <div className="webhook-create-row">
+                    <input
+                      className="control webhook-name-input"
+                      value={editName}
+                      maxLength={40}
+                      placeholder="名称"
+                      onChange={(e) => {
+                        setEditName(e.target.value);
+                        setEditError("");
+                      }}
+                    />
+                    <input
+                      className="control webhook-url-input"
+                      value={editUrl}
+                      maxLength={500}
+                      placeholder="https://example.com/webhook"
+                      onChange={(e) => {
+                        setEditUrl(e.target.value);
+                        setEditError("");
+                      }}
+                    />
+                  </div>
+                  <div className="chips webhook-edit-events">
+                    {EVENTS.map((ev) => (
+                      <button
+                        key={ev.id}
+                        className={`chip${editEvents.includes(ev.id) ? " on" : ""}`}
+                        onClick={() => toggleEditEvent(ev.id)}
+                      >
+                        {ev.label}
+                      </button>
+                    ))}
+                  </div>
+                  <textarea
+                    className="control webhook-headers-input"
+                    rows={2}
+                    value={editHeadersText}
+                    placeholder={"自定义请求头（可选，每行一个，例如：\nAuthorization: Bearer xxx"}
+                    onChange={(e) => {
+                      setEditHeadersText(e.target.value);
+                      setEditError("");
+                    }}
+                  />
+                  {editError && <div className="field-error">{editError}</div>}
+                  <div className="inline webhook-edit-actions">
+                    <button className="ghost sm" disabled={editSaving} onClick={() => setEditId(null)}>
+                      取消
+                    </button>
+                    <button
+                      className="primary sm"
+                      disabled={
+                        editSaving || !editName.trim() || !editUrl.trim() || editEvents.length === 0
+                      }
+                      onClick={() => void saveEdit(ep.id)}
+                    >
+                      {editSaving ? "保存中…" : "保存修改"}
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {openId === ep.id && (
                 <div className="webhook-history">
                   <div className="webhook-history-head">
                     <span className="setting-title">最近投递记录</span>
-                    <button className="ghost sm" disabled={historyLoading} onClick={() => void loadDeliveries(ep.id)}>
-                      {historyLoading ? "刷新中…" : "刷新"}
-                    </button>
+                    <div className="inline">
+                      {deliveries.some((d) => d.status === "failed") && (
+                        <button
+                          className="ghost sm"
+                          disabled={bulkRetrying || retryingId !== null}
+                          onClick={() => void retryAllFailed(ep.id)}
+                        >
+                          {bulkRetrying ? "重投中…" : "全部重投失败项"}
+                        </button>
+                      )}
+                      <button className="ghost sm" disabled={historyLoading} onClick={() => void loadDeliveries(ep.id)}>
+                        {historyLoading ? "刷新中…" : "刷新"}
+                      </button>
+                    </div>
                   </div>
                   {historyError && <div className="field-error">{historyError}</div>}
                   {historyLoading && deliveries.length === 0 ? (

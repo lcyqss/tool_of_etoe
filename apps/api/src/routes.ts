@@ -28,6 +28,7 @@ import {
   webhookDeliveryOut,
   webhookEndpointById,
   webhookEndpointOut,
+  webhookHeadersField,
   webhookSecret,
   WEBHOOK_EVENTS,
 } from "./webhooks.ts";
@@ -803,6 +804,7 @@ export async function registerRoutes(app: FastifyInstance) {
     const name = str(body.name, "name", 1, 40);
     const url = webhookUrlField(body.url);
     const events = webhookEventsField(body.events);
+    const headers = webhookHeadersField(body.headers);
     const count = (
       db
         .prepare("SELECT COUNT(*) AS n FROM webhook_endpoint WHERE user_id = ? AND deleted_at IS NULL")
@@ -812,9 +814,10 @@ export async function registerRoutes(app: FastifyInstance) {
     const ts = nowIso();
     const info = db
       .prepare(
-        "INSERT INTO webhook_endpoint(user_id, name, url, secret, events, created_at, updated_at) VALUES(?,?,?,?,?,?,?)",
+        `INSERT INTO webhook_endpoint(user_id, name, url, secret, events, headers, created_at, updated_at)
+         VALUES(?,?,?,?,?,?,?,?)`,
       )
-      .run(user.id, name, url, webhookSecret(), JSON.stringify(events), ts, ts);
+      .run(user.id, name, url, webhookSecret(), JSON.stringify(events), JSON.stringify(headers), ts, ts);
     const row = db.prepare("SELECT * FROM webhook_endpoint WHERE id = ?").get(Number(info.lastInsertRowid)) as unknown as Record<
       string,
       unknown
@@ -834,9 +837,11 @@ export async function registerRoutes(app: FastifyInstance) {
       body.events !== undefined
         ? webhookEventsField(body.events)
         : (JSON.parse(row.events) as string[]);
+    const headersJson =
+      body.headers !== undefined ? JSON.stringify(webhookHeadersField(body.headers)) : (row.headers ?? "{}");
     db.prepare(
-      "UPDATE webhook_endpoint SET name = ?, url = ?, events = ?, updated_at = ? WHERE id = ? AND user_id = ?",
-    ).run(name, url, JSON.stringify(events), nowIso(), id, user.id);
+      "UPDATE webhook_endpoint SET name = ?, url = ?, events = ?, headers = ?, updated_at = ? WHERE id = ? AND user_id = ?",
+    ).run(name, url, JSON.stringify(events), headersJson, nowIso(), id, user.id);
     const next = webhookEndpointById(user.id, id)!;
     return webhookEndpointOut(next as unknown as Record<string, unknown>);
   });

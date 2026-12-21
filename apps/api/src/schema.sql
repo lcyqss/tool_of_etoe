@@ -210,6 +210,7 @@ CREATE TABLE IF NOT EXISTS webhook_endpoint (
   url              TEXT NOT NULL,
   secret           TEXT NOT NULL,
   events           TEXT NOT NULL DEFAULT '[]',
+  headers          TEXT NOT NULL DEFAULT '{}',
   created_at       TEXT NOT NULL,
   updated_at       TEXT NOT NULL,
   last_delivery_at TEXT,

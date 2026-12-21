@@ -209,13 +209,21 @@ test("核心日常流程：初始化 → 快记 → 单次改期 → 完成 → 
   await expect(readTokenRow).toBeVisible();
   await expect(readTokenRow).toContainText("权限：只读");
   await expect(readTokenRow).toContainText("有效至");
-  // 8.2 出站 Webhook：添加一个地址（不会立即投递）
+  // 8.2 出站 Webhook：添加一个地址（自定义请求头），并可编辑名称/请求头
   await expect(page.locator(".settings")).toContainText("出站 Webhook");
   await page.locator(".webhook-name-input").fill("E2E 自动化");
   await page.locator(".webhook-url-input").fill("http://127.0.0.1:4179/hook");
+  await page.locator(".webhook-create .webhook-headers-input").fill("X-E2E: yes");
   await page.getByRole("button", { name: "添加 Webhook" }).click();
   const webhookRow = page.locator(".webhook-row", { hasText: "E2E 自动化" });
   await expect(webhookRow).toBeVisible();
+  await expect(webhookRow).toContainText("X-E2E: yes");
+  await webhookRow.getByRole("button", { name: "编辑" }).click();
+  await expect(page.locator(".webhook-edit")).toBeVisible();
+  await page.locator(".webhook-edit .webhook-headers-input").fill("X-E2E: edited");
+  await page.getByRole("button", { name: "保存修改" }).click();
+  await expect(page.locator(".webhook-edit")).toBeHidden();
+  await expect(webhookRow).toContainText("X-E2E: edited");
   // 测试投递会写入持久队列并出现在投递历史里
   await webhookRow.getByRole("button", { name: "测试" }).click();
   await expect(webhookRow).toContainText("最近投递 HTTP 200", { timeout: 10_000 });
