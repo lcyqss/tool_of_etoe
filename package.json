@@ -13,6 +13,7 @@
     "dev:api": "pnpm --filter api dev",
     "seed": "pnpm --filter api seed",
     "build": "pnpm --filter web build",
-    "test": "node --disable-warning=ExperimentalWarning --test tests/api.test.ts"
+    "test": "node --disable-warning=ExperimentalWarning --test tests/api.test.ts",
+    "verify:android-hot-update": "node apps/web/e2e/android-hot-update.mjs"
   }
 }
