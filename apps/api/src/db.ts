@@ -279,6 +279,42 @@ function initTokenScopesExpiry(): void {
   `);
 }
 
+function initCalDav(): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS caldav_state (
+      user_id      INTEGER NOT NULL,
+      collection   TEXT NOT NULL,
+      plan_version INTEGER NOT NULL DEFAULT -1,
+      sync_rev     INTEGER NOT NULL DEFAULT 0,
+      snapshot     TEXT NOT NULL DEFAULT '{}',
+      updated_at   TEXT NOT NULL,
+      PRIMARY KEY (user_id, collection)
+    );
+    CREATE TABLE IF NOT EXISTS caldav_change (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id    INTEGER NOT NULL,
+      collection TEXT NOT NULL,
+      rev        INTEGER NOT NULL,
+      resource   TEXT NOT NULL,
+      deleted    INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS caldav_link (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id    INTEGER NOT NULL,
+      collection TEXT NOT NULL,
+      resource   TEXT NOT NULL,
+      uid        TEXT NOT NULL,
+      entity_id  INTEGER NOT NULL,
+      created_at TEXT NOT NULL,
+      UNIQUE (user_id, collection, resource),
+      UNIQUE (user_id, collection, uid)
+    );
+    CREATE INDEX IF NOT EXISTS ix_caldav_change_lookup ON caldav_change(user_id, collection, rev);
+    CREATE INDEX IF NOT EXISTS ix_caldav_link_entity ON caldav_link(user_id, collection, entity_id);
+  `);
+}
+
 function initTaskRevisions(): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS task_revision (
@@ -329,6 +365,7 @@ function runMigrations(): void {
     { version: 11, name: "webhook-delivery-queue", up: initWebhookDeliveryQueue },
     { version: 12, name: "token-scopes-expiry", up: initTokenScopesExpiry },
     { version: 13, name: "task-revisions", up: initTaskRevisions },
+    { version: 14, name: "caldav-sync", up: initCalDav },
   ];
   for (const m of migrations) {
     if (applied.has(m.version)) continue;

@@ -4,6 +4,7 @@ import cors from "@fastify/cors";
 import websocket from "@fastify/websocket";
 import { db, setState, type UserRow } from "./db.ts";
 import { registerRoutes } from "./routes.ts";
+import { registerCalDav } from "./caldav.ts";
 import { materialize } from "./materialize.ts";
 import { runDueWebhookDeliveries } from "./webhooks.ts";
 import { nowIso } from "./time.ts";
@@ -34,6 +35,14 @@ app.addContentTypeParser("application/json", { parseAs: "string" }, (_req, body,
     done(Object.assign(new Error("请求体不是合法 JSON"), { statusCode: 400, code: "INVALID_JSON" }), undefined);
   }
 });
+// CalDAV：PROPFIND/REPORT 的 XML 与 PUT 的 iCalendar 都是文本请求体
+const caldavBodyParser = (_req: unknown, body: string | Buffer, done: (err: null, value: string) => void) => {
+  done(null, typeof body === "string" ? body : body.toString("utf8"));
+};
+for (const contentType of ["application/xml", "text/xml", "text/calendar"]) {
+  app.addContentTypeParser(contentType, { parseAs: "string" }, caldavBodyParser as never);
+}
+
 // Capacitor WebView 的页面来源是 https://localhost / capacitor://localhost，
 // 跨源调 API 必须放行（客户端用 Bearer，不依赖 Cookie）
 await app.register(cors, {
@@ -44,12 +53,13 @@ await app.register(cors, {
     "https://etoe.pidexe.eu.org",
     "http://127.0.0.1:5177",
   ],
-  methods: ["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+  methods: ["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS", "PROPFIND", "REPORT", "PROPPATCH", "MKCOL"],
   allowedHeaders: ["Content-Type", "Authorization", "If-Match", "Idempotency-Key", "If-None-Match"],
   exposedHeaders: ["ETag"],
   maxAge: 600,
 });
 await registerRoutes(app);
+registerCalDav(app);
 
 /** 调度 tick：补齐实例 + 心跳时间（docs/spec/02 §2.1） */
 function tick() {

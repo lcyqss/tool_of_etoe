@@ -2,9 +2,9 @@ import { useEffect, useState } from "react";
 import { api, getBase } from "../lib/api";
 import { useStore } from "../store";
 
-/** 设置页：ICS 日历订阅地址（含令牌，日历客户端可免请求头自动刷新） */
+/** 设置页：ICS 日历订阅地址 + CalDAV 双向同步账户地址 */
 export function CalendarSubscriptionPanel() {
-  const { notify } = useStore();
+  const { notify, me } = useStore();
   const [url, setUrl] = useState<string | null>(null);
   const [createdAt, setCreatedAt] = useState<string | null>(null);
   const [lastAccessedAt, setLastAccessedAt] = useState<string | null>(null);
@@ -15,6 +15,7 @@ export function CalendarSubscriptionPanel() {
 
   const base = (getBase() || window.location.origin).replace(/\/+$/, "");
   const fullUrl = url ? `${base}${url}` : "";
+  const caldavUrl = `${base}/api/v1/caldav/`;
 
   useEffect(() => {
     let cancelled = false;
@@ -87,9 +88,19 @@ export function CalendarSubscriptionPanel() {
     }
   }
 
+  async function copyCaldav() {
+    try {
+      await navigator.clipboard.writeText(caldavUrl);
+      notify("已复制 CalDAV 地址");
+    } catch {
+      notify("复制失败，请手动选择文本复制");
+    }
+  }
+
   return (
-    <section>
-      <h3>日历订阅</h3>
+    <>
+      <section>
+        <h3>日历订阅</h3>
       <div className="setting-row">
         <div>
           <div className="setting-title">ICS 订阅地址</div>
@@ -135,5 +146,32 @@ export function CalendarSubscriptionPanel() {
       )}
       {error && <div className="field-error">{error}</div>}
     </section>
+    <section>
+      <h3>CalDAV 双向同步</h3>
+      <div className="setting-row">
+        <div>
+          <div className="setting-title">CalDAV 账户地址</div>
+          <div className="hint">
+            在 Apple 日历 / 提醒事项、Thunderbird、DAVx5 等支持 CalDAV
+            的客户端里添加账户：服务器填下面地址，用户名填「{me?.username ?? "当前登录用户名"}」，密码填在下方「API
+            令牌」中生成的令牌（需勾选 read 与 write 权限；Webhook 令牌不可用）。
+          </div>
+        </div>
+        <div className="inline">
+          <button className="ghost sm" onClick={() => void copyCaldav()}>
+            复制 CalDAV 地址
+          </button>
+        </div>
+      </div>
+      <div className="calendar-sub-box">
+        <code className="caldav-url">{caldavUrl}</code>
+        <div className="hint">
+          「eToe 任务」集合对应任务（VTODO：标题、备注、优先级、标签、截止日期时间、每天/每周/每月循环；客户端标记完成会归档任务）；「eToe
+          日程」集合对应时间块（VEVENT：标题、备注、起止时间，24 小时内，全天日程按 00:00–23:59 保存）。删除会进入 eToe
+          回收站；暂不支持共享日历、参与者、提醒闹钟、跨多日或循环日程，以及新建额外日历集合。
+        </div>
+      </div>
+    </section>
+  </>
   );
 }

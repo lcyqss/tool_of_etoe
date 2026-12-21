@@ -225,8 +225,10 @@ test("核心日常流程：初始化 → 快记 → 单次改期 → 完成 → 
   await expect(webhookHistory).toContainText("测试 ping");
   await expect(webhookHistory).toContainText("成功");
   await expect(webhookHistory).toContainText("第 1/1 次");
-  // 8.3 日历订阅：生成 ICS 订阅地址
+  // 8.3 日历订阅：生成 ICS 订阅地址；CalDAV 双向同步账户地址
   await expect(page.locator(".settings")).toContainText("日历订阅");
+  await expect(page.locator(".settings")).toContainText("CalDAV 双向同步");
+  await expect(page.locator(".caldav-url")).toContainText("/api/v1/caldav/");
   await page.getByRole("button", { name: "生成订阅地址" }).click();
   await expect(page.locator(".calendar-sub-url")).toContainText("/api/v1/calendar.ics?token=cal_");
   // 8.4 多端提醒路由与提醒排障：切到主设备优先后策略面板同步更新

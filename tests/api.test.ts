@@ -2189,3 +2189,422 @@ test("设备令牌（Bearer）鉴权与吊销", async () => {
   assert.equal(afterRevoke.status, 401);
   assert.equal((await bearer.get("/export.ics")).status, 401);
 });
+
+test("CalDAV 双向同步第一阶段：发现、任务 VTODO、时间块 VEVENT、ETag 与 sync-collection", async () => {
+  const meRes = await admin.get("/auth/me");
+  const tz = meRes.data.user.timezone as string;
+  const fullTok = await admin.post("/tokens", {
+    name: "CalDAV 双向同步",
+    scopes: ["read", "write"],
+    expiresInDays: 30,
+  });
+  assert.equal(fullTok.status, 201, fullTok.text);
+  const roTok = await admin.post("/tokens", { name: "CalDAV 只读", scopes: ["read"] });
+  assert.equal(roTok.status, 201, roTok.text);
+  const hookTok = await admin.post("/tokens", { name: "CalDAV Webhook", kind: "webhook" });
+  assert.equal(hookTok.status, 201, hookTok.text);
+
+  const token = fullTok.data.token as string;
+  const readonlyToken = roTok.data.token as string;
+  const webhookToken = hookTok.data.token as string;
+  const davBase = `${baseUrl}/api/v1/caldav`;
+  const basic = (user: string, pass: string) => "Basic " + Buffer.from(`${user}:${pass}`).toString("base64");
+
+  async function dav(
+    method: string,
+    p: string,
+    options: {
+      body?: string;
+      headers?: Record<string, string>;
+      auth?: string | null;
+      contentType?: string;
+    } = {},
+  ) {
+    const headers: Record<string, string> = { ...(options.headers ?? {}) };
+    if (options.auth !== null) headers.Authorization = options.auth ?? basic("admin", token);
+    if (options.body !== undefined) headers["Content-Type"] = options.contentType ?? "application/xml; charset=utf-8";
+    const res = await fetch(`${davBase}${p}`, { method, headers, body: options.body });
+    const text = await res.text();
+    return { status: res.status, text, headers: res.headers };
+  }
+
+  const propfindBody =
+    '<?xml version="1.0" encoding="utf-8"?><D:propfind xmlns:D="DAV:"><D:allprop/></D:propfind>';
+  const stamp = (date: string, time: string) =>
+    zonedToUtc(date, time, tz)
+      .replace(/[-:]/g, "")
+      .replace(/\.\d{3}/, "");
+  const vtodo = (uid: string, summary: string, extra = "") =>
+    `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Test//EN\r\nBEGIN:VTODO\r\nUID:${uid}\r\n` +
+    `DTSTAMP:20300101T000000Z\r\nSUMMARY:${summary}\r\n${extra}END:VTODO\r\nEND:VCALENDAR\r\n`;
+  const vevent = (uid: string, summary: string, start: string, end: string, extra = "") =>
+    `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Test//EN\r\nBEGIN:VEVENT\r\nUID:${uid}\r\n` +
+    `DTSTAMP:20300101T000000Z\r\nDTSTART:${start}\r\nDTEND:${end}\r\nSUMMARY:${summary}\r\n` +
+    `${extra}END:VEVENT\r\nEND:VCALENDAR\r\n`;
+  const syncBody = (syncToken: string, withData = true) =>
+    '<?xml version="1.0" encoding="utf-8"?>' +
+    '<D:sync-collection xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">' +
+    `<D:sync-token>${syncToken}</D:sync-token><D:sync-level>1</D:sync-level>` +
+    `<D:prop><D:getetag/>${withData ? "<C:calendar-data/>" : ""}</D:prop></D:sync-collection>`;
+  const syncRev = (text: string, collection: string): number => {
+    const m = new RegExp(`<D:sync-token>[^<]*\\/${collection}\\/(\\d+)<\\/D:sync-token>`).exec(text);
+    assert.ok(m, `未找到 sync-token：${text.slice(0, 400)}`);
+    return Number(m[1]);
+  };
+
+  // 鉴权：未登录 401、错误密码/用户名/Webhook 令牌 401、只读令牌可读不可写
+  const noAuth = await dav("PROPFIND", "/", { auth: null, body: propfindBody });
+  assert.equal(noAuth.status, 401);
+  assert.match(noAuth.headers.get("www-authenticate") ?? "", /^Basic /);
+  assert.equal((await dav("PROPFIND", "/", { auth: basic("admin", "etp_wrong"), body: propfindBody })).status, 401);
+  assert.equal((await dav("PROPFIND", "/", { auth: basic("other", token), body: propfindBody })).status, 401);
+  assert.equal((await dav("PROPFIND", "/", { auth: basic("admin", webhookToken), body: propfindBody })).status, 401);
+  assert.equal((await dav("PROPFIND", "/", { auth: null, body: propfindBody })).headers.get("dav")?.includes("calendar-access") ?? false, false);
+  const roRoot = await dav("PROPFIND", "/", { auth: basic("admin", readonlyToken), body: propfindBody });
+  assert.equal(roRoot.status, 207, roRoot.text);
+  assert.match(roRoot.headers.get("dav") ?? "", /calendar-access/);
+  const roPut = await dav("PUT", "/calendars/admin/tasks/readonly.ics", {
+    auth: basic("admin", readonlyToken),
+    body: vtodo("ro-uid@test", "只读令牌不应写入"),
+  });
+  assert.equal(roPut.status, 403);
+
+  // 发现：root → principal → calendar home → 两个集合
+  const root = await dav("PROPFIND", "/", { body: propfindBody });
+  assert.equal(root.status, 207, root.text);
+  assert.ok(root.text.includes("/api/v1/caldav/principals/admin/"));
+  assert.ok(root.text.includes("current-user-principal"));
+  const principal = await dav("PROPFIND", "/principals/admin/", { body: propfindBody });
+  assert.equal(principal.status, 207, principal.text);
+  assert.ok(principal.text.includes("calendar-home-set"));
+  assert.ok(principal.text.includes("/api/v1/caldav/calendars/admin/"));
+  const home = await dav("PROPFIND", "/calendars/admin/", {
+    headers: { Depth: "1" },
+    body: propfindBody,
+  });
+  assert.equal(home.status, 207, home.text);
+  assert.ok(home.text.includes("/api/v1/caldav/calendars/admin/tasks/"));
+  assert.ok(home.text.includes("/api/v1/caldav/calendars/admin/events/"));
+  assert.ok(home.text.includes('name="VTODO"'));
+  assert.ok(home.text.includes('name="VEVENT"'));
+
+  const tasksPath = "/calendars/admin/tasks/";
+  const baseTasks = await dav("PROPFIND", tasksPath, { headers: { Depth: "1" }, body: propfindBody });
+  assert.equal(baseTasks.status, 207, baseTasks.text);
+  assert.ok(baseTasks.text.includes("supported-calendar-component-set"));
+  assert.ok(baseTasks.text.includes("getctag"));
+
+  // PUT 新建 VTODO：标题/备注/标签/优先级/日期时间/循环规则写入任务
+  const uid1 = "caldav-task-1@test";
+  const task1Body = vtodo(uid1, "CalDAV 联调任务", 
+    `DESCRIPTION:来自 CalDAV\r\nCATEGORIES:工作,测试\r\nPRIORITY:1\r\n` +
+    `DUE:${stamp("2030-01-02", "09:30")}\r\nRRULE:FREQ=WEEKLY;BYDAY=MO,WE\r\n`);
+  const putTask1 = await dav("PUT", `${tasksPath}dav-task-1.ics`, {
+    body: task1Body,
+    contentType: "text/calendar; charset=utf-8",
+  });
+  assert.equal(putTask1.status, 201, putTask1.text);
+  const etag1 = putTask1.headers.get("etag");
+  assert.match(etag1 ?? "", /^".+"$/);
+
+  const gotTask1 = await dav("GET", `${tasksPath}dav-task-1.ics`);
+  assert.equal(gotTask1.status, 200, gotTask1.text);
+  assert.ok(gotTask1.text.includes("BEGIN:VTODO"));
+  assert.ok(gotTask1.text.includes(`UID:${uid1}`));
+  assert.ok(gotTask1.text.includes("SUMMARY:CalDAV 联调任务"));
+  assert.ok(gotTask1.text.includes("CATEGORIES:工作,测试"));
+  assert.ok(gotTask1.text.includes("RRULE:FREQ=WEEKLY;BYDAY=MO,WE"));
+  const notModified = await dav("GET", `${tasksPath}dav-task-1.ics`, {
+    headers: { "If-None-Match": etag1! },
+  });
+  assert.equal(notModified.status, 304);
+  const headTask1 = await dav("HEAD", `${tasksPath}dav-task-1.ics`);
+  assert.equal(headTask1.status, 200);
+  assert.equal(headTask1.headers.get("etag"), etag1);
+  const collectionIcs = await dav("GET", tasksPath);
+  assert.equal(collectionIcs.status, 200, collectionIcs.text);
+  assert.ok(collectionIcs.text.includes("BEGIN:VCALENDAR"));
+  assert.ok(collectionIcs.text.includes("SUMMARY:CalDAV 联调任务"));
+
+  const tasksAfterPut = await admin.get("/tasks?status=active");
+  const t1 = tasksAfterPut.data.find((t: any) => t.title === "CalDAV 联调任务");
+  assert.ok(t1, "CalDAV 创建的任务应出现在任务列表");
+  assert.equal(t1.notes, "来自 CalDAV");
+  assert.equal(t1.priority, 2);
+  assert.deepEqual(t1.tags, ["工作", "测试"]);
+  assert.equal(t1.startDate, "2030-01-02");
+  assert.equal(t1.dueTime, "09:30");
+  assert.equal(t1.kind, "recurring");
+  assert.deepEqual(t1.rrule, { type: "weekly", days: [1, 3] });
+  assert.match((await admin.get(`/tasks/${t1.id}/revisions`)).data.items[0].summary, /创建任务/);
+
+  const depth1Tasks = await dav("PROPFIND", tasksPath, { headers: { Depth: "1" }, body: propfindBody });
+  assert.equal(depth1Tasks.status, 207);
+  assert.ok(depth1Tasks.text.includes("/caldav/calendars/admin/tasks/dav-task-1.ics"));
+  assert.ok(depth1Tasks.text.includes(etag1!));
+
+  // 首次 sync-collection（空 token）返回全量资源 + 最新 token
+  const initialSync = await dav("REPORT", tasksPath, { body: syncBody("") });
+  assert.equal(initialSync.status, 207, initialSync.text);
+  assert.ok(initialSync.text.includes("dav-task-1.ics"));
+  assert.ok(initialSync.text.includes("SUMMARY:CalDAV 联调任务"));
+  const rev1 = syncRev(initialSync.text, "tasks");
+
+  // calendar-multiget：存在返回 calendar-data，不存在返回 404
+  const multiget = await dav("REPORT", tasksPath, {
+    body:
+      '<?xml version="1.0" encoding="utf-8"?><C:calendar-multiget xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">' +
+      "<D:prop><D:getetag/><C:calendar-data/></D:prop>" +
+      `<D:href>/api/v1/caldav/calendars/admin/tasks/dav-task-1.ics</D:href>` +
+      `<D:href>/api/v1/caldav/calendars/admin/tasks/missing.ics</D:href></C:calendar-multiget>`,
+  });
+  assert.equal(multiget.status, 207, multiget.text);
+  assert.ok(multiget.text.includes("SUMMARY:CalDAV 联调任务"));
+  assert.ok(multiget.text.includes("HTTP/1.1 404 Not Found"));
+
+  // 网页 PATCH 任务后，CalDAV 增量同步能看到变更且 token 前进
+  assert.equal((await admin.patch(`/tasks/${t1.id}`, { title: "CalDAV 联调任务-网页改" })).status, 200);
+  const syncAfterWebPatch = await dav("REPORT", tasksPath, {
+    body: syncBody(`http://etoe.pidexe.eu.org/ns/sync/tasks/${rev1}`),
+  });
+  assert.equal(syncAfterWebPatch.status, 207, syncAfterWebPatch.text);
+  assert.ok(syncAfterWebPatch.text.includes("SUMMARY:CalDAV 联调任务-网页改"));
+  const rev2 = syncRev(syncAfterWebPatch.text, "tasks");
+  assert.ok(rev2 > rev1);
+
+  // CalDAV 更新任务：ETag 变化、If-Match 冲突 412、字段映射（全天 DUE / 优先级 / 标签清空）
+  const got2 = await dav("GET", `${tasksPath}dav-task-1.ics`);
+  const etag2 = got2.headers.get("etag");
+  assert.ok(etag2 && etag2 !== etag1);
+  const stalePut = await dav("PUT", `${tasksPath}dav-task-1.ics`, {
+    headers: { "If-Match": '"bogus"' },
+    contentType: "text/calendar; charset=utf-8",
+    body: vtodo(uid1, "不应写入", "PRIORITY:9\r\n"),
+  });
+  assert.equal(stalePut.status, 412);
+  const putUpdate = await dav("PUT", `${tasksPath}dav-task-1.ics`, {
+    headers: { "If-Match": etag2! },
+    contentType: "text/calendar; charset=utf-8",
+    body: vtodo(uid1, "CalDAV 联调任务-客户端改", "DESCRIPTION:客户端备注\r\nPRIORITY:9\r\nDUE;VALUE=DATE:20300105\r\n"),
+  });
+  assert.equal(putUpdate.status, 204, putUpdate.text);
+  const etag3 = putUpdate.headers.get("etag");
+  assert.ok(etag3 && etag3 !== etag2);
+  const t1Updated = (await admin.get(`/tasks/${t1.id}`)).data;
+  assert.equal(t1Updated.title, "CalDAV 联调任务-客户端改");
+  assert.equal(t1Updated.notes, "客户端备注");
+  assert.equal(t1Updated.priority, 0);
+  assert.deepEqual(t1Updated.tags, []);
+  assert.equal(t1Updated.startDate, "2030-01-05");
+  assert.equal(t1Updated.dueTime, null);
+  assert.equal(t1Updated.kind, "once");
+  assert.equal(t1Updated.rrule, null);
+  assert.ok(t1Updated.version >= t1.version + 2);
+  assert.ok((await admin.get(`/tasks/${t1.id}/revisions`)).data.items.length >= 3);
+
+  // 新资源 UID 冲突 409 no-uid-conflict
+  const dupUid = await dav("PUT", `${tasksPath}dup-uid.ics`, {
+    contentType: "text/calendar; charset=utf-8",
+    body: vtodo(uid1, "重复 UID 任务"),
+  });
+  assert.equal(dupUid.status, 409, dupUid.text);
+  assert.ok(dupUid.text.includes("no-uid-conflict"));
+  assert.ok(!(await admin.get("/tasks?status=active")).data.some((t: any) => t.title === "重复 UID 任务"));
+
+  // 新建第二个任务并确认同步已看到它
+  const uid2 = "caldav-task-2@test";
+  const putTask2 = await dav("PUT", `${tasksPath}dav-task-2.ics`, {
+    contentType: "text/calendar; charset=utf-8",
+    body: vtodo(uid2, "CalDAV 完成测试任务", "DUE;VALUE=DATE:20300106\r\n"),
+  });
+  assert.equal(putTask2.status, 201, putTask2.text);
+  const syncMid = await dav("REPORT", tasksPath, {
+    body: syncBody(`http://etoe.pidexe.eu.org/ns/sync/tasks/${rev2}`),
+  });
+  assert.equal(syncMid.status, 207, syncMid.text);
+  assert.ok(syncMid.text.includes("dav-task-2.ics"));
+  assert.ok(syncMid.text.includes("SUMMARY:CalDAV 联调任务-客户端改"));
+  const rev3 = syncRev(syncMid.text, "tasks");
+  assert.ok(rev3 > rev2);
+
+  // 客户端标记 VTODO STATUS:COMPLETED → 任务归档，同步返回删除通知 404
+  const t2Etag = putTask2.headers.get("etag");
+  const completeTask2 = await dav("PUT", `${tasksPath}dav-task-2.ics`, {
+    headers: { "If-Match": t2Etag! },
+    contentType: "text/calendar; charset=utf-8",
+    body: vtodo(uid2, "CalDAV 完成测试任务", "STATUS:COMPLETED\r\n"),
+  });
+  assert.equal(completeTask2.status, 204, completeTask2.text);
+  assert.equal((await dav("GET", `${tasksPath}dav-task-2.ics`)).status, 404);
+  const archived = await admin.get("/tasks?status=archived");
+  assert.ok(archived.data.some((t: any) => t.title === "CalDAV 完成测试任务"));
+  const syncDeleted = await dav("REPORT", tasksPath, {
+    body: syncBody(`http://etoe.pidexe.eu.org/ns/sync/tasks/${rev3}`),
+  });
+  assert.equal(syncDeleted.status, 207, syncDeleted.text);
+  assert.ok(syncDeleted.text.includes("/caldav/calendars/admin/tasks/dav-task-2.ics"));
+  assert.ok(syncDeleted.text.includes("HTTP/1.1 404 Not Found"));
+  const rev4 = syncRev(syncDeleted.text, "tasks");
+  assert.ok(rev4 > rev3);
+
+  // DELETE 任务：If-Match 校验 + 再次同步收到删除通知；无效 sync-token 返回 403 valid-sync-token
+  const etagNow = (await dav("GET", `${tasksPath}dav-task-1.ics`)).headers.get("etag");
+  assert.equal(
+    (await dav("DELETE", `${tasksPath}dav-task-1.ics`, { headers: { "If-Match": '"wrong"' } })).status,
+    412,
+  );
+  assert.equal(
+    (await dav("DELETE", `${tasksPath}dav-task-1.ics`, { headers: { "If-Match": etagNow! } })).status,
+    204,
+  );
+  assert.equal((await dav("GET", `${tasksPath}dav-task-1.ics`)).status, 404);
+  const syncDeleted2 = await dav("REPORT", tasksPath, {
+    body: syncBody(`http://etoe.pidexe.eu.org/ns/sync/tasks/${rev4}`),
+  });
+  assert.equal(syncDeleted2.status, 207, syncDeleted2.text);
+  assert.ok(syncDeleted2.text.includes("/caldav/calendars/admin/tasks/dav-task-1.ics"));
+  assert.ok(syncDeleted2.text.includes("HTTP/1.1 404 Not Found"));
+  const badToken = await dav("REPORT", tasksPath, {
+    body: syncBody("http://etoe.pidexe.eu.org/ns/sync/tasks/not-a-number"),
+  });
+  assert.equal(badToken.status, 403, badToken.text);
+  assert.ok(badToken.text.includes("valid-sync-token"));
+
+  // 既有 eToe 任务在规范资源 task-{id}.ics 下也可直接 GET/PUT
+  const canon = await createTask(admin, { title: "CalDAV 规范资源任务", startDate: "2030-03-01" });
+  const canonPath = `${tasksPath}task-${canon.id}.ics`;
+  const canonGet = await dav("GET", canonPath);
+  assert.equal(canonGet.status, 200, canonGet.text);
+  assert.ok(canonGet.text.includes(`UID:etoe-task-${canon.id}@etoe`));
+  const canonEtag = canonGet.headers.get("etag");
+  const canonPut = await dav("PUT", canonPath, {
+    headers: { "If-Match": canonEtag! },
+    contentType: "text/calendar; charset=utf-8",
+    body: vtodo(`etoe-task-${canon.id}@etoe`, "CalDAV 规范资源任务-改", "DUE;VALUE=DATE:20300302\r\n"),
+  });
+  assert.equal(canonPut.status, 204, canonPut.text);
+  const canonAfter = (await admin.get(`/tasks/${canon.id}`)).data;
+  assert.equal(canonAfter.title, "CalDAV 规范资源任务-改");
+  assert.equal(canonAfter.startDate, "2030-03-02");
+
+  // ---------- 日程集合（VEVENT 时间块） ----------
+  const eventsPath = "/calendars/admin/events/";
+  const baseEvents = await dav("PROPFIND", eventsPath, { headers: { Depth: "1" }, body: propfindBody });
+  assert.equal(baseEvents.status, 207, baseEvents.text);
+  assert.ok(baseEvents.text.includes('name="VEVENT"'));
+
+  const event1Body = vevent(
+    "caldav-event-1@test",
+    "CalDAV 联调日程",
+    stamp("2030-02-01", "09:00"),
+    stamp("2030-02-01", "10:30"),
+    "DESCRIPTION:日程备注\r\n",
+  );
+  const putEvent1 = await dav("PUT", `${eventsPath}dav-event-1.ics`, {
+    body: event1Body,
+    contentType: "text/calendar; charset=utf-8",
+  });
+  assert.equal(putEvent1.status, 201, putEvent1.text);
+  const ev1Etag = putEvent1.headers.get("etag");
+  assert.match(ev1Etag ?? "", /^".+"$/);
+  const blocks1 = await admin.get("/blocks?from=2030-02-01&to=2030-02-01");
+  const b1 = blocks1.data.blocks.find((b: any) => b.title === "CalDAV 联调日程");
+  assert.ok(b1, "CalDAV 创建的日程应出现在时间块列表");
+  assert.equal(b1.date, "2030-02-01");
+  assert.equal(b1.startTime, "09:00");
+  assert.equal(b1.endTime, "10:30");
+  assert.equal(b1.notes, "日程备注");
+
+  const eventsSync1 = await dav("REPORT", eventsPath, { body: syncBody("") });
+  assert.equal(eventsSync1.status, 207, eventsSync1.text);
+  assert.ok(eventsSync1.text.includes("dav-event-1.ics"));
+  const evRev1 = syncRev(eventsSync1.text, "events");
+
+  // 时间冲突 409；跨午夜 23:00–次日 01:00 支持
+  const conflictEvent = await dav("PUT", `${eventsPath}dav-event-conflict.ics`, {
+    contentType: "text/calendar; charset=utf-8",
+    body: vevent(
+      "caldav-event-conflict@test",
+      "冲突日程",
+      stamp("2030-02-01", "09:30"),
+      stamp("2030-02-01", "10:00"),
+    ),
+  });
+  assert.equal(conflictEvent.status, 409, conflictEvent.text);
+  const crossEvent = await dav("PUT", `${eventsPath}dav-event-2.ics`, {
+    contentType: "text/calendar; charset=utf-8",
+    body: vevent(
+      "caldav-event-2@test",
+      "跨午夜日程",
+      stamp("2030-02-01", "23:00"),
+      stamp("2030-02-02", "01:00"),
+    ),
+  });
+  assert.equal(crossEvent.status, 201, crossEvent.text);
+  const b2 = (await admin.get("/blocks?from=2030-02-01&to=2030-02-01")).data.blocks.find(
+    (b: any) => b.title === "跨午夜日程",
+  );
+  assert.ok(b2);
+  assert.equal(b2.date, "2030-02-01");
+  assert.equal(b2.startTime, "23:00");
+  assert.equal(b2.endTime, "01:00");
+
+  // PUT 更新日程（ETag 校验）与循环日程拒绝
+  const putEvent1Update = await dav("PUT", `${eventsPath}dav-event-1.ics`, {
+    headers: { "If-Match": ev1Etag! },
+    contentType: "text/calendar; charset=utf-8",
+    body: vevent(
+      "caldav-event-1@test",
+      "CalDAV 联调日程-改",
+      stamp("2030-02-01", "11:00"),
+      stamp("2030-02-01", "12:00"),
+      "DESCRIPTION:改后备注\r\n",
+    ),
+  });
+  assert.equal(putEvent1Update.status, 204, putEvent1Update.text);
+  const evUpdated = (await admin.get("/blocks?from=2030-02-01&to=2030-02-01")).data.blocks.find(
+    (b: any) => b.title === "CalDAV 联调日程-改",
+  );
+  assert.ok(evUpdated);
+  assert.equal(evUpdated.startTime, "11:00");
+  assert.equal(evUpdated.endTime, "12:00");
+  assert.equal(evUpdated.notes, "改后备注");
+  const rruleEvent = await dav("PUT", `${eventsPath}dav-event-rrule.ics`, {
+    contentType: "text/calendar; charset=utf-8",
+    body: vevent(
+      "caldav-event-rrule@test",
+      "循环日程",
+      stamp("2030-02-03", "09:00"),
+      stamp("2030-02-03", "10:00"),
+      "RRULE:FREQ=DAILY\r\n",
+    ),
+  });
+  assert.equal(rruleEvent.status, 400, rruleEvent.text);
+  assert.ok(rruleEvent.text.includes("CALDAV_UNSUPPORTED"));
+
+  const eventsSync2 = await dav("REPORT", eventsPath, {
+    body: syncBody(`http://etoe.pidexe.eu.org/ns/sync/events/${evRev1}`),
+  });
+  assert.equal(eventsSync2.status, 207, eventsSync2.text);
+  assert.ok(eventsSync2.text.includes("CalDAV 联调日程-改"));
+  assert.ok(eventsSync2.text.includes("跨午夜日程"));
+  const evRev2 = syncRev(eventsSync2.text, "events");
+  assert.ok(evRev2 > evRev1);
+
+  // DELETE 日程 → 时间块软删，同步返回 404 删除通知
+  const ev1Now = (await dav("GET", `${eventsPath}dav-event-1.ics`)).headers.get("etag");
+  assert.equal(
+    (await dav("DELETE", `${eventsPath}dav-event-1.ics`, { headers: { "If-Match": ev1Now! } })).status,
+    204,
+  );
+  assert.equal((await dav("GET", `${eventsPath}dav-event-1.ics`)).status, 404);
+  const blocksAfterDelete = await admin.get("/blocks?from=2030-02-01&to=2030-02-01");
+  assert.ok(!blocksAfterDelete.data.blocks.some((b: any) => b.title === "CalDAV 联调日程-改"));
+  assert.ok(blocksAfterDelete.data.blocks.some((b: any) => b.title === "跨午夜日程"));
+  const eventsSync3 = await dav("REPORT", eventsPath, {
+    body: syncBody(`http://etoe.pidexe.eu.org/ns/sync/events/${evRev2}`),
+  });
+  assert.equal(eventsSync3.status, 207, eventsSync3.text);
+  assert.ok(eventsSync3.text.includes("/caldav/calendars/admin/events/dav-event-1.ics"));
+  assert.ok(eventsSync3.text.includes("HTTP/1.1 404 Not Found"));
+});

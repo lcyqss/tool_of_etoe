@@ -8,6 +8,10 @@
 		reverse_proxy api:3000
 	}
 
+	handle /.well-known/caldav {
+		redir * /api/v1/caldav/ 301
+	}
+
 	handle {
 		root * /srv
 		try_files {path} /index.html

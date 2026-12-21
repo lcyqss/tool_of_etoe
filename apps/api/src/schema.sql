@@ -171,6 +171,38 @@ CREATE TABLE IF NOT EXISTS calendar_subscription (
   last_accessed_at TEXT
 );
 
+CREATE TABLE IF NOT EXISTS caldav_state (
+  user_id      INTEGER NOT NULL,
+  collection   TEXT NOT NULL,
+  plan_version INTEGER NOT NULL DEFAULT -1,
+  sync_rev     INTEGER NOT NULL DEFAULT 0,
+  snapshot     TEXT NOT NULL DEFAULT '{}',
+  updated_at   TEXT NOT NULL,
+  PRIMARY KEY (user_id, collection)
+);
+
+CREATE TABLE IF NOT EXISTS caldav_change (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id    INTEGER NOT NULL,
+  collection TEXT NOT NULL,
+  rev        INTEGER NOT NULL,
+  resource   TEXT NOT NULL,
+  deleted    INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS caldav_link (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id    INTEGER NOT NULL,
+  collection TEXT NOT NULL,
+  resource   TEXT NOT NULL,
+  uid        TEXT NOT NULL,
+  entity_id  INTEGER NOT NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE (user_id, collection, resource),
+  UNIQUE (user_id, collection, uid)
+);
+
 CREATE TABLE IF NOT EXISTS webhook_endpoint (
   id               INTEGER PRIMARY KEY,
   user_id          INTEGER NOT NULL REFERENCES user(id),
@@ -270,3 +302,5 @@ CREATE INDEX IF NOT EXISTS ix_webhook_user ON webhook_endpoint(user_id, deleted_
 CREATE INDEX IF NOT EXISTS ix_webhook_delivery_user ON webhook_delivery(user_id, id);
 CREATE INDEX IF NOT EXISTS ix_webhook_delivery_due ON webhook_delivery(status, next_attempt_at);
 CREATE INDEX IF NOT EXISTS ix_reminder_event_user_time ON reminder_event(user_id, created_at);
+CREATE INDEX IF NOT EXISTS ix_caldav_change_lookup ON caldav_change(user_id, collection, rev);
+CREATE INDEX IF NOT EXISTS ix_caldav_link_entity ON caldav_link(user_id, collection, entity_id);
