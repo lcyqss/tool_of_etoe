@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { addDays, diffDays, isoWeekday, weekdayLabel } from "./date";
 import { parseQuickAdd } from "./quickparse";
 import { nextOccurrence, occursOn, remindLabel, repeatLabel } from "./recurrence";
+import { syncLocalInstances } from "./offlineTask";
 import type { Task } from "../types";
 
 const TODAY = "2026-12-20"; // 周日
@@ -110,5 +111,71 @@ describe("循环规则与文案", () => {
     expect(repeatLabel({ kind: "monthly", day: 15 })).toBe("每月 15 号");
     expect(remindLabel([0, -60, -15])).toBe("提前 1 小时 + 提前 15 分 + 到点");
     expect(remindLabel([])).toBe("不提醒");
+  });
+});
+
+describe("离线任务本地实例合成", () => {
+  const base: Task = {
+    id: -900,
+    title: "离线任务",
+    projectId: null,
+    priority: 1,
+    tags: [],
+    checklist: [],
+    repeat: { kind: "once" },
+    startDate: TODAY,
+    dueTime: "09:00",
+    remindAt: "09:00",
+    remindOffsets: [0],
+    remindMax: 3,
+    status: "active",
+    version: 1,
+    effectiveFrom: TODAY,
+    createdAt: "2026-12-20T00:00:00.000Z",
+  };
+
+  it("新建任务只生成当天实例，重复合成幂等不重复", () => {
+    const once: Task = { ...base, id: -901 };
+    const first = syncLocalInstances(once, [], TODAY, "09:00");
+    expect(first).toHaveLength(1);
+    expect(first[0]).toMatchObject({ taskId: -901, dueDate: TODAY, status: "pending" });
+    expect(first[0].id).toBeLessThan(0);
+    expect(first[0].dueAt).toBeTruthy();
+    const second = syncLocalInstances(once, first, TODAY, "09:00");
+    expect(second).toHaveLength(1);
+    expect(second[0].id).toBe(first[0].id);
+    // 别的任务的实例原样保留
+    const other = { ...first[0], id: 77, taskId: 5 };
+    const mixed = syncLocalInstances(once, [other, ...first], TODAY, "09:00");
+    expect(mixed.some((i) => i.id === 77)).toBe(true);
+    expect(mixed.filter((i) => i.taskId === -901)).toHaveLength(1);
+  });
+
+  it("循环任务补窗口内实例；已完成保留，改规则移除未完成的旧实例", () => {
+    const daily: Task = { ...base, id: -902, repeat: { kind: "daily", interval: 1 }, effectiveFrom: TODAY };
+    const first = syncLocalInstances(daily, [], TODAY, "09:00");
+    const mine = first.filter((i) => i.taskId === -902);
+    expect(mine).toHaveLength(15); // 今天 ~ 未来 14 天
+    expect(mine.some((i) => i.dueDate === "2027-01-03")).toBe(true);
+
+    const doneToday = mine.map((i) => (i.dueDate === TODAY ? { ...i, status: "done" as const } : i));
+    // 起始日改到后天：今天/明天未完成的实例消失，已完成的今天实例保留
+    const shifted: Task = { ...daily, startDate: addDays(TODAY, 2) };
+    const next = syncLocalInstances(shifted, doneToday, TODAY, "09:00").filter((i) => i.taskId === -902);
+    expect(next.some((i) => i.dueDate === TODAY && i.status === "done")).toBe(true);
+    expect(next.some((i) => i.status === "pending" && i.dueDate < addDays(TODAY, 2))).toBe(false);
+    expect(next.filter((i) => i.status === "pending")).toHaveLength(13);
+
+    // 顺延过的日期（movedFrom）不再补新实例；被「只改这一次」覆盖的实例保持不动
+    const moved = next.map((i) =>
+      i.dueDate === addDays(TODAY, 2)
+        ? { ...i, dueDate: addDays(TODAY, 3), isOverridden: true, movedFrom: [addDays(TODAY, 2)] }
+        : i,
+    );
+    const afterMove = syncLocalInstances(shifted, moved, TODAY, "09:00").filter((i) => i.taskId === -902);
+    expect(afterMove.some((i) => i.dueDate === addDays(TODAY, 2))).toBe(false);
+    expect(
+      afterMove.some((i) => i.dueDate === addDays(TODAY, 3) && i.isOverridden && i.status === "pending"),
+    ).toBe(true);
   });
 });

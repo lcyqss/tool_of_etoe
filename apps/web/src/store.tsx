@@ -9,7 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import type { AppState, GoalInput, Instance, Row, Settings, Task } from "./types";
-import { deviceTimezone, todayKey, todayKeyInZone } from "./lib/date";
+import { addDays, deviceTimezone, todayKey, todayKeyInZone } from "./lib/date";
 import { toRows } from "./lib/recurrence";
 import {
   ApiError,
@@ -20,9 +20,21 @@ import {
   setUnauthorizedHandler,
   taskFromApi,
   toPayload,
+  type TaskPayload,
 } from "./lib/api";
 import { isNative, nativeLogout, pushToday, startNativeBridge, syncPlan } from "./native";
-import { clearOutbox, enqueueOutbox, loadOutbox, saveOutbox, type NewOutboxOp } from "./lib/outbox";
+import {
+  clearOutbox,
+  clearTempMap,
+  enqueueOutbox,
+  loadOutbox,
+  loadTempMap,
+  saveOutbox,
+  saveTempMap,
+  type NewOutboxOp,
+  type OutboxOp,
+} from "./lib/outbox";
+import { syncLocalInstances } from "./lib/offlineTask";
 
 const EMPTY_STATE: AppState = {
   projects: [],
@@ -198,6 +210,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const versionRef = useRef(0);
   const offlineRef = useRef(false);
   const pendingOpsRef = useRef(0);
+  // 事件处理里需要读最新本地状态（例如离线临时实例对应的任务与日期）
+  const stateRef = useRef(state);
+  stateRef.current = state;
   // saveTask 自引用：冲突时会给用户一个「用我的覆盖」按钮，按钮里再调一次 saveTask
   const saveTaskRef = useRef<(
     task: Task,
@@ -255,29 +270,69 @@ export function StoreProvider({ children }: { children: ReactNode }) {
    */
   const syncOutbox = useCallback(async () => {
     const empty = { success: 0, failed: 0, blocked: false, firstError: "" };
-    if (flushingRef.current || loadOutbox().length === 0) return empty;
+    if (flushingRef.current) return empty;
+    if (loadOutbox().length === 0) {
+      clearTempMap();
+      return empty;
+    }
     flushingRef.current = true;
     let success = 0;
     let failed = 0;
     let blocked = false;
     let firstError = "";
+    const tempIdMap = loadTempMap();
+    // 离线合成实例子同步时，需要按 任务+日期 找到服务端刚生成的真实实例
+    let instancesCache: { id: number; taskId: number; dueDate: string }[] | null = null;
+    const resolveInstanceId = async (op: {
+      instanceId: number;
+      taskRef?: number;
+      dueDate?: string;
+    }): Promise<number | null> => {
+      if (op.instanceId >= 0) return op.instanceId;
+      if (op.taskRef === undefined || !op.dueDate) return null;
+      const mapped = tempIdMap.tasks[String(op.taskRef)];
+      // 临时任务还没成功创建（或创建被服务器拒绝）：这条实例操作没有意义
+      if (op.taskRef < 0 && mapped === undefined) return null;
+      const realTaskId = mapped ?? op.taskRef;
+      const key = `${realTaskId}|${op.dueDate}`;
+      const known = tempIdMap.instances[key];
+      if (known) return known;
+      if (!instancesCache) {
+        const list = await api.instances();
+        instancesCache = list.items;
+      }
+      let hit = instancesCache.find((i) => i.taskId === realTaskId && i.dueDate === op.dueDate) ?? null;
+      if (!hit) {
+        const list = await api.instances();
+        instancesCache = list.items;
+        hit = instancesCache.find((i) => i.taskId === realTaskId && i.dueDate === op.dueDate) ?? null;
+      }
+      if (!hit) return null;
+      tempIdMap.instances[key] = hit.id;
+      saveTempMap(tempIdMap);
+      return hit.id;
+    };
     try {
       for (;;) {
         const ops = loadOutbox();
         if (ops.length === 0) break;
         const op = ops[0];
-        let tempMap: { tempId: number; realId: number } | null = null;
+        let inboxCreated: { tempId: number; realId: number } | null = null;
         let obsolete = false;
         try {
           if (op.type === "instance-action") {
-            await api.instanceAction(op.instanceId, op.action, op.body);
+            const iid = await resolveInstanceId(op);
+            if (iid === null) obsolete = true;
+            else await api.instanceAction(iid, op.action, op.body);
           } else if (op.type === "patch-instance") {
-            await api.patchInstance(op.instanceId, op.body);
+            const iid = await resolveInstanceId(op);
+            if (iid === null) obsolete = true;
+            else await api.patchInstance(iid, op.body);
           } else if (op.type === "bulk") {
             await api.bulkInstances(op.ids, op.action);
           } else if (op.type === "inbox-create") {
             const created = await api.createInbox(op.content);
-            tempMap = { tempId: op.tempId, realId: created.id };
+            inboxCreated = { tempId: op.tempId, realId: created.id };
           } else if (op.type === "inbox-update") {
             if (op.itemId < 0) obsolete = true;
             else await api.updateInbox(op.itemId, op.content);
@@ -286,6 +341,34 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             else await api.deleteInbox(op.itemId, op.hard === true);
           } else if (op.type === "focus-create") {
             await api.createFocus(op.payload);
+          } else if (op.type === "task-create") {
+            const created = await api.createTask(op.payload as unknown as TaskPayload);
+            // 记住临时任务 → 真实任务（后续实例操作 / 再次断网后的补交都靠它）
+            tempIdMap.tasks[String(op.tempId)] = created.id;
+            saveTempMap(tempIdMap);
+            instancesCache = null;
+          } else if (op.type === "task-update") {
+            let taskId = op.taskId;
+            if (taskId < 0) {
+              const mapped = tempIdMap.tasks[String(taskId)];
+              if (mapped === undefined) obsolete = true;
+              else taskId = mapped;
+            }
+            if (!obsolete) {
+              await api.updateTask(
+                taskId,
+                op.payload as unknown as Partial<TaskPayload> & { effectiveFrom?: "today" | "tomorrow" },
+                op.version ?? undefined,
+              );
+            }
+          } else if (op.type === "task-delete") {
+            let taskId = op.taskId;
+            if (taskId < 0) {
+              const mapped = tempIdMap.tasks[String(taskId)];
+              if (mapped === undefined) obsolete = true;
+              else taskId = mapped;
+            }
+            if (!obsolete) await api.deleteTask(taskId);
           }
           if (!obsolete) success += 1;
         } catch (err) {
@@ -298,7 +381,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         }
         // 成功或明确被拒绝的都出队；离线新建速记成功后把后续引用临时 ID 的更新/删除改写为真实 ID
         let remaining = loadOutbox().filter((x) => x.id !== op.id);
-        const createdRef = tempMap as { tempId: number; realId: number } | null;
+        const createdRef = inboxCreated as { tempId: number; realId: number } | null;
         if (createdRef) {
           remaining = remaining.map((x) => {
             if ((x.type === "inbox-update" || x.type === "inbox-delete") && x.itemId === createdRef.tempId) {
@@ -313,6 +396,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     } finally {
       flushingRef.current = false;
     }
+    if (loadOutbox().length === 0) clearTempMap();
     setPendingOps(loadOutbox().length);
     return { success, failed, blocked, firstError };
   }, []);
@@ -516,6 +600,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setUnauthorizedHandler(() => {
       clearSnapshot();
       clearOutbox();
+      clearTempMap();
       setPendingOps(0);
       setState(EMPTY_STATE);
       setMe(null);
@@ -595,6 +680,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     } finally {
       clearSnapshot();
       clearOutbox();
+      clearTempMap();
       setPendingOps(0);
       setState(EMPTY_STATE);
       setStatus("anon");
@@ -606,6 +692,40 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setState((s) => ({ ...s, instances: s.instances.map((i) => (i.id === id ? { ...i, ...patch } : i)) }));
   }, []);
 
+  /** 离线临时实例（负数 ID）：入队时带上它所属的任务与日期，联网补交时解析成真实实例 ID */
+  const instanceOpTarget = useCallback((instanceId: number): { taskRef?: number; dueDate?: string } => {
+    if (instanceId >= 0) return {};
+    const inst = stateRef.current.instances.find((i) => i.id === instanceId);
+    return inst ? { taskRef: inst.taskId, dueDate: inst.dueDate } : {};
+  }, []);
+
+  /** 断网新建任务：本地塞进临时负数 ID 的任务与合成实例，并入队 task-create */
+  const createTempTaskOffline = useCallback(
+    (task: Task): Task => {
+      let tempId = task.id < 0 ? task.id : -Date.now();
+      while (stateRef.current.tasks.some((t) => t.id === tempId)) tempId -= 1;
+      const created: Task = {
+        ...task,
+        id: tempId,
+        title: task.title.trim(),
+        status: "active",
+        version: 1,
+        effectiveFrom: task.startDate,
+        createdAt: new Date().toISOString(),
+        deletedAt: null,
+      };
+      const payload = toPayload(created) as unknown as Record<string, unknown>;
+      setState((s) => ({
+        ...s,
+        tasks: [created, ...s.tasks],
+        instances: syncLocalInstances(created, s.instances, today, s.settings.allDayRemindAt),
+      }));
+      queueOp({ type: "task-create", tempId, payload });
+      return created;
+    },
+    [queueOp, today],
+  );
+
   const setDone = useCallback(
     (id: number, done: boolean) => {
       patchLocal(id, {
@@ -613,22 +733,30 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         doneAt: done ? new Date().toISOString() : undefined,
         doneBy: done ? "web" : undefined,
       });
+      const queueOffline = () => {
+        queueOp({
+          type: "instance-action",
+          instanceId: id,
+          action: done ? "done" : "undone",
+          body: { by: "web" },
+          ...instanceOpTarget(id),
+        });
+        notify(done ? "已离线标记完成，联网后自动同步" : "已离线恢复，联网后自动同步");
+      };
+      if (id < 0) {
+        queueOffline();
+        return;
+      }
       api.instanceAction(id, done ? "done" : "undone", { by: "web" }).catch((err: Error) => {
         if (isNetworkError(err)) {
-          queueOp({
-            type: "instance-action",
-            instanceId: id,
-            action: done ? "done" : "undone",
-            body: { by: "web" },
-          });
-          notify(done ? "已离线标记完成，联网后自动同步" : "已离线恢复，联网后自动同步");
+          queueOffline();
           return;
         }
         notify(err.message);
         void reload();
       });
     },
-    [patchLocal, notify, reload, queueOp],
+    [patchLocal, notify, reload, queueOp, instanceOpTarget],
   );
 
   const toggle = useCallback(
@@ -645,22 +773,30 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const setSkipped = useCallback(
     (id: number, skipped: boolean) => {
       patchLocal(id, { status: skipped ? "skipped" : "pending", skipReason: skipped ? "user" : undefined });
+      const queueOffline = () => {
+        queueOp({
+          type: "instance-action",
+          instanceId: id,
+          action: skipped ? "skip" : "undone",
+          body: {},
+          ...instanceOpTarget(id),
+        });
+        notify(skipped ? "已离线跳过，联网后自动同步" : "已离线恢复，联网后自动同步");
+      };
+      if (id < 0) {
+        queueOffline();
+        return;
+      }
       api.instanceAction(id, skipped ? "skip" : "undone").catch((err: Error) => {
         if (isNetworkError(err)) {
-          queueOp({
-            type: "instance-action",
-            instanceId: id,
-            action: skipped ? "skip" : "undone",
-            body: {},
-          });
-          notify(skipped ? "已离线跳过，联网后自动同步" : "已离线恢复，联网后自动同步");
+          queueOffline();
           return;
         }
         notify(err.message);
         void reload();
       });
     },
-    [patchLocal, notify, reload, queueOp],
+    [patchLocal, notify, reload, queueOp, instanceOpTarget],
   );
 
   const skip = useCallback(
@@ -675,6 +811,22 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     (id: number, minutes: number) => {
       const until = new Date(Date.now() + minutes * 60_000).toISOString();
       patchLocal(id, { snoozeUntil: until, muteUntil: null });
+      const queueOffline = () => {
+        queueOp({
+          type: "instance-action",
+          instanceId: id,
+          action: "snooze",
+          body: { minutes },
+          ...instanceOpTarget(id),
+        });
+        notify(`${minutes} 分钟后再提醒（离线，联网后同步）`);
+      };
+      if (id < 0) {
+        const cur = stateRef.current.instances.find((i) => i.id === id);
+        patchLocal(id, { snoozeCount: (cur?.snoozeCount ?? 0) + 1 });
+        queueOffline();
+        return;
+      }
       api
         .instanceAction(id, "snooze", { minutes })
         .then((inst) => {
@@ -687,26 +839,34 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         })
         .catch((err: Error) => {
           if (isNetworkError(err)) {
-            queueOp({
-              type: "instance-action",
-              instanceId: id,
-              action: "snooze",
-              body: { minutes },
-            });
-            notify(`${minutes} 分钟后再提醒（离线，联网后同步）`);
+            queueOffline();
             return;
           }
           notify(err.message);
           void reload();
         });
     },
-    [patchLocal, notify, reload, queueOp],
+    [patchLocal, notify, reload, queueOp, instanceOpTarget],
   );
 
   /** 实例级「今天不再提醒」 */
   const mute = useCallback(
     (id: number, muted: boolean) => {
       patchLocal(id, muted ? { muteUntil: endOfTodayIso(), snoozeUntil: null } : { muteUntil: null });
+      const queueOffline = () => {
+        queueOp({
+          type: "instance-action",
+          instanceId: id,
+          action: muted ? "mute" : "unmute",
+          body: {},
+          ...instanceOpTarget(id),
+        });
+        notify(muted ? "今天不再提醒（离线，联网后同步）" : "已恢复提醒（离线，联网后同步）");
+      };
+      if (id < 0) {
+        queueOffline();
+        return;
+      }
       api
         .instanceAction(id, muted ? "mute" : "unmute")
         .then(() => {
@@ -715,20 +875,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         })
         .catch((err: Error) => {
           if (isNetworkError(err)) {
-            queueOp({
-              type: "instance-action",
-              instanceId: id,
-              action: muted ? "mute" : "unmute",
-              body: {},
-            });
-            notify(muted ? "今天不再提醒（离线，联网后同步）" : "已恢复提醒（离线，联网后同步）");
+            queueOffline();
             return;
           }
           notify(err.message);
           void reload();
         });
     },
-    [patchLocal, notify, reload, queueOp],
+    [patchLocal, notify, reload, queueOp, instanceOpTarget],
   );
 
   const bulkAction = useCallback(
@@ -737,6 +891,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const label = action === "done" ? "完成" : action === "skip" ? "放弃" : "顺延";
       const idSet = new Set(ids);
       const now = new Date().toISOString();
+      // 批量里混着离线临时实例时，逐条入队并记下临时实例所属任务/日期
+      const targets = ids.map((id) => {
+        const inst = stateRef.current.instances.find((i) => i.id === id);
+        return { id, taskRef: inst?.taskId, dueDate: inst?.dueDate };
+      });
       setState((s) => ({
         ...s,
         instances: s.instances.map((i) => {
@@ -746,6 +905,24 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           return { ...i, dueDate: today };
         }),
       }));
+      if (ids.some((id) => id < 0)) {
+        for (const t of targets) {
+          const target = t.id < 0 ? { taskRef: t.taskRef, dueDate: t.dueDate } : {};
+          if (action === "postpone") {
+            queueOp({ type: "patch-instance", instanceId: t.id, body: { dueDate: today }, ...target });
+          } else {
+            queueOp({
+              type: "instance-action",
+              instanceId: t.id,
+              action,
+              body: action === "done" ? { by: "web" } : {},
+              ...target,
+            });
+          }
+        }
+        notify(`已离线${label} ${ids.length} 条，联网后自动同步`);
+        return;
+      }
       api
         .bulkInstances(ids, action)
         .then((r) => {
@@ -767,7 +944,16 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const postpone = useCallback(
     (id: number) => {
+      const target = instanceOpTarget(id);
       patchLocal(id, { dueDate: today });
+      const queueOffline = () => {
+        queueOp({ type: "patch-instance", instanceId: id, body: { dueDate: today }, ...target });
+        notify("已顺延到今天（离线，联网后同步）");
+      };
+      if (id < 0) {
+        queueOffline();
+        return;
+      }
       api
         .patchInstance(id, { dueDate: today })
         .then(() => {
@@ -776,20 +962,20 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         })
         .catch((err: Error) => {
           if (isNetworkError(err)) {
-            queueOp({ type: "patch-instance", instanceId: id, body: { dueDate: today } });
-            notify("已顺延到今天（离线，联网后同步）");
+            queueOffline();
             return;
           }
           notify(err.message);
           void reload();
         });
     },
-    [today, patchLocal, notify, reload, queueOp],
+    [today, patchLocal, notify, reload, queueOp, instanceOpTarget],
   );
 
   const reschedule = useCallback(
     (id: number, dueDate: string, dueAt?: string) => {
       const body = dueAt ? { dueDate, dueAt } : { dueDate };
+      const target = instanceOpTarget(id);
       setState((s) => ({
         ...s,
         instances: s.instances.map((i) => {
@@ -810,6 +996,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           };
         }),
       }));
+      const queueOffline = () => {
+        queueOp({ type: "patch-instance", instanceId: id, body, ...target });
+        notify("已改期（离线，联网后同步）");
+      };
+      if (id < 0) {
+        queueOffline();
+        return;
+      }
       api
         .patchInstance(id, body)
         .then(() => {
@@ -818,15 +1012,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         })
         .catch((err: Error) => {
           if (isNetworkError(err)) {
-            queueOp({ type: "patch-instance", instanceId: id, body });
-            notify("已改期（离线，联网后同步）");
+            queueOffline();
             return;
           }
           notify(err.message);
           void reload();
         });
     },
-    [notify, reload, queueOp],
+    [notify, reload, queueOp, instanceOpTarget],
   );
 
   const setTaskPaused = useCallback(
@@ -847,6 +1040,20 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const abandon = useCallback(
     (id: number) => {
       patchLocal(id, { status: "skipped", skipReason: "abandoned", promptedAt: new Date().toISOString() });
+      const queueOffline = () => {
+        queueOp({
+          type: "instance-action",
+          instanceId: id,
+          action: "skip",
+          body: { reason: "abandoned" },
+          ...instanceOpTarget(id),
+        });
+        notify("已离线放弃这条，联网后自动同步");
+      };
+      if (id < 0) {
+        queueOffline();
+        return;
+      }
       api
         .instanceAction(id, "skip", { reason: "abandoned" })
         .then(() => {
@@ -854,25 +1061,67 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         })
         .catch((err: Error) => {
           if (isNetworkError(err)) {
-            queueOp({
-              type: "instance-action",
-              instanceId: id,
-              action: "skip",
-              body: { reason: "abandoned" },
-            });
-            notify("已离线放弃这条，联网后自动同步");
+            queueOffline();
             return;
           }
           notify(err.message);
           void reload();
         });
     },
-    [patchLocal, notify, reload, queueOp],
+    [patchLocal, notify, reload, queueOp, instanceOpTarget],
   );
 
   const saveTask = useCallback(
     async (task: Task, opts?: { effectiveFrom?: "today" | "tomorrow"; force?: boolean }) => {
       const payload = toPayload(task);
+      const stateNow = stateRef.current;
+      const isExistingTemp = task.id < 0 && stateNow.tasks.some((t) => t.id === task.id);
+      const opPayload = { ...payload, effectiveFrom: opts?.effectiveFrom ?? "today" } as unknown as Record<
+        string,
+        unknown
+      >;
+
+      // 还没同步的临时任务继续离线编辑：本地更新并合并进排队的 task-create
+      if (isExistingTemp) {
+        const existing = stateNow.tasks.find((t) => t.id === task.id);
+        const localTask: Task = {
+          ...task,
+          title: task.title.trim(),
+          effectiveFrom: task.startDate,
+          version: existing?.version ?? 1,
+          status: task.status,
+          createdAt: existing?.createdAt ?? task.createdAt,
+          deletedAt: null,
+        };
+        setState((s) => ({
+          ...s,
+          tasks: s.tasks.map((t) => (t.id === task.id ? localTask : t)),
+          instances: syncLocalInstances(localTask, s.instances, today, s.settings.allDayRemindAt),
+        }));
+        const ops = loadOutbox();
+        let merged = false;
+        const next = ops.map((o) => {
+          if (o.type === "task-create" && o.tempId === task.id) {
+            merged = true;
+            return { ...o, payload: toPayload(localTask) as unknown as Record<string, unknown> };
+          }
+          return o;
+        });
+        if (merged) {
+          saveOutbox(next);
+          setPendingOps(next.length);
+          setOffline(true);
+        } else {
+          queueOp({
+            type: "task-create",
+            tempId: task.id,
+            payload: toPayload(localTask) as unknown as Record<string, unknown>,
+          });
+        }
+        notify("已保存（离线，联网后自动同步）");
+        return;
+      }
+
       try {
         if (task.id < 0) {
           await api.createTask(payload);
@@ -887,6 +1136,43 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         await loadAll();
         notify("已保存");
       } catch (err) {
+        if (isNetworkError(err)) {
+          if (task.id < 0) {
+            createTempTaskOffline(task);
+            notify("已保存（离线，联网后自动同步）");
+            return;
+          }
+          // 离线编辑已有任务：先本地生效并把改动放进队列（按最后一次保存的内容覆盖）
+          const existing = stateNow.tasks.find((t) => t.id === task.id);
+          const effectiveFrom =
+            opts?.effectiveFrom === "tomorrow"
+              ? addDays(today, 1)
+              : (existing?.effectiveFrom ?? task.effectiveFrom);
+          const localTask: Task = { ...task, effectiveFrom };
+          setState((s) => ({
+            ...s,
+            tasks: s.tasks.map((t) => (t.id === task.id ? localTask : t)),
+            instances: syncLocalInstances(localTask, s.instances, today, s.settings.allDayRemindAt),
+          }));
+          const ops = loadOutbox();
+          let merged = false;
+          const next = ops.map((o) => {
+            if (o.type === "task-update" && o.taskId === task.id) {
+              merged = true;
+              return { ...o, payload: opPayload, version: null };
+            }
+            return o;
+          });
+          if (merged) {
+            saveOutbox(next);
+            setPendingOps(next.length);
+            setOffline(true);
+          } else {
+            queueOp({ type: "task-update", taskId: task.id, payload: opPayload, version: null });
+          }
+          notify("已保存（离线，联网后自动同步）");
+          return;
+        }
         // 别的设备改过了：不静默覆盖，让用户选
         if (err instanceof ApiError && err.status === 409) {
           notify("这条任务在别的设备上改过了", {
@@ -899,7 +1185,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         throw err;
       }
     },
-    [loadAll, notify],
+    [loadAll, notify, queueOp, today, createTempTaskOffline],
   );
 
   useEffect(() => {
@@ -921,10 +1207,56 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           },
         });
       } catch (err) {
+        if (isNetworkError(err)) {
+          if (id < 0) {
+            // 还没同步过的临时任务：本地移除并撤销它的排队操作
+            const mapped = loadTempMap().tasks[String(id)];
+            setState((s) => ({
+              ...s,
+              tasks: s.tasks.filter((t) => t.id !== id),
+              instances: s.instances.filter((i) => i.taskId !== id),
+            }));
+            if (mapped !== undefined) {
+              // 其实已经在服务端建好了、只是本地还没刷新：补一条真实删除
+              queueOp({ type: "task-delete", taskId: mapped });
+            } else {
+              const remaining = loadOutbox().filter((op) => {
+                if (op.type === "task-create" && op.tempId === id) return false;
+                if ((op.type === "task-update" || op.type === "task-delete") && op.taskId === id) return false;
+                if ((op.type === "instance-action" || op.type === "patch-instance") && op.taskRef === id) {
+                  return false;
+                }
+                return true;
+              });
+              saveOutbox(remaining);
+              setPendingOps(remaining.length);
+            }
+            notify("已删除（未同步任务直接撤销）");
+            return;
+          }
+          // 离线删除已有任务：本地标记归档并移出计划，联网后补 DELETE
+          const now = new Date().toISOString();
+          setState((s) => ({
+            ...s,
+            tasks: s.tasks.map((t) =>
+              t.id === id ? { ...t, status: "archived" as const, deletedAt: now } : t,
+            ),
+            instances: s.instances.filter((i) => i.taskId !== id),
+          }));
+          const ops = loadOutbox();
+          const nextOps = ops.filter((op) => !(op.type === "task-update" && op.taskId === id));
+          if (nextOps.length !== ops.length) {
+            saveOutbox(nextOps);
+            setPendingOps(nextOps.length);
+          }
+          queueOp({ type: "task-delete", taskId: id });
+          notify("已移到回收站（离线，联网后自动同步）");
+          return;
+        }
         notify(err instanceof Error ? err.message : "删除失败");
       }
     },
-    [loadAll, notify],
+    [loadAll, notify, queueOp],
   );
 
   const restoreTask = useCallback(
@@ -1106,8 +1438,42 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const convertInboxItem = useCallback(
     async (id: number, task: Task) => {
+      const removeTempInbox = () => {
+        setState((s) => ({ ...s, inbox: s.inbox.filter((i) => i.id !== id) }));
+        const remaining = loadOutbox().filter((op) => {
+          if (op.type === "inbox-create" && op.tempId === id) return false;
+          if ((op.type === "inbox-update" || op.type === "inbox-delete") && op.itemId === id) return false;
+          return true;
+        });
+        saveOutbox(remaining);
+        setPendingOps(remaining.length);
+      };
       try {
-        await api.createTask(toPayload(task));
+        let createdOffline = false;
+        try {
+          await api.createTask(toPayload(task));
+        } catch (err) {
+          if (!isNetworkError(err)) throw err;
+          createTempTaskOffline(task);
+          createdOffline = true;
+        }
+        if (id < 0) {
+          // 还没同步过的离线速记：直接撤销它的入队操作
+          removeTempInbox();
+          if (createdOffline) {
+            notify(`已转为任务「${task.title}」（离线，联网后自动同步）`);
+          } else {
+            await loadAll();
+            notify(`已转为任务「${task.title}」`);
+          }
+          return;
+        }
+        if (createdOffline) {
+          setState((s) => ({ ...s, inbox: s.inbox.filter((i) => i.id !== id) }));
+          queueOp({ type: "inbox-delete", itemId: id, hard: true });
+          notify(`已转为任务「${task.title}」（离线，联网后自动同步）`);
+          return;
+        }
         try {
           // 转换后的速记直接彻底删除，避免原速记出现在回收站里
           await api.deleteInbox(id, true);
@@ -1121,7 +1487,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         throw err;
       }
     },
-    [loadAll, notify],
+    [loadAll, notify, queueOp, createTempTaskOffline],
   );
 
   const setTimezone = useCallback(

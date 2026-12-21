@@ -1129,8 +1129,7 @@ function InboxView({ onOpen }: { onOpen: (t: Task) => void }) {
                   <div className="inbox-item-actions">
                     <button
                       className="ghost sm"
-                      disabled={convertingId === item.id || item.id < 0}
-                      title={item.id < 0 ? "离线速记同步后才能转为任务" : undefined}
+                      disabled={convertingId === item.id}
                       onClick={() => void convert(item)}
                     >
                       {convertingId === item.id ? "转换中…" : "转为任务"}
@@ -1254,6 +1253,7 @@ function TaskList({
           <span className="line-title">
             {task.priority === 2 && <em className="badge high">高</em>}
             {task.title}
+            {task.id < 0 && <em className="badge">待同步</em>}
             {paused && <em className="badge">已暂停</em>}
           </span>
 

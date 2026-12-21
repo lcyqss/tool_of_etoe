@@ -11,6 +11,9 @@ export type OutboxOp =
       instanceId: number;
       action: "done" | "undone" | "skip" | "snooze" | "mute" | "unmute";
       body: Record<string, unknown>;
+      /** 离线合成的临时实例：记下所属任务（可能是临时任务 ID）与日期，同步时解析成真实实例 */
+      taskRef?: number;
+      dueDate?: string;
     }
   | {
       id: string;
@@ -18,6 +21,8 @@ export type OutboxOp =
       type: "patch-instance";
       instanceId: number;
       body: { dueDate?: string; dueAt?: string };
+      taskRef?: number;
+      dueDate?: string;
     }
   | {
       id: string;
@@ -60,6 +65,27 @@ export type OutboxOp =
         endedAt: string;
         durationSeconds: number;
       };
+    }
+  | {
+      id: string;
+      at: string;
+      type: "task-create";
+      tempId: number;
+      payload: Record<string, unknown>;
+    }
+  | {
+      id: string;
+      at: string;
+      type: "task-update";
+      taskId: number;
+      payload: Record<string, unknown>;
+      version: number | null;
+    }
+  | {
+      id: string;
+      at: string;
+      type: "task-delete";
+      taskId: number;
     };
 
 export type NewOutboxOp =
@@ -69,7 +95,10 @@ export type NewOutboxOp =
   | Omit<Extract<OutboxOp, { type: "inbox-create" }>, "id" | "at">
   | Omit<Extract<OutboxOp, { type: "inbox-update" }>, "id" | "at">
   | Omit<Extract<OutboxOp, { type: "inbox-delete" }>, "id" | "at">
-  | Omit<Extract<OutboxOp, { type: "focus-create" }>, "id" | "at">;
+  | Omit<Extract<OutboxOp, { type: "focus-create" }>, "id" | "at">
+  | Omit<Extract<OutboxOp, { type: "task-create" }>, "id" | "at">
+  | Omit<Extract<OutboxOp, { type: "task-update" }>, "id" | "at">
+  | Omit<Extract<OutboxOp, { type: "task-delete" }>, "id" | "at">;
 
 const KEY = "etoe.outbox.v1";
 
@@ -82,11 +111,19 @@ function isOp(x: unknown): x is OutboxOp {
       typeof o.instanceId === "number" &&
       ["done", "undone", "skip", "snooze", "mute", "unmute"].includes(String(o.action)) &&
       !!o.body &&
-      typeof o.body === "object"
+      typeof o.body === "object" &&
+      (o.taskRef === undefined || typeof o.taskRef === "number") &&
+      (o.dueDate === undefined || typeof o.dueDate === "string")
     );
   }
   if (o.type === "patch-instance") {
-    return typeof o.instanceId === "number" && !!o.body && typeof o.body === "object";
+    return (
+      typeof o.instanceId === "number" &&
+      !!o.body &&
+      typeof o.body === "object" &&
+      (o.taskRef === undefined || typeof o.taskRef === "number") &&
+      (o.dueDate === undefined || typeof o.dueDate === "string")
+    );
   }
   if (o.type === "bulk") {
     return (
@@ -106,6 +143,20 @@ function isOp(x: unknown): x is OutboxOp {
   }
   if (o.type === "focus-create") {
     return !!o.payload && typeof o.payload === "object";
+  }
+  if (o.type === "task-create") {
+    return typeof o.tempId === "number" && !!o.payload && typeof o.payload === "object";
+  }
+  if (o.type === "task-update") {
+    return (
+      typeof o.taskId === "number" &&
+      !!o.payload &&
+      typeof o.payload === "object" &&
+      (o.version === null || typeof o.version === "number")
+    );
+  }
+  if (o.type === "task-delete") {
+    return typeof o.taskId === "number";
   }
   return false;
 }
@@ -154,4 +205,47 @@ export function enqueueOutbox(op: NewOutboxOp): OutboxOp {
   ops.push(full);
   saveOutbox(ops);
   return full;
+}
+
+/**
+ * 离线临时 ID → 服务端真实 ID 的映射（跨多次补交保留）。
+ * 任务创建成功后、后续引用临时实例的操作补交前如果又断网，下次还能继续解析。
+ */
+export interface TempIdMap {
+  /** 临时任务 ID → 真实任务 ID */
+  tasks: Record<string, number>;
+  /** `${真实任务 ID}|${dueDate}` → 真实实例 ID */
+  instances: Record<string, number>;
+}
+
+const TEMP_MAP_KEY = "etoe.tempmap.v1";
+
+export function loadTempMap(): TempIdMap {
+  try {
+    const raw = localStorage.getItem(TEMP_MAP_KEY);
+    if (!raw) return { tasks: {}, instances: {} };
+    const parsed = JSON.parse(raw) as Partial<TempIdMap>;
+    return {
+      tasks: parsed?.tasks && typeof parsed.tasks === "object" ? parsed.tasks : {},
+      instances: parsed?.instances && typeof parsed.instances === "object" ? parsed.instances : {},
+    };
+  } catch {
+    return { tasks: {}, instances: {} };
+  }
+}
+
+export function saveTempMap(map: TempIdMap): void {
+  try {
+    localStorage.setItem(TEMP_MAP_KEY, JSON.stringify(map));
+  } catch {
+    /* 忽略 */
+  }
+}
+
+export function clearTempMap(): void {
+  try {
+    localStorage.removeItem(TEMP_MAP_KEY);
+  } catch {
+    /* 忽略 */
+  }
 }

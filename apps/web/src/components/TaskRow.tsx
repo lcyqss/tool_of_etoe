@@ -70,7 +70,10 @@ export function TaskRow({
       </button>
 
       <button className="row-body" onClick={onOpen}>
-        <div className="row-title">{task.title}</div>
+        <div className="row-title">
+          {task.title}
+          {task.id < 0 && <em className="badge">待同步</em>}
+        </div>
         <div className="row-meta">
           {project && (
             <span className="proj">
