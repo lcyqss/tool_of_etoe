@@ -50,24 +50,9 @@
             </LinearLayout>
 
             <TextView
-                android:id="@+id/native_web_btn"
-                android:layout_width="wrap_content"
-                android:layout_height="36dp"
-                android:background="@drawable/native_btn_ghost"
-                android:clickable="true"
-                android:focusable="true"
-                android:gravity="center"
-                android:paddingLeft="12dp"
-                android:paddingRight="12dp"
-                android:text="网页"
-                android:textColor="#57544C"
-                android:textSize="12sp" />
-
-            <TextView
                 android:id="@+id/native_add_btn"
                 android:layout_width="40dp"
                 android:layout_height="40dp"
-                android:layout_marginLeft="8dp"
                 android:background="@drawable/native_fab"
                 android:clickable="true"
                 android:focusable="true"
@@ -174,24 +159,46 @@
                 android:textSize="14sp" />
 
             <TextView
+                android:id="@+id/login_server_toggle"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="36dp"
-                android:text="服务器"
-                android:textColor="#57544C"
-                android:textSize="12sp" />
-            <EditText
-                android:id="@+id/login_server"
+                android:layout_marginTop="26dp"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:paddingTop="8dp"
+                android:paddingBottom="8dp"
+                android:text="使用其他服务器"
+                android:textColor="#1F6F5C"
+                android:textSize="12.5sp" />
+
+            <LinearLayout
+                android:id="@+id/login_server_box"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
-                android:background="@drawable/native_input"
-                android:hint="https://etoe.example.com"
-                android:inputType="textUri"
-                android:maxLines="1"
-                android:textColor="#1C1B18"
-                android:textColorHint="#A6A197"
-                android:textSize="15sp" />
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="服务器"
+                    android:textColor="#57544C"
+                    android:textSize="12sp" />
+                <EditText
+                    android:id="@+id/login_server"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:background="@drawable/native_input"
+                    android:hint="https://etoe.example.com"
+                    android:inputType="textUri"
+                    android:maxLines="1"
+                    android:textColor="#1C1B18"
+                    android:textColorHint="#A6A197"
+                    android:textSize="15sp" />
+            </LinearLayout>
 
             <TextView
                 android:layout_width="match_parent"
@@ -292,7 +299,7 @@
                 android:layout_marginTop="18dp"
                 android:gravity="center"
                 android:lineSpacingExtra="3dp"
-                android:text="登录后会请求通知权限，并在后台保持同步与提醒。每日规划、统计、模板和设置等高级功能可在「更多 → 网页功能」中打开。"
+                android:text="登录后会请求通知权限，并在后台保持同步与提醒。任务、日程、规划、专注与复盘数据只属于你自己的服务器。"
                 android:textColor="#7A776F"
                 android:textSize="12sp" />
         </LinearLayout>

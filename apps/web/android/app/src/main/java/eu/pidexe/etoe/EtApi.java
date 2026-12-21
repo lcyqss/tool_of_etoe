@@ -117,7 +117,8 @@ public final class EtApi {
     }
 
     public static String delete(Context c, String path) throws Exception {
-        return request(c, "DELETE", path, null, null);
+        // 发送空 JSON 对象并显式声明 Content-Type，避免部分 Android 版本给空体 DELETE 带上默认表单类型而被服务端拒绝
+        return request(c, "DELETE", path, "{}", null);
     }
 
     private static String friendlyError(String body) {

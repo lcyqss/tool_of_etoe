@@ -61,13 +61,14 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
- * Android 原生主界面：今日 / 日程 / 收集箱 / 更多。
- * 高频操作在原生层完成，设置、复盘、模板、完整日历等长尾功能通过 MainActivity WebView 打开。
+ * Android 原生主界面：今日 / 日程 / 收集箱 / 我的。
+ * 任务、日程、规划、专注、复盘、模板与外部日历等主流程都在原生层完成。
  */
 public class NativeHomeActivity extends AppCompatActivity {
     private static final int REQ_NOTIFY = 9101;
     private static final String DEFAULT_SERVER = "https://etoe.pidexe.eu.org";
-    private static final String[] TAB_LABELS = { "今日", "日程", "收集箱", "更多" };
+    private static final String[] TAB_LABELS = { "今日", "日程", "收集箱", "我的" };
+    private static final String[] CAL_COLORS = { "#7c5cd6", "#3b6fd4", "#1f8a6d", "#d97706", "#c2410c", "#0e7490" };
 
     private JSONObject boot = new JSONObject();
     private JSONObject blocksRoot = new JSONObject();
@@ -83,6 +84,7 @@ public class NativeHomeActivity extends AppCompatActivity {
     private String monthKey = "";
     private JSONObject monthData = new JSONObject();
     private boolean monthLoading = false;
+    private boolean calendarBusy = false;
 
     private TextView titleView;
     private TextView subtitleView;
@@ -101,6 +103,8 @@ public class NativeHomeActivity extends AppCompatActivity {
     private EditText loginPassword;
     private EditText loginTotp;
     private View loginTotpBox;
+    private View loginServerBox;
+    private TextView loginServerToggle;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private boolean focusRunning = false;
@@ -180,8 +184,22 @@ public class NativeHomeActivity extends AppCompatActivity {
         loginPassword = findViewById(R.id.login_password);
         loginTotp = findViewById(R.id.login_totp);
         loginTotpBox = findViewById(R.id.login_totp_box);
+        loginServerBox = findViewById(R.id.login_server_box);
+        loginServerToggle = findViewById(R.id.login_server_toggle);
 
-        findViewById(R.id.native_web_btn).setOnClickListener(v -> openWeb(""));
+        loginServerToggle.setOnClickListener(v -> {
+            boolean show = loginServerBox.getVisibility() != View.VISIBLE;
+            if (show) {
+                loginServerBox.setVisibility(View.VISIBLE);
+                loginServerToggle.setText("收起并使用默认服务器");
+                loginServer.requestFocus();
+            } else {
+                loginServerBox.setVisibility(View.GONE);
+                loginServer.setText(DEFAULT_SERVER);
+                loginServerToggle.setText("使用其他服务器");
+                hideKeyboard();
+            }
+        });
         findViewById(R.id.native_add_btn).setOnClickListener(v -> showQuickAdd(tab == 1 && !selectedDate.isEmpty() ? selectedDate : today));
         loginBtn.setOnClickListener(v -> attemptLogin());
         findViewById(R.id.native_focus_stop).setOnClickListener(v -> stopFocus(true, "已结束专注"));
@@ -212,7 +230,11 @@ public class NativeHomeActivity extends AppCompatActivity {
         shellView.setVisibility(View.GONE);
         focusBar.setVisibility(View.GONE);
         String server = EtStore.server(this);
-        loginServer.setText(server.isEmpty() ? DEFAULT_SERVER : server);
+        String effectiveServer = server.isEmpty() ? DEFAULT_SERVER : server;
+        loginServer.setText(effectiveServer);
+        boolean customServer = !effectiveServer.equals(DEFAULT_SERVER);
+        loginServerBox.setVisibility(customServer ? View.VISIBLE : View.GONE);
+        loginServerToggle.setText(customServer ? "收起并使用默认服务器" : "使用其他服务器");
         loginUsername.setText(EtStore.username(this));
         loginPassword.setText("");
         loginTotp.setText("");
@@ -580,7 +602,7 @@ public class NativeHomeActivity extends AppCompatActivity {
         } else sync = "尚未同步";
         int pending = EtNativeOutbox.count(this) + EtPendingActions.count(this);
         if (pending > 0) sync += " · " + pending + " 项待同步";
-        String left = tab == 0 ? EtNative.dateLabel(today, "") : tab == 1 ? "手机优先日程" : tab == 2 ? "随手记下的想法" : "原生主界面 + 网页长尾";
+        String left = tab == 0 ? EtNative.dateLabel(today, "") : tab == 1 ? "计划与安排" : tab == 2 ? "随手记下的想法" : "账号、数据与设置";
         subtitleView.setText(left + " · " + sync);
         for (int i = 0; i < tabViews.length; i++) {
             TextView tv = tabViews[i];
@@ -599,7 +621,7 @@ public class NativeHomeActivity extends AppCompatActivity {
         if (tab == 0) renderToday();
         else if (tab == 1) renderSchedule();
         else if (tab == 2) renderInbox();
-        else renderMore();
+        else renderMine();
         updateFocusBar();
     }
 
@@ -627,11 +649,13 @@ public class NativeHomeActivity extends AppCompatActivity {
         row.setLayoutParams(lp);
         TextView label = EtNative.text(this, title, 13, color, true);
         row.addView(label);
-        TextView num = EtNative.text(this, String.valueOf(count), 12, EtNative.MUTED, false);
-        LinearLayout.LayoutParams numLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        numLp.setMargins(EtNative.dp(this, 7), 0, 0, 0);
-        num.setLayoutParams(numLp);
-        row.addView(num);
+        if (count > 0) {
+            TextView num = EtNative.text(this, String.valueOf(count), 12, EtNative.MUTED, false);
+            LinearLayout.LayoutParams numLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            numLp.setMargins(EtNative.dp(this, 7), 0, 0, 0);
+            num.setLayoutParams(numLp);
+            row.addView(num);
+        }
         parent.addView(row);
     }
 
@@ -733,7 +757,7 @@ public class NativeHomeActivity extends AppCompatActivity {
         col.addView(card);
 
         if (boot.length() == 0) {
-            addEmptyCard(col, "还没有同步数据。点右上角「网页」登录或稍后重试。");
+            addEmptyCard(col, "还没有同步数据。请确认网络后到「我的 → 立即同步」重试。");
         }
 
         if (!overdue.isEmpty()) {
@@ -1111,8 +1135,6 @@ public class NativeHomeActivity extends AppCompatActivity {
                 actions.add(() -> muteInstance(inst, task));
             }
         }
-        labels.add("在网页中打开");
-        actions.add(() -> openWeb(""));
         showActionSheet(task.optString("title", "任务"), labels, actions);
     }
 
@@ -1185,6 +1207,12 @@ public class NativeHomeActivity extends AppCompatActivity {
             render();
         });
         modeRow.addView(monthTab);
+        TextView manageTab = chipButton("管理", false);
+        LinearLayout.LayoutParams mglp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        mglp.setMargins(EtNative.dp(this, 7), 0, 0, 0);
+        manageTab.setLayoutParams(mglp);
+        manageTab.setOnClickListener(v -> showCalendarManager());
+        modeRow.addView(manageTab);
         col.addView(modeRow);
 
         if (scheduleMonthMode) {
@@ -1329,26 +1357,11 @@ public class NativeHomeActivity extends AppCompatActivity {
         if (unscheduled.isEmpty()) {
             addEmptyCard(col, "任务都已排进日程，或暂无进行中的任务。");
         } else {
-            int shown = 0;
             for (JSONObject task : unscheduled) {
-                if (shown >= 12) break;
                 if (task.optLong("id", 0) <= 0) continue;
                 addUnscheduledTaskRow(col, task);
-                shown++;
-            }
-            if (unscheduled.size() > shown) {
-                TextView moreHint = EtNative.text(this, "还有 " + (unscheduled.size() - shown) + " 个待安排任务，可在网页完整日历中查看", 11.5f, EtNative.MUTED, false);
-                moreHint.setPadding(EtNative.dp(this, 4), EtNative.dp(this, 4), 0, EtNative.dp(this, 4));
-                col.addView(moreHint);
             }
         }
-
-        TextView webCal = pillButton("打开完整日历 / 外部订阅（网页）", false);
-        LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        wlp.setMargins(0, EtNative.dp(this, 8), 0, 0);
-        webCal.setLayoutParams(wlp);
-        webCal.setOnClickListener(v -> openWeb("calendar"));
-        col.addView(webCal);
 
         sv.addView(col);
         contentView.addView(sv);
@@ -1731,12 +1744,6 @@ public class NativeHomeActivity extends AppCompatActivity {
             }
         }
 
-        TextView webCal = pillButton("打开完整日历 / 外部订阅管理（网页）", false);
-        LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        wlp.setMargins(0, EtNative.dp(this, 8), 0, 0);
-        webCal.setLayoutParams(wlp);
-        webCal.setOnClickListener(v -> openWeb("calendar"));
-        col.addView(webCal);
     }
 
     private TextView calendarDot(int color) {
@@ -2739,58 +2746,82 @@ public class NativeHomeActivity extends AppCompatActivity {
         }, "etoe-native-inbox-convert").start();
     }
 
-    // ---------------- 更多 ----------------
+    // ---------------- 我的 ----------------
 
-    private void renderMore() {
+    private String appVersionName() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private void renderMine() {
         ScrollView sv = newScroll();
         LinearLayout col = newColumn();
 
         JSONObject user = boot.optJSONObject("user");
-        String username = user != null ? user.optString("username", "") : "";
+        String username = user != null ? EtNative.str(user, "username", "") : "";
         if (username.isEmpty()) username = EtStore.username(this);
+        String version = appVersionName();
+
         LinearLayout profile = new LinearLayout(this);
-        profile.setOrientation(LinearLayout.VERTICAL);
+        profile.setOrientation(LinearLayout.HORIZONTAL);
+        profile.setGravity(Gravity.CENTER_VERTICAL);
         profile.setBackgroundResource(R.drawable.native_card_soft);
-        profile.setPadding(EtNative.dp(this, 16), EtNative.dp(this, 14), EtNative.dp(this, 16), EtNative.dp(this, 14));
+        profile.setPadding(EtNative.dp(this, 16), EtNative.dp(this, 15), EtNative.dp(this, 16), EtNative.dp(this, 15));
         LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        plp.setMargins(0, EtNative.dp(this, 4), 0, EtNative.dp(this, 8));
+        plp.setMargins(0, EtNative.dp(this, 4), 0, EtNative.dp(this, 6));
         profile.setLayoutParams(plp);
-        profile.addView(EtNative.text(this, username.isEmpty() ? "已登录" : username, 19, EtNative.INK, true));
-        TextView server = EtNative.text(this, EtStore.server(this), 11.5f, EtNative.MUTED, false);
-        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        slp.setMargins(0, EtNative.dp(this, 5), 0, 0);
-        server.setLayoutParams(slp);
-        profile.addView(server);
+
+        TextView avatar = EtNative.text(this, username.isEmpty() ? "e" : username.substring(0, 1).toUpperCase(Locale.US), 18, EtNative.ACCENT, true);
+        avatar.setGravity(Gravity.CENTER);
+        avatar.setBackground(EtNative.rounded(EtNative.ACCENT_WEAK, Color.TRANSPARENT, EtNative.dp(this, 21)));
+        avatar.setLayoutParams(new LinearLayout.LayoutParams(EtNative.dp(this, 42), EtNative.dp(this, 42)));
+        profile.addView(avatar);
+
+        LinearLayout info = new LinearLayout(this);
+        info.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        ilp.setMargins(EtNative.dp(this, 12), 0, 0, 0);
+        info.setLayoutParams(ilp);
+        info.addView(EtNative.text(this, username.isEmpty() ? "已登录" : username, 17, EtNative.INK, true));
+        String serverText = EtStore.server(this).replaceFirst("^https?://", "");
+        if (!version.isEmpty()) serverText = serverText.isEmpty() ? "v" + version : "v" + version + " · " + serverText;
+        if (!serverText.isEmpty()) {
+            TextView serverView = EtNative.text(this, serverText, 11.5f, EtNative.MUTED, false);
+            serverView.setPadding(0, EtNative.dp(this, 3), 0, 0);
+            info.addView(serverView);
+        }
         int pending = EtNativeOutbox.count(this) + EtPendingActions.count(this);
         String syncText = EtStore.lastSync(this) > 0
             ? "上次同步 " + new SimpleDateFormat("M月d日 HH:mm", Locale.US).format(new Date(EtStore.lastSync(this)))
             : "尚未同步";
-        if (!EtStore.lastError(this).isEmpty()) syncText = "离线 · " + EtStore.lastError(this);
+        if (!EtStore.lastError(this).isEmpty()) syncText = "离线 · 显示缓存";
         if (pending > 0) syncText += " · " + pending + " 项待同步";
-        profile.addView(EtNative.text(this, syncText, 12, EtNative.MUTED, false));
+        TextView syncView = EtNative.text(this, syncText, 11.5f, EtNative.MUTED, false);
+        syncView.setPadding(0, EtNative.dp(this, 3), 0, 0);
+        info.addView(syncView);
+        profile.addView(info);
         col.addView(profile);
 
-        addSectionHeader(col, "专注与回顾", 0, EtNative.MUTED);
+        addSectionHeader(col, "效率与回顾", 0, EtNative.MUTED);
+        addMoreItem(col, "统计与复盘", "数据统计、专注趋势与周期复盘报告", false, v -> showReviewStats("stats", 30));
+        addMoreItem(col, "每日规划与日终收尾", "今日重点、容量与收尾记录（离线可用）", false, v -> showDailyRitual("plan"));
         addMoreItem(col, "专注计时", "番茄钟 / 正计时，结束后自动记录", false, v -> showFocusDialog());
-        addMoreItem(col, "模板新建", "原生搜索模板并一键创建任务，离线也可用", false, v -> showTemplatePicker());
-        addMoreItem(col, "每日规划与日终收尾", "原生容量卡、今日重点、规划备注与日终收尾（支持离线）", false, v -> showDailyRitual("plan"));
-        addMoreItem(col, "统计与复盘", "原生数据统计、专注趋势与周期复盘报告", false, v -> showReviewStats("stats", 30));
+        addMoreItem(col, "模板新建", "搜索模板并一键创建任务（离线可用）", false, v -> showTemplatePicker());
 
-        addSectionHeader(col, "完整能力", 0, EtNative.MUTED);
-        addMoreItem(col, "完整日历 / 外部订阅", "月历、时间块编辑、外部 ICS 日历（网页视图）", false, v -> openWeb("calendar"));
-        addMoreItem(col, "回收站", "恢复或彻底删除任务/项目/目标等（网页视图）", false, v -> openWeb("trash"));
-        addMoreItem(col, "设置与高级功能", "账号安全、提醒策略、令牌、Webhook、导入导出（网页视图）", false, v -> openWeb("settings"));
-
-        addSectionHeader(col, "同步与权限", 0, EtNative.MUTED);
-        addMoreItem(col, "立即同步", "刷新任务、收件箱、日程并补交离线队列", false, v -> refreshFromServer(true));
+        addSectionHeader(col, "日程与同步", 0, EtNative.MUTED);
+        addMoreItem(col, "外部日历", "管理 ICS 订阅、刷新与启停", false, v -> showCalendarManager());
+        addMoreItem(col, "立即同步", "刷新任务、收件箱与日程，补交离线队列", false, v -> refreshFromServer(true));
         if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
             != PackageManager.PERMISSION_GRANTED) {
-            addMoreItem(col, "允许通知", "Android 13+ 需要通知权限才能到点提醒", false, v -> requestNotificationPermission());
+            addMoreItem(col, "允许通知", "开启后才能收到到点提醒", false, v -> requestNotificationPermission());
         }
         if (Build.VERSION.SDK_INT >= 31) {
             android.app.AlarmManager am = (android.app.AlarmManager) getSystemService(ALARM_SERVICE);
             if (am != null && !am.canScheduleExactAlarms()) {
-                addMoreItem(col, "开启精确闹钟", "允许 eToe 使用精确闹钟，避免提醒被系统推迟", false, v -> {
+                addMoreItem(col, "开启精确闹钟", "避免提醒被系统延迟", false, v -> {
                     try {
                         Intent i = new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:" + getPackageName()));
                         startActivity(i);
@@ -2800,19 +2831,21 @@ public class NativeHomeActivity extends AppCompatActivity {
                 });
             }
         }
-        addMoreItem(col, "同步与提醒状态", "原生提醒、小部件与实时连接仍由本机统一维护", false, v -> toast(
-            "上次同步：" + (EtStore.lastSync(this) > 0 ? new SimpleDateFormat("HH:mm", Locale.US).format(new Date(EtStore.lastSync(this))) : "尚未")
-        ));
-        addMoreItem(col, "退出登录", "清除本机令牌和缓存，停止提醒与后台同步", true, v -> confirmLogout());
+
+        addSectionHeader(col, "账号与数据", 0, EtNative.MUTED);
+        addMoreItem(col, "回收站", "恢复或彻底删除已删除内容", false, v -> openWeb("trash"));
+        addMoreItem(col, "更多设置", "提醒策略、账号安全、导入导出等", false, v -> openWeb("settings"));
+        addMoreItem(col, "退出登录", "清除本机登录状态和缓存，停止提醒与后台同步", true, v -> confirmLogout());
 
         TextView foot = EtNative.text(
             this,
-            "核心流程已原生化；网页视图用于低频高级功能，并随服务器自动热更新。",
+            (version.isEmpty() ? "eToe" : "eToe v" + version) + " · 自托管个人执行与时间管理",
             11.5f,
             EtNative.MUTED,
             false
         );
-        foot.setPadding(EtNative.dp(this, 4), EtNative.dp(this, 12), EtNative.dp(this, 4), 0);
+        foot.setGravity(Gravity.CENTER);
+        foot.setPadding(0, EtNative.dp(this, 12), 0, 0);
         col.addView(foot);
 
         sv.addView(col);
@@ -2843,6 +2876,492 @@ public class NativeHomeActivity extends AppCompatActivity {
         row.addView(texts);
         row.addView(EtNative.text(this, "›", 20, EtNative.MUTED, false));
         parent.addView(row);
+    }
+
+    // ---------------- 原生外部日历订阅管理 ----------------
+
+    private void refreshMonthAfterCalendarChange() {
+        if (monthKey == null || monthKey.isEmpty()) {
+            monthKey = today.substring(0, Math.min(7, today.length()));
+        }
+        loadMonth(monthKey, true);
+    }
+
+    private String calendarFetchedText(JSONObject cal) {
+        String iso = EtNative.str(cal, "lastFetchedAt", "");
+        if (iso.isEmpty()) return "";
+        return EtNative.isoToLocalTime(iso, "M月d日 HH:mm");
+    }
+
+    private TextView statusBadge(String text, boolean ok) {
+        TextView tv = EtNative.text(this, text, 10.5f, ok ? EtNative.ACCENT : EtNative.MUTED, ok);
+        tv.setPadding(EtNative.dp(this, 7), EtNative.dp(this, 2), EtNative.dp(this, 7), EtNative.dp(this, 2));
+        tv.setBackgroundResource(ok ? R.drawable.native_chip_on : R.drawable.native_chip);
+        return tv;
+    }
+
+    private TextView miniAction(String label) {
+        TextView tv = EtNative.text(this, label, 12, EtNative.INK, false);
+        tv.setGravity(Gravity.CENTER);
+        tv.setPadding(EtNative.dp(this, 4), EtNative.dp(this, 8), EtNative.dp(this, 4), EtNative.dp(this, 8));
+        tv.setBackgroundResource(R.drawable.native_chip);
+        tv.setClickable(true);
+        return tv;
+    }
+
+    private void showCalendarManager() {
+        LinearLayout box = sheetColumn();
+        box.addView(sheetHeader("日历订阅"));
+        TextView desc = EtNative.text(
+            this,
+            "添加公开或带令牌的 ICS 订阅地址，事件会只读显示在月历中。出于安全考虑会拦截本机/内网地址。",
+            12,
+            EtNative.MUTED,
+            false
+        );
+        desc.setLineSpacing(EtNative.dp(this, 2), 1f);
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dlp.setMargins(0, 0, 0, EtNative.dp(this, 10));
+        desc.setLayoutParams(dlp);
+        box.addView(desc);
+
+        LinearLayout topRow = new LinearLayout(this);
+        topRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams trlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        trlp.setMargins(0, 0, 0, EtNative.dp(this, 10));
+        topRow.setLayoutParams(trlp);
+        TextView addBtn = pillButton("＋ 添加外部日历", true);
+        topRow.addView(addBtn);
+        TextView refreshAllBtn = pillButton("全部刷新", false);
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        rlp.setMargins(EtNative.dp(this, 8), 0, 0, 0);
+        refreshAllBtn.setLayoutParams(rlp);
+        topRow.addView(refreshAllBtn);
+        box.addView(topRow);
+
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        box.addView(body);
+
+        TextView close = pillButton("关闭", false);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        clp.setMargins(0, EtNative.dp(this, 10), 0, 0);
+        close.setLayoutParams(clp);
+        box.addView(close);
+
+        final Dialog[] holder = new Dialog[1];
+        holder[0] = showSheet(box, 0.9f);
+        close.setOnClickListener(v -> {
+            if (holder[0] != null) holder[0].dismiss();
+        });
+        addBtn.setOnClickListener(v -> showCalendarForm(null, () -> loadCalendarManagerList(body)));
+        refreshAllBtn.setOnClickListener(v -> refreshAllExternalCalendars(body));
+        loadCalendarManagerList(body);
+    }
+
+    private void loadCalendarManagerList(LinearLayout body) {
+        calendarBusy = true;
+        body.removeAllViews();
+        TextView loading = EtNative.text(this, "加载中…", 13, EtNative.MUTED, false);
+        loading.setGravity(Gravity.CENTER);
+        loading.setPadding(0, EtNative.dp(this, 22), 0, EtNative.dp(this, 22));
+        body.addView(loading);
+        new Thread(() -> {
+            try {
+                String raw = EtApi.get(getApplicationContext(), "/external-calendars");
+                JSONArray items = new JSONObject(raw).optJSONArray("items");
+                final JSONArray list = items == null ? new JSONArray() : items;
+                runOnUiThread(() -> {
+                    if (destroyed) return;
+                    calendarBusy = false;
+                    renderCalendarManagerList(body, list);
+                });
+            } catch (Exception e) {
+                Log.w("EtNativeSync", "load external calendars failed", e);
+                final String msg = EtNative.messageOf(e);
+                runOnUiThread(() -> {
+                    if (destroyed) return;
+                    calendarBusy = false;
+                    body.removeAllViews();
+                    TextView err = EtNative.text(this, "加载失败：" + msg, 13, EtNative.DANGER, false);
+                    err.setGravity(Gravity.CENTER);
+                    err.setPadding(0, EtNative.dp(this, 18), 0, EtNative.dp(this, 10));
+                    body.addView(err);
+                    TextView retry = pillButton("重试", false);
+                    LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    retry.setLayoutParams(rlp);
+                    retry.setOnClickListener(v -> loadCalendarManagerList(body));
+                    body.addView(retry);
+                });
+            }
+        }, "etoe-native-cal-list").start();
+    }
+
+    private void renderCalendarManagerList(LinearLayout body, JSONArray items) {
+        body.removeAllViews();
+        if (items.length() == 0) {
+            TextView empty = EtNative.text(this, "还没有外部日历。添加后可在这里刷新、启停或删除。", 13, EtNative.MUTED, false);
+            empty.setGravity(Gravity.CENTER);
+            empty.setPadding(EtNative.dp(this, 14), EtNative.dp(this, 22), EtNative.dp(this, 14), EtNative.dp(this, 22));
+            empty.setBackgroundResource(R.drawable.native_card);
+            body.addView(empty);
+            return;
+        }
+        for (int i = 0; i < items.length(); i++) {
+            final JSONObject cal = items.optJSONObject(i);
+            if (cal == null) continue;
+            boolean enabled = cal.optBoolean("enabled", true);
+            String name = EtNative.str(cal, "name", "外部日历");
+            String url = EtNative.str(cal, "url", "");
+            String error = EtNative.str(cal, "lastError", "");
+
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setBackgroundResource(R.drawable.native_card);
+            card.setPadding(EtNative.dp(this, 14), EtNative.dp(this, 12), EtNative.dp(this, 14), EtNative.dp(this, 12));
+            LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            cardLp.setMargins(0, 0, 0, EtNative.dp(this, 8));
+            card.setLayoutParams(cardLp);
+            if (!enabled) card.setAlpha(0.72f);
+
+            LinearLayout top = new LinearLayout(this);
+            top.setOrientation(LinearLayout.HORIZONTAL);
+            top.setGravity(Gravity.CENTER_VERTICAL);
+            TextView dot = EtNative.text(this, "●", 11, parseColorSafe(EtNative.str(cal, "color", CAL_COLORS[0]), Color.parseColor(CAL_COLORS[0])), false);
+            dot.setPadding(0, 0, EtNative.dp(this, 5), 0);
+            top.addView(dot);
+            TextView nameView = EtNative.text(this, name, 14, EtNative.INK, true);
+            nameView.setSingleLine(true);
+            nameView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            nameView.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            top.addView(nameView);
+            TextView badge = statusBadge(enabled ? "已启用" : "已停用", enabled);
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            blp.setMargins(EtNative.dp(this, 6), 0, 0, 0);
+            badge.setLayoutParams(blp);
+            top.addView(badge);
+            if (!error.isEmpty()) {
+                TextView errBadge = statusBadge("刷新失败", false);
+                errBadge.setTextColor(EtNative.DANGER);
+                LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                elp.setMargins(EtNative.dp(this, 5), 0, 0, 0);
+                errBadge.setLayoutParams(elp);
+                top.addView(errBadge);
+            }
+            card.addView(top);
+
+            if (!url.isEmpty()) {
+                TextView urlView = EtNative.text(this, url, 11, EtNative.MUTED, false);
+                urlView.setSingleLine(true);
+                urlView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                urlView.setPadding(0, EtNative.dp(this, 5), 0, 0);
+                card.addView(urlView);
+            }
+
+            StringBuilder meta = new StringBuilder();
+            meta.append(cal.optInt("eventCount", 0)).append(" 个事件");
+            String fetched = calendarFetchedText(cal);
+            if (!fetched.isEmpty()) meta.append(" · 上次刷新 ").append(fetched);
+            if (!error.isEmpty()) meta.append(" · ").append(error);
+            TextView metaView = EtNative.text(this, meta.toString(), 11.5f, error.isEmpty() ? EtNative.MUTED : EtNative.DANGER, false);
+            metaView.setPadding(0, EtNative.dp(this, 4), 0, 0);
+            metaView.setMaxLines(2);
+            metaView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            card.addView(metaView);
+
+            LinearLayout actions = new LinearLayout(this);
+            actions.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            alp.setMargins(0, EtNative.dp(this, 9), 0, 0);
+            actions.setLayoutParams(alp);
+            String[] actionLabels = { "刷新", "编辑", enabled ? "停用" : "启用", "删除" };
+            for (int a = 0; a < actionLabels.length; a++) {
+                final int idx = a;
+                TextView btn = miniAction(actionLabels[a]);
+                if (a == 3) btn.setTextColor(EtNative.DANGER);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                if (a > 0) lp.setMargins(EtNative.dp(this, 5), 0, 0, 0);
+                btn.setLayoutParams(lp);
+                btn.setOnClickListener(v -> {
+                    if (idx == 0) refreshExternalCalendar(cal, body);
+                    else if (idx == 1) showCalendarForm(cal, () -> loadCalendarManagerList(body));
+                    else if (idx == 2) toggleExternalCalendar(cal, body);
+                    else confirmDeleteExternalCalendar(cal, body);
+                });
+                actions.addView(btn);
+            }
+            card.addView(actions);
+            body.addView(card);
+        }
+    }
+
+    private void toggleExternalCalendar(JSONObject cal, LinearLayout body) {
+        if (calendarBusy) return;
+        calendarBusy = true;
+        final long id = cal.optLong("id", 0);
+        final boolean next = !cal.optBoolean("enabled", true);
+        final String name = EtNative.str(cal, "name", "外部日历");
+        new Thread(() -> {
+            try {
+                JSONObject payload = new JSONObject();
+                payload.put("enabled", next);
+                EtApi.patch(getApplicationContext(), "/external-calendars/" + id, payload.toString());
+                runOnUiThread(() -> {
+                    if (destroyed) return;
+                    calendarBusy = false;
+                    toast(next ? "已启用「" + name + "」" : "已停用「" + name + "」");
+                    loadCalendarManagerList(body);
+                    refreshMonthAfterCalendarChange();
+                });
+            } catch (Exception e) {
+                Log.w("EtNativeSync", "toggle external calendar failed", e);
+                final String msg = EtNative.messageOf(e);
+                runOnUiThread(() -> {
+                    if (destroyed) return;
+                    calendarBusy = false;
+                    toast("操作失败：" + msg);
+                });
+            }
+        }, "etoe-native-cal-toggle").start();
+    }
+
+    private void refreshExternalCalendar(JSONObject cal, LinearLayout body) {
+        if (calendarBusy) return;
+        calendarBusy = true;
+        toast("正在刷新…");
+        final long id = cal.optLong("id", 0);
+        final String name = EtNative.str(cal, "name", "外部日历");
+        new Thread(() -> {
+            try {
+                String raw = EtApi.postForString(getApplicationContext(), "/external-calendars/" + id + "/refresh", "{}");
+                JSONObject updated = new JSONObject(raw);
+                final String error = EtNative.str(updated, "lastError", "");
+                final String msg = error.isEmpty()
+                    ? "已刷新「" + name + "」，共 " + updated.optInt("eventCount", 0) + " 个日程"
+                    : "刷新失败：" + error;
+                runOnUiThread(() -> {
+                    if (destroyed) return;
+                    calendarBusy = false;
+                    toast(msg);
+                    loadCalendarManagerList(body);
+                    refreshMonthAfterCalendarChange();
+                });
+            } catch (Exception e) {
+                Log.w("EtNativeSync", "refresh external calendar failed", e);
+                final String msg = EtNative.messageOf(e);
+                runOnUiThread(() -> {
+                    if (destroyed) return;
+                    calendarBusy = false;
+                    toast("刷新失败：" + msg);
+                });
+            }
+        }, "etoe-native-cal-refresh").start();
+    }
+
+    private void refreshAllExternalCalendars(LinearLayout body) {
+        if (calendarBusy) return;
+        calendarBusy = true;
+        toast("正在刷新全部…");
+        new Thread(() -> {
+            try {
+                String raw = EtApi.postForString(getApplicationContext(), "/external-calendars/refresh-all", "{}");
+                JSONObject result = new JSONObject(raw);
+                final int refreshed = result.optInt("refreshed", 0);
+                final int failed = result.optInt("failed", 0);
+                final String msg = failed > 0
+                    ? "已刷新 " + refreshed + " 个，" + failed + " 个失败"
+                    : "已刷新全部 " + refreshed + " 个外部日历";
+                runOnUiThread(() -> {
+                    if (destroyed) return;
+                    calendarBusy = false;
+                    toast(msg);
+                    loadCalendarManagerList(body);
+                    refreshMonthAfterCalendarChange();
+                });
+            } catch (Exception e) {
+                Log.w("EtNativeSync", "refresh all external calendars failed", e);
+                final String msg = EtNative.messageOf(e);
+                runOnUiThread(() -> {
+                    if (destroyed) return;
+                    calendarBusy = false;
+                    toast("刷新失败：" + msg);
+                });
+            }
+        }, "etoe-native-cal-refresh-all").start();
+    }
+
+    private void confirmDeleteExternalCalendar(JSONObject cal, LinearLayout body) {
+        if (calendarBusy) return;
+        final long id = cal.optLong("id", 0);
+        final String name = EtNative.str(cal, "name", "外部日历");
+        new AlertDialog.Builder(this)
+            .setTitle("删除外部日历")
+            .setMessage("删除「" + name + "」？它的事件会从日历中移除，原 ICS 订阅不受影响。")
+            .setNegativeButton("取消", null)
+            .setPositiveButton("删除", (dlg, which) -> deleteExternalCalendar(id, name, body))
+            .show();
+    }
+
+    private void deleteExternalCalendar(long id, String name, LinearLayout body) {
+        if (calendarBusy) return;
+        calendarBusy = true;
+        new Thread(() -> {
+            try {
+                EtApi.delete(getApplicationContext(), "/external-calendars/" + id);
+                runOnUiThread(() -> {
+                    if (destroyed) return;
+                    calendarBusy = false;
+                    toast("已删除「" + name + "」");
+                    loadCalendarManagerList(body);
+                    refreshMonthAfterCalendarChange();
+                });
+            } catch (Exception e) {
+                Log.w("EtNativeSync", "delete external calendar failed", e);
+                final String msg = EtNative.messageOf(e);
+                runOnUiThread(() -> {
+                    if (destroyed) return;
+                    calendarBusy = false;
+                    toast("删除失败：" + msg);
+                });
+            }
+        }, "etoe-native-cal-delete").start();
+    }
+
+    private void renderCalendarColorSwatches(LinearLayout row, List<String> colors, String[] selected) {
+        row.removeAllViews();
+        for (String c : colors) {
+            final String color = c;
+            boolean on = color.equalsIgnoreCase(selected[0]);
+            TextView sw = EtNative.text(this, on ? "✓" : "", 13, Color.WHITE, true);
+            sw.setGravity(Gravity.CENTER);
+            sw.setBackground(EtNative.rounded(parseColorSafe(color, Color.parseColor(CAL_COLORS[0])), on ? EtNative.INK : Color.TRANSPARENT, EtNative.dp(this, 16)));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(EtNative.dp(this, 34), EtNative.dp(this, 34));
+            lp.setMargins(0, 0, EtNative.dp(this, 9), 0);
+            sw.setLayoutParams(lp);
+            sw.setClickable(true);
+            sw.setOnClickListener(v -> {
+                selected[0] = color;
+                renderCalendarColorSwatches(row, colors, selected);
+            });
+            row.addView(sw);
+        }
+    }
+
+    private void showCalendarForm(JSONObject cal, Runnable onSaved) {
+        final boolean isNew = cal == null;
+        LinearLayout box = sheetColumn();
+        box.addView(sheetHeader(isNew ? "添加外部日历" : "编辑外部日历"));
+
+        box.addView(fieldLabel("名称"));
+        final EditText nameInput = inputField("例如：工作日历", isNew ? "" : EtNative.str(cal, "name", ""));
+        nameInput.setSingleLine(true);
+        box.addView(nameInput);
+
+        box.addView(fieldLabel("ICS 订阅地址"));
+        final EditText urlInput = inputField("https://…/calendar.ics", isNew ? "" : EtNative.str(cal, "url", ""));
+        urlInput.setSingleLine(true);
+        urlInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        box.addView(urlInput);
+
+        TextView hint = EtNative.text(this, "支持公开或带令牌的 ICS 订阅地址；单个文件上限 2MB，超时 8 秒。", 11, EtNative.MUTED, false);
+        hint.setPadding(0, EtNative.dp(this, 6), 0, 0);
+        box.addView(hint);
+
+        box.addView(fieldLabel("日历颜色"));
+        final String initialColor = isNew ? CAL_COLORS[0] : EtNative.str(cal, "color", CAL_COLORS[0]);
+        final String[] selectedColor = { initialColor.matches("^#[0-9a-fA-F]{6}$") ? initialColor : CAL_COLORS[0] };
+        final List<String> colors = new ArrayList<>();
+        for (String c : CAL_COLORS) colors.add(c);
+        boolean hasInitial = false;
+        for (String c : colors) if (c.equalsIgnoreCase(selectedColor[0])) hasInitial = true;
+        if (!hasInitial) colors.add(selectedColor[0].toLowerCase(Locale.US));
+        LinearLayout swatchRow = new LinearLayout(this);
+        swatchRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams swlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        swlp.setMargins(0, EtNative.dp(this, 8), 0, 0);
+        swatchRow.setLayoutParams(swlp);
+        renderCalendarColorSwatches(swatchRow, colors, selectedColor);
+        box.addView(swatchRow);
+
+        TextView formError = EtNative.text(this, "", 12.5f, EtNative.DANGER, false);
+        formError.setPadding(0, EtNative.dp(this, 8), 0, 0);
+        formError.setVisibility(View.GONE);
+        box.addView(formError);
+
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        alp.setMargins(0, EtNative.dp(this, 14), 0, 0);
+        actions.setLayoutParams(alp);
+        TextView cancelBtn = pillButton("取消", false);
+        actions.addView(cancelBtn);
+        final TextView saveBtn = pillButton(isNew ? "添加外部日历" : "保存修改", true);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        slp.setMargins(EtNative.dp(this, 8), 0, 0, 0);
+        saveBtn.setLayoutParams(slp);
+        actions.addView(saveBtn);
+        box.addView(actions);
+
+        final Dialog[] holder = new Dialog[1];
+        holder[0] = showSheet(box, 0.88f);
+        cancelBtn.setOnClickListener(v -> {
+            if (holder[0] != null) holder[0].dismiss();
+        });
+        final boolean[] busy = { false };
+        saveBtn.setOnClickListener(v -> {
+            if (busy[0]) return;
+            String name = nameInput.getText().toString().trim();
+            String url = urlInput.getText().toString().trim();
+            if (name.isEmpty()) {
+                formError.setText("请填写名称");
+                formError.setVisibility(View.VISIBLE);
+                return;
+            }
+            if (!url.startsWith("http://") && !url.startsWith("https://")) {
+                formError.setText("订阅地址要以 http:// 或 https:// 开头");
+                formError.setVisibility(View.VISIBLE);
+                return;
+            }
+            busy[0] = true;
+            saveBtn.setText(isNew ? "抓取中…" : "保存中…");
+            formError.setVisibility(View.GONE);
+            hideKeyboard();
+            new Thread(() -> {
+                try {
+                    JSONObject payload = new JSONObject();
+                    payload.put("name", name);
+                    payload.put("url", url);
+                    payload.put("color", selectedColor[0]);
+                    final JSONObject result;
+                    if (isNew) {
+                        result = new JSONObject(EtApi.postForString(getApplicationContext(), "/external-calendars", payload.toString()));
+                    } else {
+                        result = new JSONObject(EtApi.patchForString(getApplicationContext(), "/external-calendars/" + cal.optLong("id", 0), payload.toString(), null));
+                    }
+                    runOnUiThread(() -> {
+                        if (destroyed) return;
+                        if (holder[0] != null) holder[0].dismiss();
+                        String addedName = EtNative.str(result, "name", name);
+                        String toastMsg = isNew
+                            ? "已添加「" + addedName + "」，共 " + result.optInt("eventCount", 0) + " 个日程"
+                            : "已保存「" + addedName + "」";
+                        toast(toastMsg);
+                        if (onSaved != null) onSaved.run();
+                        refreshMonthAfterCalendarChange();
+                    });
+                } catch (Exception e) {
+                    Log.w("EtNativeSync", "save external calendar failed", e);
+                    final String msg = EtNative.messageOf(e);
+                    runOnUiThread(() -> {
+                        if (destroyed) return;
+                        busy[0] = false;
+                        saveBtn.setText(isNew ? "添加外部日历" : "保存修改");
+                        formError.setText(msg);
+                        formError.setVisibility(View.VISIBLE);
+                    });
+                }
+            }, "etoe-native-cal-save").start();
+        });
     }
 
     // ---------------- 原生统计与复盘 ----------------
