@@ -399,6 +399,27 @@ export interface ApiInboxItem {
   convertedAt: string | null;
 }
 
+export type TrashKind = "task" | "project" | "goal" | "block" | "inbox";
+
+export interface ApiTrash {
+  items: {
+    tasks: (ApiTask & { deletedAt: string })[];
+    projects: (ApiProject & { deletedAt: string })[];
+    goals: (Goal & { deletedAt: string })[];
+    blocks: (TimeBlock & { deletedAt: string })[];
+    inbox: (ApiInboxItem & { deletedAt: string })[];
+  };
+  counts: {
+    tasks: number;
+    projects: number;
+    goals: number;
+    blocks: number;
+    inbox: number;
+    total: number;
+  };
+  limit: number;
+}
+
 /* ---------- 适配层：API 的 snake/rrule ↔ 界面的 Repeat ---------- */
 
 export function toRepeat(rrule: ApiRrule | null): Repeat {
@@ -518,6 +539,7 @@ export const api = {
       devices: ApiDevice[];
       inbox?: ApiInboxItem[];
       goals?: Goal[];
+      trashCount?: number;
     }>("/bootstrap"),
 
   inbox: () => request<{ items: ApiInboxItem[] }>("/inbox"),
@@ -525,7 +547,9 @@ export const api = {
     request<ApiInboxItem>("/inbox", { method: "POST", body: JSON.stringify({ content }) }),
   updateInbox: (id: number, content: string) =>
     request<ApiInboxItem>(`/inbox/${id}`, { method: "PATCH", body: JSON.stringify({ content }) }),
-  deleteInbox: (id: number) => request<{ ok: true }>(`/inbox/${id}`, { method: "DELETE" }),
+  /** hard=true 用于「转为任务」后的清理：直接删除，不进入回收站 */
+  deleteInbox: (id: number, hard = false) =>
+    request<{ ok: true }>(`/inbox/${id}${hard ? "?hard=1" : ""}`, { method: "DELETE" }),
 
   goals: () => request<{ items: Goal[] }>("/goals"),
   createGoal: (payload: GoalInput) =>
@@ -533,6 +557,17 @@ export const api = {
   updateGoal: (id: number, patch: Partial<GoalInput> & { status?: "active" | "done" }) =>
     request<Goal>(`/goals/${id}`, { method: "PATCH", body: JSON.stringify(patch) }),
   deleteGoal: (id: number) => request<{ ok: true }>(`/goals/${id}`, { method: "DELETE" }),
+
+  trash: () => request<ApiTrash>("/trash"),
+  restoreTrash: (kind: TrashKind, id: number) =>
+    request<{ ok: true }>(`/trash/${kind}/${id}/restore`, { method: "POST", body: "{}" }),
+  deleteTrash: (kind: TrashKind, id: number) =>
+    request<{ ok: true }>(`/trash/${kind}/${id}`, { method: "DELETE" }),
+  emptyTrash: () =>
+    request<{
+      ok: true;
+      removed: { tasks: number; instances: number; projects: number; goals: number; blocks: number; inbox: number };
+    }>("/trash/empty", { method: "POST", body: JSON.stringify({ confirm: "清空回收站" }) }),
 
   blocks: (from: string, to: string) =>
     request<{ from: string; to: string; blocks: TimeBlock[] }>(

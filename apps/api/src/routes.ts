@@ -500,6 +500,13 @@ export async function registerRoutes(app: FastifyInstance) {
       )
       .all(user.id) as unknown as Record<string, unknown>[];
 
+    const trashTotal =
+      (db.prepare("SELECT COUNT(*) AS n FROM task WHERE user_id = ? AND status = 'archived'").get(user.id) as { n: number }).n +
+      (db.prepare("SELECT COUNT(*) AS n FROM project WHERE user_id = ? AND deleted_at IS NOT NULL").get(user.id) as { n: number }).n +
+      (db.prepare("SELECT COUNT(*) AS n FROM goal WHERE user_id = ? AND deleted_at IS NOT NULL").get(user.id) as { n: number }).n +
+      (db.prepare("SELECT COUNT(*) AS n FROM time_block WHERE user_id = ? AND deleted_at IS NOT NULL").get(user.id) as { n: number }).n +
+      (db.prepare("SELECT COUNT(*) AS n FROM inbox_item WHERE user_id = ? AND deleted_at IS NOT NULL").get(user.id) as { n: number }).n;
+
     return {
       today,
       planVersion: planVersion(user.id),
@@ -519,6 +526,7 @@ export async function registerRoutes(app: FastifyInstance) {
       devices: devices.map(deviceOut),
       inbox: inbox.map(inboxItemOut),
       goals: goals.map(goalOut),
+      trashCount: trashTotal,
     };
   });
 
@@ -596,12 +604,20 @@ export async function registerRoutes(app: FastifyInstance) {
   app.delete("/api/v1/inbox/:id", async (req) => {
     const user = requireUser(req);
     const id = Number((req.params as { id: string }).id);
-    const ts = nowIso();
-    const info = db
-      .prepare(
-        "UPDATE inbox_item SET deleted_at = ?, updated_at = ? WHERE id = ? AND user_id = ? AND deleted_at IS NULL",
-      )
-      .run(ts, ts, id, user.id);
+    const q = (req.query ?? {}) as Record<string, string | undefined>;
+    const hard = q.hard === "1";
+    const info = hard
+      ? db
+          .prepare("DELETE FROM inbox_item WHERE id = ? AND user_id = ? AND deleted_at IS NULL")
+          .run(id, user.id)
+      : (() => {
+          const ts = nowIso();
+          return db
+            .prepare(
+              "UPDATE inbox_item SET deleted_at = ?, updated_at = ? WHERE id = ? AND user_id = ? AND deleted_at IS NULL",
+            )
+            .run(ts, ts, id, user.id);
+        })();
     if (Number(info.changes) === 0) throw new ApiError(404, "NOT_FOUND", "这条速记不存在");
     bumpPlan(user.id);
     return { ok: true };
@@ -1434,6 +1450,262 @@ export async function registerRoutes(app: FastifyInstance) {
     materialize(user);
     bumpPlan(user.id);
     return { ok: true };
+  });
+
+  // ---------- 回收站（软删内容统一查看 / 恢复 / 彻底删除） ----------
+  type TrashKind = "task" | "project" | "goal" | "block" | "inbox";
+  const TRASH_KINDS: TrashKind[] = ["task", "project", "goal", "block", "inbox"];
+  function parseTrashKind(raw: string): TrashKind {
+    if (!TRASH_KINDS.includes(raw as TrashKind)) {
+      throw new ApiError(404, "NOT_FOUND", "回收站类型不存在");
+    }
+    return raw as TrashKind;
+  }
+  function countRows(userId: number): Record<TrashKind, number> {
+    const one = (sql: string) => (db.prepare(sql).get(userId) as { n: number }).n;
+    return {
+      task: one("SELECT COUNT(*) AS n FROM task WHERE user_id = ? AND status = 'archived'"),
+      project: one("SELECT COUNT(*) AS n FROM project WHERE user_id = ? AND deleted_at IS NOT NULL"),
+      goal: one("SELECT COUNT(*) AS n FROM goal WHERE user_id = ? AND deleted_at IS NOT NULL"),
+      block: one("SELECT COUNT(*) AS n FROM time_block WHERE user_id = ? AND deleted_at IS NOT NULL"),
+      inbox: one("SELECT COUNT(*) AS n FROM inbox_item WHERE user_id = ? AND deleted_at IS NOT NULL"),
+    };
+  }
+
+  app.get("/api/v1/trash", async (req) => {
+    const user = requireUser(req);
+    const LIMIT = 200;
+    const taskRows = db
+      .prepare(
+        "SELECT * FROM task WHERE user_id = ? AND status = 'archived' ORDER BY COALESCE(deleted_at, updated_at) DESC, id DESC LIMIT ?",
+      )
+      .all(user.id, LIMIT) as unknown as TaskRow[];
+    const projectRows = db
+      .prepare(
+        "SELECT * FROM project WHERE user_id = ? AND deleted_at IS NOT NULL ORDER BY deleted_at DESC, id DESC LIMIT ?",
+      )
+      .all(user.id, LIMIT) as unknown as (Record<string, unknown> & { deleted_at: string })[];
+    const goalRows = db
+      .prepare(
+        "SELECT * FROM goal WHERE user_id = ? AND deleted_at IS NOT NULL ORDER BY deleted_at DESC, id DESC LIMIT ?",
+      )
+      .all(user.id, LIMIT) as unknown as (Record<string, unknown> & { deleted_at: string })[];
+    const blockRows = db
+      .prepare(
+        "SELECT * FROM time_block WHERE user_id = ? AND deleted_at IS NOT NULL ORDER BY deleted_at DESC, id DESC LIMIT ?",
+      )
+      .all(user.id, LIMIT) as unknown as (Record<string, unknown> & { deleted_at: string })[];
+    const inboxRows = db
+      .prepare(
+        "SELECT id, content, created_at, updated_at, converted_at, deleted_at FROM inbox_item WHERE user_id = ? AND deleted_at IS NOT NULL ORDER BY deleted_at DESC, id DESC LIMIT ?",
+      )
+      .all(user.id, LIMIT) as unknown as (InboxRow & { deleted_at: string })[];
+
+    const counts = countRows(user.id);
+    return {
+      items: {
+        tasks: taskRows.map((t) => ({ ...taskOut(t), deletedAt: t.deleted_at ?? t.updated_at })),
+        projects: projectRows.map((p) => ({ ...projectOut(p), deletedAt: p.deleted_at })),
+        goals: goalRows.map((g) => ({ ...goalOut(g), deletedAt: g.deleted_at })),
+        blocks: blockRows.map((b) => ({ ...blockOut(b), deletedAt: b.deleted_at })),
+        inbox: inboxRows.map((i) => ({ ...inboxItemOut(i), deletedAt: i.deleted_at })),
+      },
+      counts: {
+        tasks: counts.task,
+        projects: counts.project,
+        goals: counts.goal,
+        blocks: counts.block,
+        inbox: counts.inbox,
+        total: TRASH_KINDS.reduce((sum, k) => sum + counts[k], 0),
+      },
+      limit: LIMIT,
+    };
+  });
+
+  app.post("/api/v1/trash/:kind/:id/restore", async (req) => {
+    const user = requireUser(req);
+    const params = req.params as { kind: string; id: string };
+    const kind = parseTrashKind(params.kind);
+    const id = Number(params.id);
+    if (!Number.isInteger(id) || id <= 0) throw new ApiError(404, "NOT_FOUND", "回收站项目不存在");
+    const ts = nowIso();
+    const projectAlive = (projectId: number | null | undefined) => {
+      if (projectId === null || projectId === undefined) return null;
+      const row = db
+        .prepare("SELECT id FROM project WHERE id = ? AND user_id = ? AND deleted_at IS NULL")
+        .get(projectId, user.id);
+      return row ? projectId : null;
+    };
+
+    switch (kind) {
+      case "task": {
+        const row = db
+          .prepare("SELECT * FROM task WHERE id = ? AND user_id = ? AND status = 'archived'")
+          .get(id, user.id) as TaskRow | undefined;
+        if (!row) throw new ApiError(404, "NOT_FOUND", "任务不在回收站");
+        db.prepare(
+          `UPDATE task
+              SET status = 'active', deleted_at = NULL, project_id = ?, effective_from = ?, updated_at = ?
+            WHERE id = ? AND user_id = ?`,
+        ).run(projectAlive(row.project_id), localDate(user.timezone), ts, id, user.id);
+        materialize(user);
+        break;
+      }
+      case "project": {
+        const row = db
+          .prepare("SELECT id, name FROM project WHERE id = ? AND user_id = ? AND deleted_at IS NOT NULL")
+          .get(id, user.id) as { id: number; name: string } | undefined;
+        if (!row) throw new ApiError(404, "NOT_FOUND", "项目不在回收站");
+        const clash = db
+          .prepare("SELECT id FROM project WHERE user_id = ? AND name = ? AND deleted_at IS NULL")
+          .get(user.id, row.name);
+        if (clash) {
+          throw new ApiError(409, "NAME_CONFLICT", "已有同名项目，请先改名或彻底删除现有项目", "name");
+        }
+        db.prepare("UPDATE project SET deleted_at = NULL, updated_at = ? WHERE id = ? AND user_id = ?").run(
+          ts,
+          id,
+          user.id,
+        );
+        break;
+      }
+      case "goal": {
+        const row = db
+          .prepare("SELECT * FROM goal WHERE id = ? AND user_id = ? AND deleted_at IS NOT NULL")
+          .get(id, user.id) as Record<string, unknown> | undefined;
+        if (!row) throw new ApiError(404, "NOT_FOUND", "目标不在回收站");
+        db.prepare("UPDATE goal SET deleted_at = NULL, project_id = ?, updated_at = ? WHERE id = ? AND user_id = ?").run(
+          projectAlive((row.project_id as number | null) ?? null),
+          ts,
+          id,
+          user.id,
+        );
+        break;
+      }
+      case "block": {
+        const row = db
+          .prepare("SELECT * FROM time_block WHERE id = ? AND user_id = ? AND deleted_at IS NOT NULL")
+          .get(id, user.id) as Record<string, unknown> | undefined;
+        if (!row) throw new ApiError(404, "NOT_FOUND", "时间块不在回收站");
+        assertBlockSlot(user.id, row.date as string, row.start_time as string, row.end_time as string, id);
+        db.prepare(
+          "UPDATE time_block SET deleted_at = NULL, project_id = ?, updated_at = ? WHERE id = ? AND user_id = ?",
+        ).run(projectAlive((row.project_id as number | null) ?? null), ts, id, user.id);
+        break;
+      }
+      case "inbox": {
+        const info = db
+          .prepare(
+            "UPDATE inbox_item SET deleted_at = NULL, updated_at = ? WHERE id = ? AND user_id = ? AND deleted_at IS NOT NULL",
+          )
+          .run(ts, id, user.id);
+        if (Number(info.changes) === 0) throw new ApiError(404, "NOT_FOUND", "速记不在回收站");
+        break;
+      }
+    }
+    bumpPlan(user.id);
+    return { ok: true };
+  });
+
+  app.delete("/api/v1/trash/:kind/:id", async (req) => {
+    const user = requireUser(req);
+    const params = req.params as { kind: string; id: string };
+    const kind = parseTrashKind(params.kind);
+    const id = Number(params.id);
+    if (!Number.isInteger(id) || id <= 0) throw new ApiError(404, "NOT_FOUND", "回收站项目不存在");
+    switch (kind) {
+      case "task": {
+        const row = db
+          .prepare("SELECT id FROM task WHERE id = ? AND user_id = ? AND status = 'archived'")
+          .get(id, user.id);
+        if (!row) throw new ApiError(404, "NOT_FOUND", "任务不在回收站");
+        db.prepare("DELETE FROM task_instance WHERE task_id = ? AND user_id = ?").run(id, user.id);
+        db.prepare("DELETE FROM task WHERE id = ? AND user_id = ?").run(id, user.id);
+        break;
+      }
+      case "project": {
+        const row = db
+          .prepare("SELECT id FROM project WHERE id = ? AND user_id = ? AND deleted_at IS NOT NULL")
+          .get(id, user.id);
+        if (!row) throw new ApiError(404, "NOT_FOUND", "项目不在回收站");
+        const ts = nowIso();
+        db.prepare("UPDATE task SET project_id = NULL, updated_at = ? WHERE project_id = ? AND user_id = ?").run(
+          ts,
+          id,
+          user.id,
+        );
+        db.prepare("UPDATE goal SET project_id = NULL, updated_at = ? WHERE project_id = ? AND user_id = ?").run(
+          ts,
+          id,
+          user.id,
+        );
+        db.prepare("UPDATE time_block SET project_id = NULL, updated_at = ? WHERE project_id = ? AND user_id = ?").run(
+          ts,
+          id,
+          user.id,
+        );
+        db.prepare("DELETE FROM project WHERE id = ? AND user_id = ?").run(id, user.id);
+        break;
+      }
+      case "goal": {
+        const info = db
+          .prepare("DELETE FROM goal WHERE id = ? AND user_id = ? AND deleted_at IS NOT NULL")
+          .run(id, user.id);
+        if (Number(info.changes) === 0) throw new ApiError(404, "NOT_FOUND", "目标不在回收站");
+        break;
+      }
+      case "block": {
+        const info = db
+          .prepare("DELETE FROM time_block WHERE id = ? AND user_id = ? AND deleted_at IS NOT NULL")
+          .run(id, user.id);
+        if (Number(info.changes) === 0) throw new ApiError(404, "NOT_FOUND", "时间块不在回收站");
+        break;
+      }
+      case "inbox": {
+        const info = db
+          .prepare("DELETE FROM inbox_item WHERE id = ? AND user_id = ? AND deleted_at IS NOT NULL")
+          .run(id, user.id);
+        if (Number(info.changes) === 0) throw new ApiError(404, "NOT_FOUND", "速记不在回收站");
+        break;
+      }
+    }
+    bumpPlan(user.id);
+    return { ok: true };
+  });
+
+  app.post("/api/v1/trash/empty", async (req) => {
+    const user = requireUser(req);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    if (body.confirm !== "清空回收站") {
+      throw new ApiError(400, "CONFIRM_MISMATCH", "请输入「清空回收站」确认", "confirm");
+    }
+    const counts = countRows(user.id);
+    const removed = { tasks: 0, instances: 0, projects: counts.project, goals: counts.goal, blocks: counts.block, inbox: counts.inbox };
+    db.exec("BEGIN");
+    try {
+      removed.tasks = counts.task;
+      removed.instances = (
+        db
+          .prepare(
+            "SELECT COUNT(*) AS n FROM task_instance WHERE user_id = ? AND task_id IN (SELECT id FROM task WHERE user_id = ? AND status = 'archived')",
+          )
+          .get(user.id, user.id) as { n: number }
+      ).n;
+      db.prepare(
+        "DELETE FROM task_instance WHERE user_id = ? AND task_id IN (SELECT id FROM task WHERE user_id = ? AND status = 'archived')",
+      ).run(user.id, user.id);
+      db.prepare("DELETE FROM task WHERE user_id = ? AND status = 'archived'").run(user.id);
+      db.prepare("DELETE FROM project WHERE user_id = ? AND deleted_at IS NOT NULL").run(user.id);
+      db.prepare("DELETE FROM goal WHERE user_id = ? AND deleted_at IS NOT NULL").run(user.id);
+      db.prepare("DELETE FROM time_block WHERE user_id = ? AND deleted_at IS NOT NULL").run(user.id);
+      db.prepare("DELETE FROM inbox_item WHERE user_id = ? AND deleted_at IS NOT NULL").run(user.id);
+      db.exec("COMMIT");
+    } catch (err) {
+      db.exec("ROLLBACK");
+      throw err;
+    }
+    bumpPlan(user.id);
+    return { ok: true, removed };
   });
 
   app.get("/api/v1/tags", async (req) => {

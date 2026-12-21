@@ -1088,6 +1088,137 @@ test("统一 ReminderPolicy、主设备优先与通知排障事件", async () =>
   assert.equal((await new Client().get("/reminders/diagnostics")).status, 401);
 });
 
+test("回收站：任务/项目/目标/时间块/速记的统一列表、恢复、冲突与彻底清空", async () => {
+  const c = new Client();
+  assert.equal((await c.post("/auth/login", { username: "tzuser", password: "password123" })).status, 200);
+  const boot0 = await bootstrap(c);
+  const today = boot0.today as string;
+  const baseTrash = Number(boot0.trashCount ?? 0);
+  const other = new Client();
+  assert.equal((await other.post("/auth/login", { username: "alice", password: "password123" })).status, 200);
+
+  const proj = await c.post("/projects", { name: "回收站项目", color: "#123456" });
+  assert.equal(proj.status, 201, proj.text);
+  const goal = await c.post("/goals", {
+    title: "回收站目标",
+    targetValue: 10,
+    currentValue: 2,
+    unit: "本",
+    projectId: proj.data.id,
+  });
+  assert.equal(goal.status, 201, goal.text);
+  const task = await createTask(c, { title: "回收站任务", startDate: today, projectId: proj.data.id });
+  const block = await c.post("/blocks", {
+    title: "回收站时间块",
+    date: today,
+    startTime: "14:00",
+    endTime: "15:00",
+    projectId: proj.data.id,
+  });
+  assert.equal(block.status, 201, block.text);
+  const inbox = await c.post("/inbox", { content: "回收站速记" });
+  assert.equal(inbox.status, 201, inbox.text);
+
+  assert.equal((await c.delete(`/goals/${goal.data.id}`)).status, 200);
+  assert.equal((await c.delete(`/blocks/${block.data.id}`)).status, 200);
+  assert.equal((await c.delete(`/inbox/${inbox.data.id}`)).status, 200);
+  assert.equal((await c.delete(`/tasks/${task.id}`)).status, 200);
+  assert.equal((await c.delete(`/projects/${proj.data.id}`)).status, 200);
+
+  const boot1 = await bootstrap(c);
+  assert.equal(boot1.trashCount, baseTrash + 5);
+  assert.equal((await other.post(`/trash/inbox/${inbox.data.id}/restore`, {})).status, 404);
+  assert.equal((await other.delete(`/trash/inbox/${inbox.data.id}`)).status, 404);
+  assert.ok(
+    !((await other.get("/trash")).data.items.inbox as any[]).some((x) => x.id === inbox.data.id),
+    "回收站不能跨账号查看",
+  );
+
+  const trash = await c.get("/trash");
+  assert.equal(trash.status, 200, trash.text);
+  const findIn = (kind: string, id: number) =>
+    (trash.data.items[kind] as any[]).find((x) => x.id === id);
+  assert.ok(findIn("tasks", task.id)?.deletedAt);
+  assert.ok(findIn("projects", proj.data.id)?.deletedAt);
+  assert.equal(findIn("goals", goal.data.id)?.title, "回收站目标");
+  assert.ok(findIn("goals", goal.data.id)?.deletedAt);
+  assert.equal(findIn("blocks", block.data.id)?.startTime, "14:00");
+  assert.ok(findIn("blocks", block.data.id)?.deletedAt);
+  assert.equal(findIn("inbox", inbox.data.id)?.content, "回收站速记");
+  assert.ok(findIn("inbox", inbox.data.id)?.deletedAt);
+  assert.ok(trash.data.counts.tasks >= 1 && trash.data.counts.total >= 5);
+  assert.equal(trash.data.limit, 200);
+  assert.equal((await c.get("/trash/task/not-a-kind/1")).status, 404);
+
+  // 项目恢复遇到同名项目：409 NAME_CONFLICT
+  const dupProject = await c.post("/projects", { name: "回收站项目", color: "#654321" });
+  assert.equal(dupProject.status, 201, dupProject.text);
+  const projectClash = await c.post(`/trash/project/${proj.data.id}/restore`, {});
+  assert.equal(projectClash.status, 409, projectClash.text);
+  assert.equal(projectClash.data.error.code, "NAME_CONFLICT");
+
+  // 时间块恢复遇到同时间段冲突：409 BLOCK_CONFLICT
+  const clashBlock = await c.post("/blocks", {
+    title: "占用中",
+    date: today,
+    startTime: "14:30",
+    endTime: "15:30",
+  });
+  assert.equal(clashBlock.status, 201, clashBlock.text);
+  const blockClash = await c.post(`/trash/block/${block.data.id}/restore`, {});
+  assert.equal(blockClash.status, 409, blockClash.text);
+  assert.equal(blockClash.data.error.code, "BLOCK_CONFLICT");
+
+  // 清理冲突项后逐个恢复（冲突项本身也会进入回收站）
+  assert.equal((await c.delete(`/projects/${dupProject.data.id}`)).status, 200);
+  assert.equal((await c.delete(`/blocks/${clashBlock.data.id}`)).status, 200);
+  for (const [kind, id] of [
+    ["task", task.id],
+    ["inbox", inbox.data.id],
+    ["goal", goal.data.id],
+    ["block", block.data.id],
+    ["project", proj.data.id],
+  ] as const) {
+    const r = await c.post(`/trash/${kind}/${id}/restore`, {});
+    assert.equal(r.status, 200, `${kind} restore: ${r.text}`);
+    const again = await c.post(`/trash/${kind}/${id}/restore`, {});
+    assert.equal(again.status, 404, `${kind} 重复恢复应 404`);
+  }
+
+  const activeTasks = await c.get("/tasks?status=active");
+  assert.ok((activeTasks.data as any[]).some((t) => t.id === task.id && t.status === "active"));
+  assert.ok((await c.get("/projects")).data.some((p: any) => p.id === proj.data.id));
+  assert.ok((await c.get("/goals")).data.items.some((g: any) => g.id === goal.data.id));
+  assert.ok(
+    (await c.get(`/blocks?from=${today}&to=${today}`)).data.blocks.some((b: any) => b.id === block.data.id),
+  );
+  assert.ok((await c.get("/inbox")).data.items.some((i: any) => i.id === inbox.data.id));
+  const trash2 = await c.get("/trash");
+  assert.ok(!(trash2.data.items.tasks as any[]).some((t) => t.id === task.id));
+  assert.ok(!(trash2.data.items.projects as any[]).some((p) => p.id === proj.data.id));
+
+  // 彻底删除单条：只能删回收站里的，删后不可恢复
+  const tmpInbox = await c.post("/inbox", { content: "彻底删除速记" });
+  assert.equal((await c.delete(`/inbox/${tmpInbox.data.id}`)).status, 200);
+  assert.equal((await c.delete(`/trash/inbox/${tmpInbox.data.id}`)).status, 200);
+  assert.equal((await c.delete(`/trash/inbox/${tmpInbox.data.id}`)).status, 404);
+  assert.equal((await c.post(`/trash/inbox/${tmpInbox.data.id}/restore`, {})).status, 404);
+  assert.ok(!(await c.get("/trash")).data.items.inbox.some((i: any) => i.id === tmpInbox.data.id));
+
+  // 清空回收站需要确认文字
+  const badEmpty = await c.post("/trash/empty", { confirm: "清空" });
+  assert.equal(badEmpty.status, 400, badEmpty.text);
+  assert.equal(badEmpty.data.error.code, "CONFIRM_MISMATCH");
+  const emptied = await c.post("/trash/empty", { confirm: "清空回收站" });
+  assert.equal(emptied.status, 200, emptied.text);
+  assert.ok(emptied.data.removed.projects >= 1);
+  assert.ok(emptied.data.removed.blocks >= 1);
+  const afterEmpty = await c.get("/trash");
+  assert.equal(afterEmpty.data.counts.total, 0);
+  assert.equal((await bootstrap(c)).trashCount, 0);
+  assert.equal((await c.delete(`/trash/project/${dupProject.data.id}`)).status, 404);
+});
+
 test("任务校验、kind/rrule 一致性与乐观锁", async () => {
   const today = (await bootstrap(admin)).today as string;
 

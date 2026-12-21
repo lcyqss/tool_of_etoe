@@ -4,7 +4,7 @@ import { api, taskFromApi, type ApiTask } from "../lib/api";
 import { dateLabel } from "../lib/date";
 import { Search } from "./Icons";
 
-export type PaletteNavKind = "today" | "calendar" | "upcoming" | "inbox" | "goals" | "history" | "archive" | "stats" | "settings";
+export type PaletteNavKind = "today" | "calendar" | "upcoming" | "inbox" | "goals" | "history" | "trash" | "stats" | "settings";
 
 interface PaletteAction {
   key: string;
@@ -34,7 +34,7 @@ const NAV_ITEMS: { label: string; kind: PaletteNavKind }[] = [
   { label: "收件箱", kind: "inbox" },
   { label: "目标", kind: "goals" },
   { label: "回顾", kind: "history" },
-  { label: "归档", kind: "archive" },
+  { label: "回收站", kind: "trash" },
   { label: "统计", kind: "stats" },
   { label: "设置", kind: "settings" },
 ];
@@ -123,7 +123,7 @@ export function CommandPalette({
         sub: [
           t.projectName,
           t.kind === "recurring" ? "循环" : "一次",
-          t.status === "paused" ? "已暂停" : t.status === "archived" ? "已归档" : "",
+          t.status === "paused" ? "已暂停" : t.status === "archived" ? "在回收站" : "",
           t.notes ? t.notes.slice(0, 42) : "",
         ]
           .filter(Boolean)

@@ -43,6 +43,7 @@ const EMPTY_STATE: AppState = {
   },
   devices: [],
   planVersion: 0,
+  trashCount: 0,
   lastSyncedAt: "",
 };
 
@@ -141,6 +142,7 @@ function loadSnapshot(): Snapshot | null {
     if (Array.isArray(o.state.devices)) {
       o.state.devices = o.state.devices.map((d) => ({ ...d, isPrimary: !!d.isPrimary }));
     }
+    if (typeof o.state.trashCount !== "number") o.state.trashCount = 0;
     if (o.state.settings && !o.state.settings.reminderRouting) o.state.settings.reminderRouting = "all";
     if (typeof o.me.timezone !== "string" || !o.me.timezone) o.me.timezone = "Asia/Shanghai";
     return o;
@@ -388,6 +390,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         isPrimary: !!d.isPrimary,
       })),
       planVersion: instances.planVersion,
+      trashCount: boot.trashCount ?? 0,
       lastSyncedAt: syncedAt,
     };
     const nextMe: MeInfo = {
@@ -876,7 +879,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       try {
         await api.deleteTask(id);
         await loadAll();
-        notify("已移到归档", {
+        notify("已移到回收站", {
           label: "撤销",
           run: () => {
             api
@@ -1010,7 +1013,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       try {
         await api.createTask(toPayload(task));
         try {
-          await api.deleteInbox(id);
+          // 转换后的速记直接彻底删除，避免原速记出现在回收站里
+          await api.deleteInbox(id, true);
         } catch {
           // 任务已经建好，速记删除失败时保留并交给下次同步处理，不阻断转换结果
         }

@@ -152,6 +152,7 @@ export interface AppState {
   settings: Settings;
   devices: Device[];
   planVersion: number;
+  trashCount: number;
   lastSyncedAt: string;
 }
 

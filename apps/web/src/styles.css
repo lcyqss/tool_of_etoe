@@ -3211,3 +3211,102 @@ textarea.control {
     grid-template-columns: repeat(2, 1fr);
   }
 }
+
+/* ---------- 回收站 ---------- */
+.trash-bar {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+}
+.trash-bar-actions {
+  margin-left: auto;
+  display: flex;
+  gap: 6px;
+  flex: none;
+}
+.trash-filter {
+  margin: 0 10px 10px;
+}
+.trash-confirm-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 0 10px 10px;
+  padding: 10px 12px;
+  border: 1px solid #f0c9c4;
+  border-radius: 10px;
+  background: #fdf5f4;
+}
+.trash-limit {
+  padding: 0 10px 8px;
+}
+.trash-row {
+  grid-template-columns: auto 1fr auto;
+  align-items: flex-start;
+}
+.trash-row:hover {
+  background: var(--card);
+}
+.trash-row .trash-kind {
+  margin-top: 2px;
+  white-space: nowrap;
+}
+.trash-kind-task {
+  background: #e9f1ee;
+  color: #1f6f5c;
+}
+.trash-kind-project {
+  background: #e8effa;
+  color: #295796;
+}
+.trash-kind-goal {
+  background: #fdf4e8;
+  color: #b45309;
+}
+.trash-kind-block {
+  background: #f0ecf8;
+  color: #67439e;
+}
+.trash-kind-inbox {
+  background: #f1eee8;
+  color: #7a6a55;
+}
+.trash-main {
+  cursor: default;
+}
+.trash-title-text {
+  overflow-wrap: anywhere;
+}
+.trash-swatch {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  display: inline-block;
+  flex: none;
+}
+.trash-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  flex-wrap: wrap;
+  max-width: 280px;
+}
+.trash-warn {
+  color: #b42318;
+}
+
+@media (max-width: 640px) {
+  .trash-row {
+    grid-template-columns: auto 1fr;
+  }
+  .trash-actions {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+    max-width: none;
+    padding-top: 2px;
+  }
+  .trash-bar-actions {
+    margin-left: 0;
+  }
+}

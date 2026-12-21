@@ -9,7 +9,7 @@ import { CommandPalette } from "./components/CommandPalette";
 import { QuickAdd } from "./components/QuickAdd";
 import { NotifyPreview } from "./components/NotifyPreview";
 import { Toast } from "./components/Toast";
-import { Calendar, CalendarDays, Chart, Chevron, Clock, Gear, History as HistoryIcon, Inbox, Menu, Plus, Search, Target, Users, X, Zap } from "./components/Icons";
+import { Calendar, CalendarDays, Chart, Chevron, Clock, Gear, History as HistoryIcon, Inbox, Menu, Plus, Search, Target, Trash, Users, Zap } from "./components/Icons";
 import { Logo } from "./components/Logo";
 import { AuthScreen, BootScreen, ErrorScreen } from "./components/Auth";
 import { NativePanel } from "./components/NativePanel";
@@ -23,6 +23,7 @@ import { TokenPanel } from "./components/TokenPanel";
 import { WebhookPanel } from "./components/WebhookPanel";
 import { CalendarSubscriptionPanel } from "./components/CalendarSubscriptionPanel";
 import { ReminderDiagnosticsPanel } from "./components/ReminderDiagnosticsPanel";
+import { TrashView } from "./components/TrashView";
 import { ProjectDialog } from "./components/ProjectDialog";
 import { isNative } from "./native";
 import { bucketToday, nextOccurrence, remindLabel, repeatLabel } from "./lib/recurrence";
@@ -38,7 +39,7 @@ type View =
   | { kind: "goals" }
   | { kind: "project"; id: number }
   | { kind: "tag"; name: string }
-  | { kind: "archive" }
+  | { kind: "trash" }
   | { kind: "history" }
   | { kind: "stats" }
   | { kind: "admin" }
@@ -175,7 +176,7 @@ function Shell() {
     if (demo === "admin") setView({ kind: "admin" });
     if (demo === "stats") setView({ kind: "stats" });
     if (demo === "settings") setView({ kind: "settings" });
-    if (demo === "archive") setView({ kind: "archive" });
+    if (demo === "trash" || demo === "archive") setView({ kind: "trash" });
     if (demo === "inbox") setView({ kind: "inbox" });
     if (demo === "project") setProjectDialog(state.projects[0] ?? "new");
     // 只在首次挂载时读一次
@@ -197,8 +198,8 @@ function Shell() {
                 ? state.projects.find((p) => p.id === view.id)?.name ?? "项目"
                 : view.kind === "tag"
                   ? `#${view.name}`
-                  : view.kind === "archive"
-                    ? "归档"
+                  : view.kind === "trash"
+                    ? "回收站"
                     : view.kind === "history"
                       ? "回顾"
                       : view.kind === "stats"
@@ -286,7 +287,7 @@ function Shell() {
               empty="没有带这个标签的任务。"
             />
           )}
-          {view.kind === "archive" && <ArchiveView onOpen={setEditing} />}
+          {view.kind === "trash" && <TrashView onOpenTask={setEditing} />}
           {view.kind === "history" && <HistoryView onOpen={setEditing} />}
           {view.kind === "stats" && <StatsView />}
           {view.kind === "admin" && <AdminView />}
@@ -372,7 +373,7 @@ function Sidebar({
   const inboxCount =
     state.inbox.length +
     state.tasks.filter((t) => t.status === "active" && t.projectId === null).length;
-  const archivedCount = state.tasks.filter((t) => t.status === "archived").length;
+  const trashCount = state.trashCount;
   const tags = useMemo(() => {
     // 标签是"还有事要做"的入口：做完的一次性任务不再计数，
     // 否则侧栏会长期挂着一堆点进去什么都没有的标签
@@ -476,10 +477,10 @@ function Sidebar({
 
         <div className="nav-spacer" />
 
-        <button className={`nav${view.kind === "archive" ? " on" : ""}`} onClick={() => setView({ kind: "archive" })}>
-          <X size={16} />
-          归档
-          {archivedCount > 0 && <span className="count">{archivedCount}</span>}
+        <button className={`nav${view.kind === "trash" ? " on" : ""}`} onClick={() => setView({ kind: "trash" })}>
+          <Trash size={16} />
+          回收站
+          {trashCount > 0 && <span className="count">{trashCount}</span>}
         </button>
 
         <button className={`nav${view.kind === "history" ? " on" : ""}`} onClick={() => setView({ kind: "history" })}>
@@ -1324,87 +1325,6 @@ function TaskList({
   );
 }
 
-/** 归档里的一行要能"看一眼就知道"：项目、原定时间、逾没逾期、删除时间 */
-function archiveStatus(task: Task, inst: Instance | undefined) {
-  const dueIso = atTime(task.startDate, task.dueTime ?? task.remindAt ?? "09:00");
-  const dueMs = new Date(dueIso).getTime();
-  const now = Date.now();
-
-  if (inst?.status === "done") {
-    const late = inst.doneAt ? new Date(inst.doneAt).getTime() > dueMs : false;
-    return late
-      ? { text: "逾期完成", tone: "warn" as const }
-      : { text: "按时完成", tone: "ok" as const };
-  }
-  if (inst?.status === "skipped") return { text: "已跳过", tone: "muted" as const };
-
-  // 没实例（删除时 pending 实例已被清掉）→ 用原定时间反推
-  if (task.repeat.kind === "once") {
-    if (dueMs < now) {
-      const days = Math.max(1, Math.ceil((now - dueMs) / 86400000));
-      return { text: `逾期 ${days} 天`, tone: "warn" as const };
-    }
-    return { text: "未到期", tone: "muted" as const };
-  }
-  return { text: repeatLabel(task.repeat), tone: "muted" as const };
-}
-
-function ArchiveView({ onOpen }: { onOpen: (t: Task) => void }) {
-  const { state, restoreTask } = useStore();
-
-  const rows = useMemo(() => {
-    return state.tasks
-      .filter((t) => t.status === "archived")
-      .map((task) => ({
-        task,
-        project: state.projects.find((p) => p.id === task.projectId) ?? null,
-        inst: state.instances.find((i) => i.taskId === task.id),
-        status: archiveStatus(task, state.instances.find((i) => i.taskId === task.id)),
-      }))
-      .sort((a, b) => ((a.task.deletedAt ?? "") < (b.task.deletedAt ?? "") ? 1 : -1));
-  }, [state.tasks, state.projects, state.instances]);
-
-  if (rows.length === 0)
-    return <div className="empty">归档是空的。删掉的任务会一直留在这儿，随时可以恢复。</div>;
-
-  return (
-    <div className="task-list">
-      <div className="list-bar">
-        <span className="list-count">已归档 {rows.length}</span>
-        <span className="hint">按删除时间排序</span>
-      </div>
-
-      {rows.map(({ task, project, status }) => (
-        <div key={task.id} className="line as-div arch-row">
-          <span className={`prio p${task.priority}`} />
-          <button className="line-main bare" onClick={() => onOpen(task)}>
-            <span className="line-title">
-              {task.title}
-              <em className={`badge status-${status.tone}`}>{status.text}</em>
-            </span>
-            <span className="line-meta">
-              {project ? <span>{project.name}</span> : <span>收件箱</span>}
-              <span>
-                原定 {dateLabel(task.startDate)}
-                {task.dueTime ? ` ${task.dueTime}` : ""}
-              </span>
-              {task.repeat.kind !== "once" && <span>{repeatLabel(task.repeat)}</span>}
-              {task.tags.slice(0, 3).map((t) => (
-                <span key={t}>#{t}</span>
-              ))}
-              <span className="muted">删除于 {task.deletedAt?.slice(5, 10) ?? "—"}</span>
-            </span>
-            {task.notes && <span className="line-notes">{task.notes}</span>}
-          </button>
-          <button className="ghost sm" onClick={() => void restoreTask(task.id)}>
-            恢复
-          </button>
-        </div>
-      ))}
-    </div>
-  );
-}
-
 function RenameUser() {
   const { notify, me, reload } = useStore();
   const [open, setOpen] = useState(false);
@@ -1697,7 +1617,7 @@ function ClearDialog({ scope, onClose }: { scope: "tasks" | "archived"; onClose:
   return (
     <div className="modal-wrap" onMouseDown={onClose}>
       <div className="proj-card" onMouseDown={(e) => e.stopPropagation()}>
-        <h3>{heavy ? "清空全部任务与项目？" : "清空已完成与归档？"}</h3>
+        <h3>{heavy ? "清空全部任务与项目？" : "清空回收站任务？"}</h3>
         <p className="hint">
           {heavy ? (
             <>
@@ -1706,7 +1626,7 @@ function ClearDialog({ scope, onClose }: { scope: "tasks" | "archived"; onClose:
             </>
           ) : (
             <>
-              会删除归档里的 {archived} 个任务及其记录，项目和未归档任务不受影响。
+              会彻底删除回收站里的 {archived} 个任务及其记录，项目和未删除任务不受影响；项目、目标、时间块、速记请到「回收站」清空。
             </>
           )}
         </p>
@@ -2353,8 +2273,8 @@ function SettingsView() {
         <h3>危险操作</h3>
         <div className="setting-row">
           <div>
-            <div className="setting-title">清空已完成与归档</div>
-            <div className="hint">删掉归档里的任务和记录，项目和未归档任务不受影响</div>
+            <div className="setting-title">清空回收站任务</div>
+            <div className="hint">彻底删除回收站里的任务和记录，项目和未删除任务不受影响；其它类型请到回收站清空</div>
           </div>
           <button className="ghost sm danger" onClick={() => setClearScope("archived")}>
             清空

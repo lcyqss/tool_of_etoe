@@ -167,6 +167,92 @@ test("核心日常流程：初始化 → 快记 → 单次改期 → 完成 → 
   await page.locator(".routing-chips").getByRole("button", { name: "全部设备" }).click();
   await expect(page.locator(".diag-routing")).toContainText("全部设备都会提醒", { timeout: 10_000 });
 
+  // 8.5 回收站：任务/项目/目标/时间块/速记统一展示，恢复、彻底删除与清空
+  await page.evaluate(async () => {
+    type Call = (method: string, path: string, body?: unknown) => Promise<any>;
+    const call: Call = async (method, path, body) => {
+      const r = await fetch(`/api/v1${path}`, {
+        method,
+        headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+      if (!r.ok) throw new Error(`${method} ${path} -> ${r.status}`);
+      return r.json();
+    };
+    const boot = await call("GET", "/bootstrap");
+    const proj = await call("POST", "/projects", { name: "E2E回收项目", color: "#336699" });
+    const goal = await call("POST", "/goals", {
+      title: "E2E回收目标",
+      targetValue: 5,
+      unit: "次",
+      projectId: proj.id,
+    });
+    const task = await call("POST", "/tasks", {
+      title: "E2E回收任务",
+      startDate: boot.today,
+      projectId: proj.id,
+    });
+    const block = await call("POST", "/blocks", {
+      title: "E2E回收时间块",
+      date: boot.today,
+      startTime: "16:00",
+      endTime: "17:00",
+      projectId: proj.id,
+    });
+    const inbox = await call("POST", "/inbox", { content: "E2E回收速记" });
+    await call("DELETE", `/goals/${goal.id}`);
+    await call("DELETE", `/blocks/${block.id}`);
+    await call("DELETE", `/inbox/${inbox.id}`);
+    await call("DELETE", `/tasks/${task.id}`);
+    await call("DELETE", `/projects/${proj.id}`);
+  });
+  await page.locator(".sidebar .nav", { hasText: "回收站" }).click();
+  await expect(page.locator(".trash-view")).toBeVisible();
+  await expect(page.locator(".trash-view .list-count")).toContainText("回收站共 5 项");
+  await expect(page.locator(".trash-row")).toHaveCount(5);
+  for (const title of ["E2E回收任务", "E2E回收项目", "E2E回收目标", "E2E回收时间块", "E2E回收速记"]) {
+    await expect(page.locator(".trash-row", { hasText: title })).toBeVisible();
+  }
+  // 类型筛选
+  await page.locator(".trash-filter .chip", { hasText: "目标" }).click();
+  await expect(page.locator(".trash-row")).toHaveCount(1);
+  await expect(page.locator(".trash-row", { hasText: "E2E回收目标" })).toBeVisible();
+  await page.locator(".trash-filter .chip", { hasText: "全部" }).click();
+  await expect(page.locator(".trash-row")).toHaveCount(5);
+
+  // 恢复目标、项目、任务后从回收站消失，计数同步减少
+  const goalRow = page.locator(".trash-row", { hasText: "E2E回收目标" });
+  await goalRow.getByRole("button", { name: "恢复" }).click();
+  await expect(goalRow).toBeHidden({ timeout: 10_000 });
+  await expect(page.locator(".trash-view .list-count")).toContainText("回收站共 4 项");
+  const projectRow = page.locator(".trash-row", { hasText: "E2E回收项目" });
+  await projectRow.getByRole("button", { name: "恢复" }).click();
+  await expect(projectRow).toBeHidden({ timeout: 10_000 });
+  await expect(page.locator(".trash-view .list-count")).toContainText("回收站共 3 项");
+  const taskRow = page.locator(".trash-row", { hasText: "E2E回收任务" });
+  await taskRow.getByRole("button", { name: "恢复" }).click();
+  await expect(taskRow).toBeHidden({ timeout: 10_000 });
+  await expect(page.locator(".trash-view .list-count")).toContainText("回收站共 2 项");
+
+  // 彻底删除需要二次确认
+  const inboxRow = page.locator(".trash-row", { hasText: "E2E回收速记" });
+  await inboxRow.getByRole("button", { name: "彻底删除" }).click();
+  await expect(inboxRow.getByRole("button", { name: "确认删除" })).toBeVisible();
+  await inboxRow.getByRole("button", { name: "确认删除" }).click();
+  await expect(inboxRow).toBeHidden({ timeout: 10_000 });
+  await expect(page.locator(".trash-view .list-count")).toContainText("回收站共 1 项");
+
+  // 清空回收站需要顶部二次确认
+  await page.locator(".trash-bar-actions").getByRole("button", { name: "清空回收站" }).click();
+  await expect(page.locator(".trash-confirm-bar")).toBeVisible();
+  await page.locator(".trash-confirm-bar").getByRole("button", { name: "确认清空" }).click();
+  await expect(page.getByText("回收站是空的")).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator(".trash-row")).toHaveCount(0);
+
+  // 恢复的任务回到今日列表
+  await page.locator(".sidebar .nav", { hasText: "今日" }).click();
+  await expect(page.locator(".row-title", { hasText: "E2E回收任务" })).toBeVisible();
+
   // 9. PWA 离线：等待 Service Worker 就绪并接管页面，断网刷新仍能打开并显示缓存快照
   await page.evaluate(async () => {
     await navigator.serviceWorker.ready;
