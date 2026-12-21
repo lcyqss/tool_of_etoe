@@ -697,6 +697,16 @@ public class NativeHomeActivity extends AppCompatActivity {
         focusBtn.setOnClickListener(v -> showFocusDialog());
         quickRow.addView(focusBtn);
         card.addView(quickRow);
+
+        JSONObject todayPlan = findDailyPlan(today);
+        boolean ritualClosed = todayPlan != null && !todayPlan.isNull("shutdownAt");
+        boolean ritualPlanned = todayPlan != null && (!todayPlan.isNull("plannedAt") || !EtNative.str(todayPlan, "planNote", "").isEmpty() || EtNative.arr(todayPlan, "focusTaskIds").length() > 0);
+        String ritualLabel = ritualClosed ? "今日已收尾 · 查看收尾" : ritualPlanned ? "今日已规划 · 查看每日规划" : "每日规划与日终收尾";
+        TextView ritualLink = EtNative.text(this, ritualLabel, 12.5f, EtNative.ACCENT, true);
+        ritualLink.setPadding(EtNative.dp(this, 2), EtNative.dp(this, 10), EtNative.dp(this, 2), EtNative.dp(this, 2));
+        ritualLink.setClickable(true);
+        ritualLink.setOnClickListener(v -> showDailyRitual(ritualClosed ? "shutdown" : "plan"));
+        card.addView(ritualLink);
         col.addView(card);
 
         if (boot.length() == 0) {
@@ -2152,7 +2162,7 @@ public class NativeHomeActivity extends AppCompatActivity {
         addSectionHeader(col, "专注与回顾", 0, EtNative.MUTED);
         addMoreItem(col, "专注计时", "番茄钟 / 正计时，结束后自动记录", false, v -> showFocusDialog());
         addMoreItem(col, "模板新建", "原生搜索模板并一键创建任务，离线也可用", false, v -> showTemplatePicker());
-        addMoreItem(col, "每日规划与日终收尾", "容量、重点任务、收尾记录（网页视图）", false, v -> openWeb("ritual"));
+        addMoreItem(col, "每日规划与日终收尾", "原生容量卡、今日重点、规划备注与日终收尾（支持离线）", false, v -> showDailyRitual("plan"));
         addMoreItem(col, "统计与复盘", "周期复盘、专注趋势与历史记录（网页视图）", false, v -> openWeb("stats"));
 
         addSectionHeader(col, "完整能力", 0, EtNative.MUTED);
@@ -2222,6 +2232,758 @@ public class NativeHomeActivity extends AppCompatActivity {
         row.addView(texts);
         row.addView(EtNative.text(this, "›", 20, EtNative.MUTED, false));
         parent.addView(row);
+    }
+
+    // ---------------- 每日规划与日终收尾 ----------------
+
+    private String clip(String s, int max) {
+        if (s == null) return "";
+        return s.length() > max ? s.substring(0, max) : s;
+    }
+
+    private JSONObject findDailyPlan(String date) {
+        JSONArray plans = EtNative.arr(boot, "dailyPlans");
+        for (int i = 0; i < plans.length(); i++) {
+            JSONObject p = plans.optJSONObject(i);
+            if (p != null && date.equals(p.optString("date", ""))) return p;
+        }
+        return null;
+    }
+
+    private void replaceDailyPlanLocal(JSONObject saved) {
+        try {
+            JSONArray plans = EtNative.arr(boot, "dailyPlans");
+            JSONArray next = new JSONArray();
+            next.put(saved);
+            for (int i = 0; i < plans.length(); i++) {
+                JSONObject p = plans.optJSONObject(i);
+                if (p != null && !saved.optString("date", "").equals(p.optString("date", ""))) next.put(p);
+            }
+            boot.put("dailyPlans", next);
+        } catch (Exception ignored) {}
+    }
+
+    private JSONObject applyDailyPlanLocal(String date, JSONObject patch) {
+        try {
+            JSONObject current = findDailyPlan(date);
+            boolean isNew = current == null;
+            if (isNew) {
+                current = new JSONObject();
+                current.put("date", date);
+                current.put("focusTaskIds", new JSONArray());
+                current.put("planNote", "");
+                current.put("plannedAt", JSONObject.NULL);
+                current.put("shutdownAt", JSONObject.NULL);
+                current.put("shutdownNote", "");
+            }
+            boolean touchesPlan = false;
+            if (patch.has("focusTaskIds")) {
+                JSONArray ids = patch.optJSONArray("focusTaskIds");
+                JSONArray copy = new JSONArray();
+                if (ids != null) for (int i = 0; i < ids.length(); i++) copy.put(ids.opt(i));
+                current.put("focusTaskIds", copy);
+                touchesPlan = true;
+            }
+            if (patch.has("planNote")) {
+                current.put("planNote", clip(patch.optString("planNote", ""), 500));
+                touchesPlan = true;
+            }
+            if (patch.has("shutdownNote")) current.put("shutdownNote", clip(patch.optString("shutdownNote", ""), 1000));
+            if (patch.has("closed")) {
+                boolean closed = patch.optBoolean("closed", false);
+                if (closed) {
+                    if (current.isNull("shutdownAt")) current.put("shutdownAt", EtNative.isoNow());
+                } else {
+                    current.put("shutdownAt", JSONObject.NULL);
+                }
+            }
+            if (touchesPlan && current.isNull("plannedAt")) current.put("plannedAt", EtNative.isoNow());
+            current.put("updatedAt", EtNative.isoNow());
+            replaceDailyPlanLocal(current);
+            return current;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private void saveDailyPlan(String date, JSONObject patch, String successMsg) {
+        if (applyDailyPlanLocal(date, patch) == null) {
+            toast("保存失败");
+            return;
+        }
+        saveLocalCache();
+        render();
+        final String errorLabel = successMsg;
+        new Thread(() -> {
+            try {
+                String raw = EtApi.request(getApplicationContext(), "PUT", "/daily-plans/" + date, patch.toString(), null);
+                JSONObject saved = new JSONObject(raw);
+                runOnUiThread(() -> {
+                    if (destroyed) return;
+                    replaceDailyPlanLocal(saved);
+                    saveLocalCache();
+                    render();
+                });
+                syncAfterWriteFromBg(errorLabel + "，稍后自动同步");
+                runOnUiThread(() -> {
+                    if (!destroyed) toast(successMsg);
+                });
+            } catch (Exception e) {
+                Log.w("EtNativeSync", "save daily plan failed", e);
+                if (isNetworkFailure(e)) {
+                    try {
+                        JSONObject a = EtNativeOutbox.action("daily-plan");
+                        a.put("date", date);
+                        a.put("patch", patch);
+                        EtNativeOutbox.enqueue(getApplicationContext(), a);
+                    } catch (Exception ignored) {}
+                    runOnUiThread(() -> {
+                        if (!destroyed) toast("已离线保存，联网后自动同步");
+                    });
+                } else {
+                    final String msg = EtNative.messageOf(e);
+                    runOnUiThread(() -> {
+                        if (destroyed) return;
+                        toast(msg);
+                        refreshFromServer(false);
+                    });
+                }
+            }
+        }, "etoe-native-daily-plan").start();
+    }
+
+    private String formatFocusSeconds(int seconds) {
+        if (seconds <= 0) return "0 分钟";
+        int mins = Math.max(1, Math.round(seconds / 60f));
+        if (mins < 60) return mins + " 分钟";
+        int h = mins / 60;
+        int m = mins % 60;
+        return m == 0 ? h + " 小时" : h + " 小时 " + m + " 分钟";
+    }
+
+    private List<JSONObject> ritualPendingRows() {
+        List<JSONObject> out = new ArrayList<>();
+        JSONArray items = instances();
+        for (int i = 0; i < items.length(); i++) {
+            JSONObject it = items.optJSONObject(i);
+            if (it == null) continue;
+            if (!"pending".equals(it.optString("status", "pending"))) continue;
+            if (EtNative.str(it, "dueDate", "").compareTo(today) > 0) continue;
+            out.add(it);
+        }
+        Collections.sort(out, (a, b) -> {
+            int d = EtNative.str(a, "dueDate", "").compareTo(EtNative.str(b, "dueDate", ""));
+            if (d != 0) return d;
+            return EtNative.str(a, "dueAt", "").compareTo(EtNative.str(b, "dueAt", ""));
+        });
+        return out;
+    }
+
+    private List<JSONObject> buildRitualCandidates(List<Long> focusIds, List<JSONObject> pendingRows) {
+        List<JSONObject> out = new ArrayList<>();
+        java.util.Set<Long> seen = new java.util.HashSet<>();
+        for (JSONObject inst : pendingRows) {
+            long tid = inst.optLong("taskId", 0);
+            if (tid <= 0 || seen.contains(tid)) continue;
+            JSONObject task = findTask(tid);
+            if (task == null || "archived".equals(task.optString("status", "active"))) continue;
+            seen.add(tid);
+            out.add(task);
+        }
+        for (Long id : focusIds) {
+            if (id == null || seen.contains(id)) continue;
+            JSONObject task = findTask(id);
+            if (task == null || "archived".equals(task.optString("status", "active"))) continue;
+            seen.add(id);
+            out.add(task);
+        }
+        return out;
+    }
+
+    private void renderRitualCandidates(LinearLayout box, List<Long> focusIds, List<JSONObject> candidates, TextView countLabel, TextView capFocusLine) {
+        box.removeAllViews();
+        if (countLabel != null) countLabel.setText("最多 3 件 · 已选 " + focusIds.size());
+        if (capFocusLine != null) {
+            int total = 0;
+            for (Long id : focusIds) {
+                JSONObject t = findTask(id);
+                if (t != null) total += Math.max(0, t.optInt("estimateMinutes", 0));
+            }
+            capFocusLine.setText("其中重点 " + (focusIds.isEmpty() ? "未选择" : EtNative.durationLabel(total)));
+        }
+        if (candidates.isEmpty()) {
+            TextView empty = EtNative.text(this, "今天没有待办，可以先享受空白或去「快记」加一条。", 12.5f, EtNative.MUTED, false);
+            empty.setPadding(EtNative.dp(this, 8), EtNative.dp(this, 8), EtNative.dp(this, 8), EtNative.dp(this, 8));
+            box.addView(empty);
+            return;
+        }
+        int shown = 0;
+        for (JSONObject task : candidates) {
+            if (shown >= 20) break;
+            final long tid = task.optLong("id", 0);
+            if (tid <= 0) continue;
+            final int rank = focusIds.indexOf(tid) + 1;
+            boolean selected = rank > 0;
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setBackgroundResource(selected ? R.drawable.native_card_soft : R.drawable.native_card);
+            row.setPadding(EtNative.dp(this, 12), EtNative.dp(this, 9), EtNative.dp(this, 12), EtNative.dp(this, 9));
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rlp.setMargins(0, 0, 0, EtNative.dp(this, 6));
+            row.setLayoutParams(rlp);
+            row.setClickable(true);
+            row.setOnClickListener(v -> {
+                if (focusIds.contains(tid)) {
+                    focusIds.remove(Long.valueOf(tid));
+                } else {
+                    if (focusIds.size() >= 3) {
+                        toast("今日重点最多 3 件");
+                        return;
+                    }
+                    focusIds.add(tid);
+                }
+                renderRitualCandidates(box, focusIds, candidates, countLabel, capFocusLine);
+            });
+
+            TextView rankView = EtNative.text(this, selected ? String.valueOf(rank) : "+", 13, selected ? Color.WHITE : EtNative.ACCENT, true);
+            rankView.setGravity(Gravity.CENTER);
+            rankView.setBackgroundResource(selected ? R.drawable.native_circle_on : R.drawable.native_circle);
+            rankView.setLayoutParams(new LinearLayout.LayoutParams(EtNative.dp(this, 28), EtNative.dp(this, 28)));
+            row.addView(rankView);
+
+            LinearLayout texts = new LinearLayout(this);
+            texts.setOrientation(LinearLayout.VERTICAL);
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            tlp.setMargins(EtNative.dp(this, 10), 0, 0, 0);
+            texts.setLayoutParams(tlp);
+            texts.addView(EtNative.text(this, EtNative.str(task, "title", "任务"), 14, EtNative.INK, false));
+            StringBuilder meta = new StringBuilder();
+            String pname = projectName(task);
+            if (!pname.isEmpty()) meta.append(pname).append(" · ");
+            int est = task.optInt("estimateMinutes", 0);
+            meta.append(est > 0 ? "预计 " + EtNative.durationLabel(est) : "未设预计时长");
+            if (task.optInt("priority", 1) == 2) meta.append(" · 高优先级");
+            String due = EtNative.str(task, "dueDate", "");
+            if (!due.isEmpty()) meta.append(" · 截止 ").append(EtNative.dateShort(due, today));
+            TextView metaTv = EtNative.text(this, meta.toString(), 11, EtNative.MUTED, false);
+            LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            mlp.setMargins(0, EtNative.dp(this, 3), 0, 0);
+            metaTv.setLayoutParams(mlp);
+            texts.addView(metaTv);
+            row.addView(texts);
+            box.addView(row);
+            shown++;
+        }
+    }
+
+    private void postponeManyToTomorrow(List<JSONObject> rows) {
+        if (rows.isEmpty()) return;
+        String tomorrow = EtNative.addDays(today, 1);
+        List<Long> serverIds = new ArrayList<>();
+        for (JSONObject inst : rows) {
+            long instId = inst.optLong("id", 0);
+            long taskId = inst.optLong("taskId", 0);
+            if (taskId <= 0) continue;
+            try {
+                JSONObject task = findTask(taskId);
+                String time = task == null ? "09:00" : EtNative.str(task, "dueTime", "");
+                if (time.isEmpty()) time = task == null ? "09:00" : EtNative.str(task, "remindAt", "09:00");
+                if (time.isEmpty()) time = "09:00";
+                inst.put("dueDate", tomorrow);
+                inst.put("isOverridden", true);
+                inst.put("dueAt", EtNative.atTimeIso(this, tomorrow, time));
+                if (instId > 0) serverIds.add(instId);
+            } catch (Exception ignored) {}
+        }
+        saveLocalCache();
+        render();
+        final int count = rows.size();
+        new Thread(() -> {
+            for (Long id : serverIds) {
+                try {
+                    JSONObject body = new JSONObject();
+                    body.put("dueDate", tomorrow);
+                    EtApi.patch(getApplicationContext(), "/instances/" + id, body.toString());
+                } catch (Exception e) {
+                    if (isNetworkFailure(e)) {
+                        try {
+                            JSONObject a = EtNativeOutbox.action("instance-postpone");
+                            a.put("instanceId", id);
+                            a.put("dueDate", tomorrow);
+                            EtNativeOutbox.enqueue(getApplicationContext(), a);
+                        } catch (Exception ignored) {}
+                    } else {
+                        Log.w("EtNativeSync", "bulk postpone failed", e);
+                    }
+                }
+            }
+            syncAfterWriteFromBg("待办已移到明天，稍后自动同步");
+            runOnUiThread(() -> {
+                if (!destroyed) toast("已把 " + count + " 件待办移到明天");
+            });
+        }, "etoe-native-postpone-many").start();
+    }
+
+    private void showDailyRitual(String initialTab) {
+        final String tab = "shutdown".equals(initialTab) ? "shutdown" : "plan";
+        JSONObject plan = findDailyPlan(today);
+        final boolean closed = plan != null && !plan.isNull("shutdownAt");
+        final boolean planned = plan != null && (!plan.isNull("plannedAt") || !EtNative.str(plan, "planNote", "").isEmpty() || EtNative.arr(plan, "focusTaskIds").length() > 0);
+        final String planNoteValue = plan == null ? "" : EtNative.str(plan, "planNote", "");
+        final String shutdownNoteValue = plan == null ? "" : EtNative.str(plan, "shutdownNote", "");
+        final String shutdownTime = plan == null || plan.isNull("shutdownAt") ? "" : EtNative.isoToLocalTime(plan.optString("shutdownAt", ""), "HH:mm");
+
+        final List<Long> focusIds = new ArrayList<>();
+        if (plan != null) {
+            JSONArray ids = plan.optJSONArray("focusTaskIds");
+            if (ids != null) {
+                for (int i = 0; i < ids.length() && focusIds.size() < 3; i++) {
+                    long id = ids.optLong(i, 0);
+                    JSONObject t = findTask(id);
+                    if (id > 0 && t != null && !"archived".equals(t.optString("status", "active")) && !focusIds.contains(id)) {
+                        focusIds.add(id);
+                    }
+                }
+            }
+        }
+        final List<JSONObject> pendingRows = ritualPendingRows();
+        final List<JSONObject> candidates = buildRitualCandidates(focusIds, pendingRows);
+        int doneCount = 0;
+        JSONArray items = instances();
+        for (int i = 0; i < items.length(); i++) {
+            JSONObject it = items.optJSONObject(i);
+            if (it != null && "done".equals(it.optString("status", "")) && today.equals(it.optString("dueDate", ""))) doneCount++;
+        }
+
+        // 容量计算
+        int blockMinutes = 0;
+        java.util.Set<Long> linkedTasks = new java.util.HashSet<>();
+        JSONArray blocks = blocksArray();
+        for (int i = 0; i < blocks.length(); i++) {
+            JSONObject b = blocks.optJSONObject(i);
+            if (b == null || !today.equals(b.optString("date", ""))) continue;
+            int s = timeToMinutes(b.optString("startTime", "09:00"));
+            int e = timeToMinutes(b.optString("endTime", "10:00"));
+            blockMinutes += (e > s ? e - s : 1440 - s + e);
+            long tid = b.optLong("taskId", 0);
+            if (tid > 0) linkedTasks.add(tid);
+        }
+        int unlinkedEstimate = 0;
+        java.util.Set<Long> pendingTaskSeen = new java.util.HashSet<>();
+        for (JSONObject inst : pendingRows) {
+            long tid = inst.optLong("taskId", 0);
+            if (tid <= 0 || pendingTaskSeen.contains(tid)) continue;
+            pendingTaskSeen.add(tid);
+            if (linkedTasks.contains(tid)) continue;
+            JSONObject t = findTask(tid);
+            if (t != null) unlinkedEstimate += Math.max(0, t.optInt("estimateMinutes", 0));
+        }
+        JSONObject settings = boot.optJSONObject("settings");
+        int capacityMinutes = settings == null ? 480 : settings.optInt("dailyCapacityMinutes", 480);
+        if (capacityMinutes <= 0) capacityMinutes = 480;
+        final int capacity = capacityMinutes;
+        final int capacityLoad = blockMinutes + unlinkedEstimate;
+        int capacityPct = Math.min(100, Math.round((capacityLoad * 100f) / capacity));
+        boolean capacityOver = capacityLoad > capacity;
+
+        LinearLayout box = sheetColumn();
+        box.addView(sheetHeader("每日规划与日终收尾"));
+        TextView status = EtNative.text(
+            this,
+            EtNative.dateLabel(today, "") + " · " + (closed ? "今日已收尾" + (shutdownTime.isEmpty() ? "" : " · " + shutdownTime) : planned ? "今日已规划" : "还没开始规划"),
+            12,
+            EtNative.MUTED,
+            false
+        );
+        status.setPadding(0, EtNative.dp(this, 2), 0, EtNative.dp(this, 8));
+        box.addView(status);
+
+        final Dialog[] holder = new Dialog[1];
+        LinearLayout tabRow = new LinearLayout(this);
+        tabRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams tabLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tabLp.setMargins(0, 0, 0, EtNative.dp(this, 8));
+        tabRow.setLayoutParams(tabLp);
+        TextView planTab = chipButton("早间规划", "plan".equals(tab));
+        planTab.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        tabRow.addView(planTab);
+        TextView shutTab = chipButton("日终收尾" + (closed ? " ✓" : ""), "shutdown".equals(tab));
+        LinearLayout.LayoutParams stlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        stlp.setMargins(EtNative.dp(this, 7), 0, 0, 0);
+        shutTab.setLayoutParams(stlp);
+        tabRow.addView(shutTab);
+        box.addView(tabRow);
+
+        // 概览统计
+        LinearLayout statsRow = new LinearLayout(this);
+        statsRow.setOrientation(LinearLayout.HORIZONTAL);
+        statsRow.setBackgroundResource(R.drawable.native_card);
+        statsRow.setPadding(EtNative.dp(this, 8), EtNative.dp(this, 9), EtNative.dp(this, 8), EtNative.dp(this, 9));
+        LinearLayout.LayoutParams srlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        srlp.setMargins(0, 0, 0, EtNative.dp(this, 8));
+        statsRow.setLayoutParams(srlp);
+        final TextView focusStat = ritualStat(statsRow, "今日专注", "—");
+        ritualStat(statsRow, "待办", String.valueOf(pendingRows.size()));
+        ritualStat(statsRow, "今日重点", focusIds.size() + "/3");
+        ritualStat(statsRow, "已完成", String.valueOf(doneCount));
+        box.addView(statsRow);
+
+        if ("plan".equals(tab)) {
+            // 容量卡
+            LinearLayout cap = new LinearLayout(this);
+            cap.setOrientation(LinearLayout.VERTICAL);
+            cap.setBackgroundResource(capacityOver ? R.drawable.native_card : R.drawable.native_card_soft);
+            cap.setPadding(EtNative.dp(this, 14), EtNative.dp(this, 11), EtNative.dp(this, 14), EtNative.dp(this, 11));
+            LinearLayout.LayoutParams caplp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            caplp.setMargins(0, 0, 0, EtNative.dp(this, 8));
+            cap.setLayoutParams(caplp);
+            LinearLayout capHead = new LinearLayout(this);
+            capHead.setOrientation(LinearLayout.HORIZONTAL);
+            TextView capTitle = EtNative.text(this, "今日容量", 13, EtNative.INK, true);
+            capTitle.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            capHead.addView(capTitle);
+            capHead.addView(EtNative.text(this, "可用 " + EtNative.durationLabel(capacity), 11.5f, EtNative.MUTED, false));
+            cap.addView(capHead);
+            TextView capRow = EtNative.text(
+                this,
+                "时间块已排 " + EtNative.durationLabel(blockMinutes) + " · 待办预计 " + EtNative.durationLabel(unlinkedEstimate),
+                12,
+                EtNative.INK,
+                false
+            );
+            LinearLayout.LayoutParams crlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            crlp.setMargins(0, EtNative.dp(this, 6), 0, 0);
+            capRow.setLayoutParams(crlp);
+            cap.addView(capRow);
+            int focusInitialEstimate = 0;
+            for (Long id : focusIds) {
+                JSONObject t = findTask(id);
+                if (t != null) focusInitialEstimate += Math.max(0, t.optInt("estimateMinutes", 0));
+            }
+            TextView capFocusLine = EtNative.text(
+                this,
+                "其中重点 " + (focusIds.isEmpty() ? "未选择" : EtNative.durationLabel(focusInitialEstimate)),
+                12,
+                EtNative.INK,
+                false
+            );
+            LinearLayout.LayoutParams cflp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            cflp.setMargins(0, EtNative.dp(this, 4), 0, EtNative.dp(this, 6));
+            capFocusLine.setLayoutParams(cflp);
+            cap.addView(capFocusLine);
+            android.widget.ProgressBar bar = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+            bar.setMax(100);
+            bar.setProgress(capacityPct);
+            bar.setProgressTintList(android.content.res.ColorStateList.valueOf(capacityOver ? EtNative.WARN : EtNative.ACCENT));
+            cap.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, EtNative.dp(this, 8)));
+            String capHint = capacityOver
+                ? "预计占用 " + EtNative.durationLabel(capacityLoad) + "，已超过可用时长约 " + EtNative.durationLabel(capacityLoad - capacity) + "；可以考虑顺延、精简重点或调整时间块。"
+                : "预计占用 " + EtNative.durationLabel(capacityLoad) + "，还剩 " + EtNative.durationLabel(capacity - capacityLoad) + " 弹性时间。";
+            TextView capHintTv = EtNative.text(this, capHint, 11.5f, capacityOver ? EtNative.WARN : EtNative.MUTED, false);
+            capHintTv.setLineSpacing(EtNative.dp(this, 2), 1f);
+            LinearLayout.LayoutParams chlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            chlp.setMargins(0, EtNative.dp(this, 6), 0, 0);
+            capHintTv.setLayoutParams(chlp);
+            cap.addView(capHintTv);
+            box.addView(cap);
+
+            // 今日重点
+            LinearLayout focusHead = new LinearLayout(this);
+            focusHead.setOrientation(LinearLayout.HORIZONTAL);
+            focusHead.setGravity(Gravity.CENTER_VERTICAL);
+            LinearLayout.LayoutParams fhlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            fhlp.setMargins(0, EtNative.dp(this, 4), 0, EtNative.dp(this, 4));
+            focusHead.setLayoutParams(fhlp);
+            focusHead.addView(EtNative.text(this, "今日重点", 13, EtNative.INK, true));
+            TextView focusCount = EtNative.text(this, "最多 3 件 · 已选 " + focusIds.size(), 11.5f, EtNative.MUTED, false);
+            LinearLayout.LayoutParams fclp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            fclp.setMargins(EtNative.dp(this, 8), 0, 0, 0);
+            focusCount.setLayoutParams(fclp);
+            focusHead.addView(focusCount);
+            box.addView(focusHead);
+            LinearLayout candidatesBox = new LinearLayout(this);
+            candidatesBox.setOrientation(LinearLayout.VERTICAL);
+            box.addView(candidatesBox);
+            renderRitualCandidates(candidatesBox, focusIds, candidates, focusCount, capFocusLine);
+
+            box.addView(fieldLabel("今日意图 / 规划备注"));
+            EditText note = inputField("今天最重要的一件事…", clip(planNoteValue, 500));
+            note.setFilters(new android.text.InputFilter[] { new android.text.InputFilter.LengthFilter(500) });
+            note.setMinLines(2);
+            note.setMaxLines(4);
+            note.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+            box.addView(note);
+
+            TextView save = pillButton("保存今日规划", true);
+            LinearLayout.LayoutParams salp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            salp.setMargins(0, EtNative.dp(this, 12), 0, 0);
+            save.setLayoutParams(salp);
+            box.addView(save);
+            save.setOnClickListener(v -> {
+                try {
+                    JSONObject patch = new JSONObject();
+                    JSONArray ids = new JSONArray();
+                    for (Long id : focusIds) ids.put(id);
+                    patch.put("focusTaskIds", ids);
+                    patch.put("planNote", note.getText().toString().trim());
+                    saveDailyPlan(today, patch, "已保存今日规划");
+                } catch (Exception ignored) {}
+            });
+        } else {
+            // 日终收尾：未完成待办
+            TextView pendHead = EtNative.text(this, "未完成待办 · " + pendingRows.size() + " 件", 13, EtNative.INK, true);
+            pendHead.setPadding(0, EtNative.dp(this, 4), 0, EtNative.dp(this, 4));
+            box.addView(pendHead);
+            if (pendingRows.isEmpty()) {
+                TextView empty = EtNative.text(this, "今天没有未完成待办，可以安心收尾。", 12.5f, EtNative.MUTED, false);
+                empty.setPadding(0, EtNative.dp(this, 4), 0, EtNative.dp(this, 8));
+                box.addView(empty);
+            } else {
+                final String tomorrow = EtNative.addDays(today, 1);
+                for (JSONObject inst : pendingRows) {
+                    final JSONObject instRef = inst;
+                    JSONObject task = findTask(inst.optLong("taskId", 0));
+                    if (task == null) continue;
+                    LinearLayout row = new LinearLayout(this);
+                    row.setOrientation(LinearLayout.HORIZONTAL);
+                    row.setGravity(Gravity.CENTER_VERTICAL);
+                    row.setBackgroundResource(R.drawable.native_card);
+                    row.setPadding(EtNative.dp(this, 12), EtNative.dp(this, 8), EtNative.dp(this, 8), EtNative.dp(this, 8));
+                    LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    rlp.setMargins(0, 0, 0, EtNative.dp(this, 5));
+                    row.setLayoutParams(rlp);
+                    TextView title = EtNative.text(this, EtNative.str(task, "title", "任务"), 13, EtNative.INK, false);
+                    title.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                    title.setMaxLines(1);
+                    title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                    row.addView(title);
+                    TextView mv = EtNative.text(this, "移到明天", 11.5f, EtNative.ACCENT, true);
+                    mv.setPadding(EtNative.dp(this, 9), EtNative.dp(this, 6), EtNative.dp(this, 9), EtNative.dp(this, 6));
+                    mv.setBackgroundResource(R.drawable.native_chip_on);
+                    mv.setClickable(true);
+                    mv.setOnClickListener(v -> {
+                        if (holder[0] != null) holder[0].dismiss();
+                        postponeInstance(instRef, task, tomorrow);
+                        handler.postDelayed(() -> {
+                            if (!destroyed) showDailyRitual("shutdown");
+                        }, 260);
+                    });
+                    row.addView(mv);
+                    TextView sk = EtNative.text(this, "跳过", 11.5f, EtNative.DANGER, false);
+                    sk.setPadding(EtNative.dp(this, 9), EtNative.dp(this, 6), EtNative.dp(this, 5), EtNative.dp(this, 6));
+                    sk.setClickable(true);
+                    sk.setOnClickListener(v -> {
+                        if (holder[0] != null) holder[0].dismiss();
+                        skipInstance(instRef, task);
+                        handler.postDelayed(() -> {
+                            if (!destroyed) showDailyRitual("shutdown");
+                        }, 260);
+                    });
+                    row.addView(sk);
+                    box.addView(row);
+                }
+                TextView moveAll = pillButton("全部移到明天", false);
+                LinearLayout.LayoutParams malp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                malp.setMargins(0, EtNative.dp(this, 4), 0, EtNative.dp(this, 8));
+                moveAll.setLayoutParams(malp);
+                moveAll.setOnClickListener(v -> {
+                    if (holder[0] != null) holder[0].dismiss();
+                    postponeManyToTomorrow(pendingRows);
+                    handler.postDelayed(() -> {
+                        if (!destroyed) showDailyRitual("shutdown");
+                    }, 420);
+                });
+                box.addView(moveAll);
+            }
+
+            // 未完成重点延续到明日
+            List<JSONObject> unfinishedFocus = new ArrayList<>();
+            for (Long id : focusIds) {
+                boolean hasPending = false;
+                JSONArray allInstances = instances();
+                for (int i = 0; i < allInstances.length(); i++) {
+                    JSONObject inst = allInstances.optJSONObject(i);
+                    if (inst != null && inst.optLong("taskId", 0) == id && "pending".equals(inst.optString("status", ""))) {
+                        hasPending = true;
+                        break;
+                    }
+                }
+                if (!hasPending) continue;
+                JSONObject t = findTask(id);
+                if (t != null && !"archived".equals(t.optString("status", "active"))) unfinishedFocus.add(t);
+            }
+            if (!unfinishedFocus.isEmpty()) {
+                TextView carry = pillButton("把 " + unfinishedFocus.size() + " 件未完成重点延续到明日", false);
+                LinearLayout.LayoutParams calp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                calp.setMargins(0, 0, 0, EtNative.dp(this, 8));
+                carry.setLayoutParams(calp);
+                carry.setOnClickListener(v -> {
+                    try {
+                        String tomorrow = EtNative.addDays(today, 1);
+                        JSONObject tomorrowPlan = findDailyPlan(tomorrow);
+                        List<Long> merged = new ArrayList<>();
+                        if (tomorrowPlan != null) {
+                            JSONArray ids = tomorrowPlan.optJSONArray("focusTaskIds");
+                            if (ids != null) {
+                                for (int i = 0; i < ids.length(); i++) {
+                                    long id = ids.optLong(i, 0);
+                                    if (id > 0 && !merged.contains(id)) merged.add(id);
+                                }
+                            }
+                        }
+                        JSONArray newIds = new JSONArray();
+                        for (Long id : merged) {
+                            if (newIds.length() >= 3) break;
+                            newIds.put(id);
+                        }
+                        for (JSONObject t : unfinishedFocus) {
+                            long id = t.optLong("id", 0);
+                            if (id <= 0) continue;
+                            boolean exists = false;
+                            for (int i = 0; i < newIds.length(); i++) if (newIds.optLong(i, 0) == id) exists = true;
+                            if (!exists && newIds.length() < 3) newIds.put(id);
+                        }
+                        String existingNote = tomorrowPlan == null ? "" : EtNative.str(tomorrowPlan, "planNote", "");
+                        StringBuilder titles = new StringBuilder();
+                        for (int i = 0; i < unfinishedFocus.size(); i++) {
+                            if (i > 0) titles.append("、");
+                            titles.append(EtNative.str(unfinishedFocus.get(i), "title", "任务"));
+                        }
+                        String nextNote = clip(existingNote.isEmpty() ? ("明天先完成：" + titles) : existingNote, 500);
+                        JSONObject patch = new JSONObject();
+                        patch.put("focusTaskIds", newIds);
+                        patch.put("planNote", nextNote);
+                        saveDailyPlan(tomorrow, patch, "已把 " + unfinishedFocus.size() + " 件未完成重点延续到明天");
+                    } catch (Exception ignored) {}
+                });
+                box.addView(carry);
+            }
+
+            // 收尾备注与关闭状态
+            box.addView(fieldLabel("日终收尾记录"));
+            EditText note = inputField("今天做得怎么样？有什么要调整的…", clip(shutdownNoteValue, 1000));
+            note.setFilters(new android.text.InputFilter[] { new android.text.InputFilter.LengthFilter(1000) });
+            note.setMinLines(2);
+            note.setMaxLines(4);
+            note.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+            box.addView(note);
+
+            LinearLayout foot = new LinearLayout(this);
+            foot.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            flp.setMargins(0, EtNative.dp(this, 12), 0, 0);
+            foot.setLayoutParams(flp);
+            TextView saveNote = pillButton("保存备注", false);
+            foot.addView(saveNote);
+            TextView toggleClose = pillButton(closed ? "重新打开今日" : "完成今日收尾", true);
+            LinearLayout.LayoutParams tclp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            tclp.setMargins(EtNative.dp(this, 8), 0, 0, 0);
+            toggleClose.setLayoutParams(tclp);
+            foot.addView(toggleClose);
+            box.addView(foot);
+            saveNote.setOnClickListener(v -> {
+                try {
+                    JSONObject patch = new JSONObject();
+                    patch.put("shutdownNote", note.getText().toString().trim());
+                    saveDailyPlan(today, patch, "已保存收尾备注");
+                } catch (Exception ignored) {}
+            });
+            toggleClose.setOnClickListener(v -> {
+                try {
+                    JSONObject patch = new JSONObject();
+                    patch.put("shutdownNote", note.getText().toString().trim());
+                    patch.put("closed", !closed);
+                    if (holder[0] != null) holder[0].dismiss();
+                    saveDailyPlan(today, patch, closed ? "已重新打开今日" : "已完成今日收尾");
+                    handler.postDelayed(() -> {
+                        if (!destroyed) showDailyRitual("shutdown");
+                    }, 280);
+                } catch (Exception ignored) {}
+            });
+        }
+
+        // 最近收尾记录
+        List<JSONObject> recent = new ArrayList<>();
+        JSONArray plans = EtNative.arr(boot, "dailyPlans");
+        for (int i = 0; i < plans.length(); i++) {
+            JSONObject p = plans.optJSONObject(i);
+            if (p == null) continue;
+            String d = p.optString("date", "");
+            if (d.compareTo(today) >= 0) continue;
+            if (p.isNull("shutdownAt") && EtNative.str(p, "shutdownNote", "").isEmpty() && EtNative.str(p, "planNote", "").isEmpty()) continue;
+            recent.add(p);
+        }
+        Collections.sort(recent, (a, b) -> EtNative.str(b, "date", "").compareTo(EtNative.str(a, "date", "")));
+        if (!recent.isEmpty()) {
+            TextView histHead = EtNative.text(this, "最近收尾记录", 12, EtNative.MUTED, true);
+            histHead.setPadding(0, EtNative.dp(this, 12), 0, EtNative.dp(this, 4));
+            box.addView(histHead);
+            for (int i = 0; i < recent.size() && i < 5; i++) {
+                JSONObject p = recent.get(i);
+                StringBuilder line = new StringBuilder(EtNative.dateLabel(EtNative.str(p, "date", ""), today));
+                if (!p.isNull("shutdownAt")) line.append(" · 已收尾");
+                String sn = EtNative.str(p, "shutdownNote", "");
+                String pn = EtNative.str(p, "planNote", "");
+                if (!sn.isEmpty()) line.append(" · ").append(sn);
+                else if (!pn.isEmpty()) line.append(" · 规划：").append(pn);
+                TextView row = EtNative.text(this, line.toString(), 11.5f, EtNative.MUTED, false);
+                row.setMaxLines(2);
+                row.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                row.setPadding(0, EtNative.dp(this, 3), 0, EtNative.dp(this, 3));
+                box.addView(row);
+            }
+        }
+
+        TextView close = pillButton("关闭", false);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        clp.setMargins(0, EtNative.dp(this, 12), 0, 0);
+        close.setLayoutParams(clp);
+        box.addView(close);
+
+        holder[0] = showSheet(box, 0.93f);
+        planTab.setOnClickListener(v -> {
+            if (holder[0] != null) holder[0].dismiss();
+            showDailyRitual("plan");
+        });
+        shutTab.setOnClickListener(v -> {
+            if (holder[0] != null) holder[0].dismiss();
+            showDailyRitual("shutdown");
+        });
+        close.setOnClickListener(v -> {
+            if (holder[0] != null) holder[0].dismiss();
+        });
+
+        new Thread(() -> {
+            try {
+                JSONObject fs = new JSONObject(EtApi.get(getApplicationContext(), "/focus/sessions?from=" + today + "&to=" + today));
+                int seconds = fs.optInt("totalSeconds", 0);
+                String label = formatFocusSeconds(seconds) + " / " + fs.optInt("totalSessions", 0) + " 次";
+                runOnUiThread(() -> {
+                    if (!destroyed && holder[0] != null && holder[0].isShowing()) focusStat.setText(label);
+                });
+            } catch (Exception ignored) {}
+        }, "etoe-native-focus-stat").start();
+    }
+
+    private TextView ritualStat(LinearLayout parent, String label, String value) {
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setGravity(Gravity.CENTER_HORIZONTAL);
+        col.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView valueTv = EtNative.text(this, value, 14, EtNative.INK, true);
+        valueTv.setGravity(Gravity.CENTER);
+        valueTv.setSingleLine(true);
+        valueTv.setTextSize(13);
+        col.addView(valueTv);
+        TextView labelTv = EtNative.text(this, label, 10, EtNative.MUTED, false);
+        labelTv.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(0, EtNative.dp(this, 3), 0, 0);
+        labelTv.setLayoutParams(lp);
+        col.addView(labelTv);
+        parent.addView(col);
+        return valueTv;
     }
 
     // ---------------- 原生模板 ----------------

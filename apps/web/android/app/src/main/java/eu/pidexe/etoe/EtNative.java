@@ -238,6 +238,7 @@ public final class EtNative {
         if (r == null) return "循环";
         String type = r.optString("type", "");
         String until = str(r, "until", "");
+        if (until.equals("null")) until = "";
         String suffix = until.isEmpty() ? "" : "（至 " + until + "）";
         if ("daily".equals(type)) {
             int n = r.optInt("interval", 1);
@@ -260,7 +261,7 @@ public final class EtNative {
     }
 
     public static String durationLabel(int minutes) {
-        if (minutes <= 0) return "";
+        if (minutes <= 0) return "0 分钟";
         if (minutes < 60) return minutes + " 分钟";
         int h = minutes / 60;
         int m = minutes % 60;

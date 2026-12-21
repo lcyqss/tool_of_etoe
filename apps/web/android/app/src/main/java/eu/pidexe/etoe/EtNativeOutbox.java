@@ -165,6 +165,12 @@ public final class EtNativeOutbox {
         } else if ("focus-session".equals(type)) {
             JSONObject body = a.optJSONObject("body");
             if (body != null) EtApi.post(c, "/focus/sessions", body.toString());
+        } else if ("daily-plan".equals(type)) {
+            String date = a.optString("date", "");
+            JSONObject patch = a.optJSONObject("patch");
+            if (!date.isEmpty() && patch != null) {
+                EtApi.request(c, "PUT", "/daily-plans/" + date, patch.toString(), null);
+            }
         } else if ("block-create".equals(type)) {
             JSONObject payload = a.optJSONObject("payload");
             if (payload == null) return;
