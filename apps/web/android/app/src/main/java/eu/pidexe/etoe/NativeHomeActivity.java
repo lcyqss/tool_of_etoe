@@ -79,6 +79,7 @@ public class NativeHomeActivity extends AppCompatActivity {
     private static final String DEFAULT_SERVER = "https://etoe.pidexe.eu.org";
     private static final String[] TAB_LABELS = { "今日", "日程", "收集箱", "我的" };
     private static final String[] CAL_COLORS = { "#7c5cd6", "#3b6fd4", "#1f8a6d", "#d97706", "#c2410c", "#0e7490" };
+    private static final String[] PROJECT_COLORS = { "#3b6fd4", "#7c5cd6", "#1f8a6d", "#d97706", "#c2410c", "#0e7490", "#a16207", "#64748b" };
 
     private JSONObject boot = new JSONObject();
     private JSONObject blocksRoot = new JSONObject();
@@ -210,6 +211,7 @@ public class NativeHomeActivity extends AppCompatActivity {
                 hideKeyboard();
             }
         });
+        findViewById(R.id.native_search_btn).setOnClickListener(v -> showGlobalSearch());
         findViewById(R.id.native_add_btn).setOnClickListener(v -> showQuickAdd(tab == 1 && !selectedDate.isEmpty() ? selectedDate : today));
         loginBtn.setOnClickListener(v -> attemptLogin());
         findViewById(R.id.native_focus_stop).setOnClickListener(v -> stopFocus(true, "已结束专注"));
@@ -2820,7 +2822,12 @@ public class NativeHomeActivity extends AppCompatActivity {
         addMoreItem(col, "统计与复盘", "数据统计、专注趋势与周期复盘报告", false, v -> showReviewStats("stats", 30));
         addMoreItem(col, "每日规划与日终收尾", "今日重点、容量与收尾记录（离线可用）", false, v -> showDailyRitual("plan"));
         addMoreItem(col, "专注计时", "番茄钟 / 正计时，结束后自动记录", false, v -> showFocusDialog());
-        addMoreItem(col, "模板新建", "搜索模板并一键创建任务（离线可用）", false, v -> showTemplatePicker());
+        addMoreItem(col, "模板管理", "使用、编辑、删除模板，或从已有任务覆盖更新", false, v -> showTemplatePicker());
+
+        addSectionHeader(col, "组织与检索", 0, EtNative.MUTED);
+        addMoreItem(col, "目标", "追踪数值型目标、进度与截止日期", false, v -> showGoals());
+        addMoreItem(col, "项目与标签", "新建 / 编辑 / 删除项目，按标签查看任务", false, v -> showProjectsTags());
+        addMoreItem(col, "历史记录", "按天查看最近 7 / 30 天的完成与跳过记录", false, v -> showHistory());
 
         addSectionHeader(col, "日程与同步", 0, EtNative.MUTED);
         addMoreItem(col, "外部日历", "管理 ICS 订阅、刷新与启停", false, v -> showCalendarManager());
@@ -4718,8 +4725,8 @@ public class NativeHomeActivity extends AppCompatActivity {
 
     private void showTemplatePicker() {
         LinearLayout box = sheetColumn();
-        box.addView(sheetHeader("从模板新建"));
-        TextView intro = EtNative.text(this, "模板会按今天创建一条新任务；项目已删除则置空，子任务与清单恢复为未完成。离线时也会先创建本地待同步任务。", 12, EtNative.MUTED, false);
+        box.addView(sheetHeader("模板中心"));
+        TextView intro = EtNative.text(this, "模板会按今天创建一条新任务；也可以在这里编辑默认内容、用已有任务覆盖或删除。离线时可继续使用模板创建任务。", 12, EtNative.MUTED, false);
         intro.setLineSpacing(EtNative.dp(this, 2), 1f);
         intro.setPadding(0, EtNative.dp(this, 4), 0, EtNative.dp(this, 4));
         box.addView(intro);
@@ -4808,17 +4815,16 @@ public class NativeHomeActivity extends AppCompatActivity {
             shown++;
 
             LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setOrientation(LinearLayout.VERTICAL);
             row.setBackgroundResource(R.drawable.native_card);
-            row.setPadding(EtNative.dp(this, 12), EtNative.dp(this, 10), EtNative.dp(this, 10), EtNative.dp(this, 10));
+            row.setPadding(EtNative.dp(this, 12), EtNative.dp(this, 10), EtNative.dp(this, 12), EtNative.dp(this, 10));
             LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             rlp.setMargins(0, 0, 0, EtNative.dp(this, 7));
             row.setLayoutParams(rlp);
 
             LinearLayout texts = new LinearLayout(this);
             texts.setOrientation(LinearLayout.VERTICAL);
-            texts.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            texts.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             texts.addView(EtNative.text(this, name, 14, EtNative.INK, true));
             TextView titleTv = EtNative.text(this, title, 12.5f, EtNative.INK, false);
             LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -4849,13 +4855,35 @@ public class NativeHomeActivity extends AppCompatActivity {
             texts.addView(metaTv);
             row.addView(texts);
 
-            TextView use = EtNative.text(this, "使用", 12.5f, EtNative.ACCENT, true);
-            use.setPadding(EtNative.dp(this, 12), EtNative.dp(this, 8), EtNative.dp(this, 12), EtNative.dp(this, 8));
-            use.setBackgroundResource(R.drawable.native_chip_on);
-            use.setClickable(true);
+            LinearLayout actions = new LinearLayout(this);
+            actions.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            alp.setMargins(0, EtNative.dp(this, 8), 0, 0);
+            actions.setLayoutParams(alp);
             final JSONObject tplRef = tpl;
+            final String curQuery = query == null ? "" : query;
+            TextView use = miniAction("使用模板");
+            use.setTextColor(EtNative.ACCENT);
+            use.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            use.setBackgroundResource(R.drawable.native_chip_on);
+            LinearLayout.LayoutParams ulp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.2f);
+            use.setLayoutParams(ulp);
             use.setOnClickListener(v -> useNativeTemplate(tplRef, dialog));
-            row.addView(use);
+            actions.addView(use);
+            TextView edit = miniAction("编辑");
+            LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            elp.setMargins(EtNative.dp(this, 5), 0, 0, 0);
+            edit.setLayoutParams(elp);
+            edit.setOnClickListener(v -> showTemplateEditor(tplRef, () -> renderNativeTemplateList(listBox, curQuery, dialog)));
+            actions.addView(edit);
+            TextView del = miniAction("删除");
+            del.setTextColor(EtNative.DANGER);
+            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.8f);
+            dlp.setMargins(EtNative.dp(this, 5), 0, 0, 0);
+            del.setLayoutParams(dlp);
+            del.setOnClickListener(v -> confirmDeleteTemplate(tplRef, listBox, curQuery, dialog));
+            actions.addView(del);
+            row.addView(actions);
             listBox.addView(row);
         }
         if (templates.length() == 0) {
@@ -8164,6 +8192,1651 @@ public class NativeHomeActivity extends AppCompatActivity {
             startActivity(i);
         } catch (Exception e) {
             toast("无法打开浏览器");
+        }
+    }
+
+    // ---------------- 原生模板管理 ----------------
+
+    private void putTemplateInBoot(JSONObject tpl) {
+        try {
+            long id = tpl.optLong("id", 0);
+            JSONArray arr = boot.optJSONArray("taskTemplates");
+            JSONArray next = new JSONArray();
+            boolean replaced = false;
+            if (arr != null) {
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject t = arr.optJSONObject(i);
+                    if (t != null && t.optLong("id", 0) == id) {
+                        next.put(tpl);
+                        replaced = true;
+                    } else if (t != null) {
+                        next.put(t);
+                    }
+                }
+            }
+            if (!replaced) next.put(tpl);
+            boot.put("taskTemplates", next);
+            saveLocalCache();
+        } catch (Exception ignored) {}
+    }
+
+    private void removeTemplateFromBoot(long id) {
+        try {
+            JSONArray arr = boot.optJSONArray("taskTemplates");
+            JSONArray next = new JSONArray();
+            if (arr != null) {
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject t = arr.optJSONObject(i);
+                    if (t != null && t.optLong("id", 0) != id) next.put(t);
+                }
+            }
+            boot.put("taskTemplates", next);
+            saveLocalCache();
+        } catch (Exception ignored) {}
+    }
+
+    private EditText multiLineField(String hint, String value, int lines) {
+        EditText et = inputField(hint, value);
+        et.setSingleLine(false);
+        et.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        et.setGravity(Gravity.TOP | Gravity.START);
+        et.setMinLines(lines);
+        et.setMaxLines(Math.max(lines + 2, 6));
+        return et;
+    }
+
+    private String joinLines(Iterable<String> values) {
+        StringBuilder sb = new StringBuilder();
+        for (String v : values) {
+            if (sb.length() > 0) sb.append("\n");
+            sb.append(v);
+        }
+        return sb.toString();
+    }
+
+    private List<String> splitLines(String text) {
+        List<String> out = new ArrayList<>();
+        if (text == null) return out;
+        for (String line : text.split("\\r?\\n")) {
+            String t = line.trim();
+            if (!t.isEmpty()) out.add(t);
+        }
+        return out;
+    }
+
+    private JSONArray splitTags(String text) {
+        JSONArray out = new JSONArray();
+        if (text == null) return out;
+        String[] parts = text.split("[,，]");
+        for (String p : parts) {
+            String tag = p.trim();
+            while (tag.startsWith("#")) tag = tag.substring(1).trim();
+            boolean exists = false;
+            for (int i = 0; i < out.length(); i++) if (tag.equals(out.optString(i, ""))) exists = true;
+            if (!tag.isEmpty() && !exists && out.length() < 5) out.put(tag);
+        }
+        return out;
+    }
+
+    private void confirmDeleteTemplate(JSONObject tpl, LinearLayout listBox, String query, Dialog pickerDialog) {
+        final long id = tpl.optLong("id", 0);
+        String name = EtNative.str(tpl, "name", "模板");
+        new AlertDialog.Builder(this)
+            .setTitle("删除模板")
+            .setMessage("删除模板「" + name + "」？删除后无法恢复，已用模板创建的任务不受影响。")
+            .setNegativeButton("取消", null)
+            .setPositiveButton("删除", (dlg, w) -> new Thread(() -> {
+                try {
+                    EtApi.delete(getApplicationContext(), "/task-templates/" + id);
+                    runOnUiThread(() -> {
+                        if (destroyed) return;
+                        removeTemplateFromBoot(id);
+                        toast("已删除模板");
+                        renderNativeTemplateList(listBox, query, pickerDialog);
+                        refreshAfterRemote();
+                    });
+                } catch (Exception e) {
+                    Log.w("EtNativeSync", "delete template failed", e);
+                    final String msg = EtNative.messageOf(e);
+                    runOnUiThread(() -> {
+                        if (!destroyed) toast("删除失败：" + msg);
+                    });
+                }
+            }, "etoe-native-template-delete").start())
+            .show();
+    }
+
+    private void showTemplateEditor(JSONObject tpl, Runnable onChanged) {
+        final long tplId = tpl.optLong("id", 0);
+        JSONObject origData = tpl.optJSONObject("data");
+        if (origData == null) origData = new JSONObject();
+        final JSONObject originalData = origData;
+        String tplName = EtNative.str(tpl, "name", "");
+        String title = EtNative.str(originalData, "title", "");
+        String dueTime = EtNative.str(originalData, "dueTime", "");
+        String notes = EtNative.str(originalData, "notes", "");
+        String repeatLabel = EtNative.repeatLabel(originalData);
+
+        StringBuilder tagsSb = new StringBuilder();
+        JSONArray tagsArr = originalData.optJSONArray("tags");
+        if (tagsArr != null) {
+            for (int i = 0; i < tagsArr.length(); i++) {
+                if (tagsSb.length() > 0) tagsSb.append(", ");
+                tagsSb.append(tagsArr.optString(i, ""));
+            }
+        }
+        List<String> subtaskLines = new ArrayList<>();
+        JSONArray subArr = originalData.optJSONArray("subtasks");
+        if (subArr != null) {
+            for (int i = 0; i < subArr.length(); i++) {
+                Object raw = subArr.opt(i);
+                String st = raw instanceof String ? (String) raw : raw instanceof JSONObject ? ((JSONObject) raw).optString("title", "") : "";
+                if (st != null && !st.trim().isEmpty()) subtaskLines.add(st.trim());
+            }
+        }
+        List<String> checklistLines = new ArrayList<>();
+        JSONArray clArr = originalData.optJSONArray("checklist");
+        if (clArr != null) {
+            for (int i = 0; i < clArr.length(); i++) {
+                JSONObject c = clArr.optJSONObject(i);
+                if (c != null && !c.optString("text", "").trim().isEmpty()) checklistLines.add(c.optString("text", "").trim());
+            }
+        }
+
+        LinearLayout box = sheetColumn();
+        box.addView(sheetHeader("编辑模板"));
+        TextView hint = EtNative.text(this, "修改模板名称与任务默认内容；循环规则沿用原模板" + (repeatLabel.isEmpty() ? "" : "（" + repeatLabel + "）") + "，可在任务中修改后用任务覆盖更新。", 12, EtNative.MUTED, false);
+        hint.setLineSpacing(EtNative.dp(this, 2), 1f);
+        hint.setPadding(0, 0, 0, EtNative.dp(this, 4));
+        box.addView(hint);
+
+        box.addView(fieldLabel("模板名称"));
+        final EditText nameInput = inputField("模板名称", tplName);
+        nameInput.setSingleLine(true);
+        box.addView(nameInput);
+
+        box.addView(fieldLabel("任务标题"));
+        final EditText titleInput = inputField("任务标题", title);
+        titleInput.setSingleLine(true);
+        box.addView(titleInput);
+
+        final List<Long> projectIds = new ArrayList<>();
+        List<String> projectLabels = new ArrayList<>();
+        projectIds.add(0L);
+        projectLabels.add("收件箱（无项目）");
+        int projectSel = 0;
+        int pid = originalData.optInt("projectId", 0);
+        JSONArray projects = EtNative.arr(boot, "projects");
+        for (int i = 0; i < projects.length(); i++) {
+            JSONObject p = projects.optJSONObject(i);
+            if (p == null) continue;
+            long id = p.optLong("id", 0);
+            projectIds.add(id);
+            projectLabels.add(p.optString("name", "项目"));
+            if (id == pid) projectSel = projectIds.size() - 1;
+        }
+        box.addView(fieldLabel("项目"));
+        final Spinner projectSpinner = spinner(projectLabels);
+        projectSpinner.setSelection(projectSel);
+        box.addView(projectSpinner);
+
+        box.addView(fieldLabel("优先级"));
+        final Spinner prioritySpinner = spinner(java.util.Arrays.asList("低", "普通", "高"));
+        prioritySpinner.setSelection(Math.max(0, Math.min(2, originalData.optInt("priority", 1))));
+        box.addView(prioritySpinner);
+
+        box.addView(fieldLabel("预计时长（分钟，可留空）"));
+        final EditText estimateInput = inputField("例如 45", originalData.isNull("estimateMinutes") ? "" : String.valueOf(originalData.optInt("estimateMinutes", 0)));
+        estimateInput.setSingleLine(true);
+        estimateInput.setInputType(InputType.TYPE_CLASS_NUMBER);
+        box.addView(estimateInput);
+
+        box.addView(fieldLabel("提醒时刻（HH:mm，可留空）"));
+        final EditText dueTimeInput = inputField("例如 09:00", dueTime);
+        dueTimeInput.setSingleLine(true);
+        box.addView(dueTimeInput);
+
+        box.addView(fieldLabel("标签（逗号分隔，最多 5 个）"));
+        final EditText tagsInput = inputField("比如：工作, 汇报", tagsSb.toString());
+        tagsInput.setSingleLine(true);
+        box.addView(tagsInput);
+
+        box.addView(fieldLabel("子任务（每行一个，最多 30 项）"));
+        final EditText subtasksInput = multiLineField("每行一个子任务", joinLines(subtaskLines), 3);
+        box.addView(subtasksInput);
+
+        box.addView(fieldLabel("检查清单（每行一项，最多 20 项）"));
+        final EditText checklistInput = multiLineField("每行一项检查清单", joinLines(checklistLines), 3);
+        box.addView(checklistInput);
+
+        box.addView(fieldLabel("备注"));
+        final EditText notesInput = multiLineField("备注（可选）", notes, 2);
+        box.addView(notesInput);
+
+        TextView error = EtNative.text(this, "", 12.5f, EtNative.DANGER, false);
+        error.setPadding(0, EtNative.dp(this, 6), 0, 0);
+        error.setVisibility(View.GONE);
+        box.addView(error);
+
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        alp.setMargins(0, EtNative.dp(this, 12), 0, 0);
+        actions.setLayoutParams(alp);
+        TextView cancel = pillButton("取消", false);
+        actions.addView(cancel);
+        final TextView save = pillButton("保存模板", true);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        slp.setMargins(EtNative.dp(this, 8), 0, 0, 0);
+        save.setLayoutParams(slp);
+        actions.addView(save);
+        box.addView(actions);
+
+        settingsSectionTitle(box, "从已有任务覆盖更新");
+        TextView owHint = EtNative.text(this, "用某条未归档任务的全部属性、循环和子任务重置当前模板内容（模板名称不变）。", 11.5f, EtNative.MUTED, false);
+        owHint.setLineSpacing(EtNative.dp(this, 2), 1f);
+        box.addView(owHint);
+        final List<Long> taskIds = new ArrayList<>();
+        List<String> taskLabels = new ArrayList<>();
+        taskIds.add(0L);
+        taskLabels.add("选择任务…");
+        JSONArray allTasks = EtNative.arr(boot, "tasks");
+        for (int i = 0; i < allTasks.length(); i++) {
+            JSONObject t = allTasks.optJSONObject(i);
+            if (t == null) continue;
+            if ("archived".equals(t.optString("status", "active"))) continue;
+            long id = t.optLong("id", 0);
+            if (id <= 0) continue;
+            taskIds.add(id);
+            String tTitle = t.optString("title", "任务");
+            if ("paused".equals(t.optString("status", "active"))) tTitle += "（已暂停）";
+            taskLabels.add(tTitle);
+        }
+        final Spinner taskSpinner = spinner(taskLabels);
+        LinearLayout.LayoutParams tl = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tl.setMargins(0, EtNative.dp(this, 8), 0, 0);
+        taskSpinner.setLayoutParams(tl);
+        box.addView(taskSpinner);
+        final TextView overwrite = pillButton("用所选任务覆盖", false);
+        LinearLayout.LayoutParams olp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        olp.setMargins(0, EtNative.dp(this, 8), 0, 0);
+        overwrite.setLayoutParams(olp);
+        box.addView(overwrite);
+
+        final Dialog[] holder = new Dialog[1];
+        holder[0] = showSheet(box, 0.94f);
+        cancel.setOnClickListener(v -> {
+            if (holder[0] != null) holder[0].dismiss();
+        });
+        final boolean[] busy = { false };
+        save.setOnClickListener(v -> {
+            if (busy[0]) return;
+            String newName = nameInput.getText().toString().trim();
+            String newTitle = titleInput.getText().toString().trim();
+            if (newName.isEmpty()) {
+                error.setText("模板名称不能为空");
+                error.setVisibility(View.VISIBLE);
+                return;
+            }
+            if (newTitle.isEmpty()) {
+                error.setText("任务标题不能为空");
+                error.setVisibility(View.VISIBLE);
+                return;
+            }
+            String estStr = estimateInput.getText().toString().trim();
+            int est = 0;
+            if (!estStr.isEmpty()) {
+                try {
+                    est = Integer.parseInt(estStr);
+                } catch (Exception e) {
+                    est = -1;
+                }
+                if (est < 1 || est > 1440) {
+                    error.setText("预计时长要在 1–1440 分钟之间");
+                    error.setVisibility(View.VISIBLE);
+                    return;
+                }
+            }
+            String newDueTime = dueTimeInput.getText().toString().trim();
+            if (!newDueTime.isEmpty() && !newDueTime.matches("([01]\\d|2[0-3]):[0-5]\\d")) {
+                error.setText("提醒时刻格式应为 HH:mm，例如 09:00");
+                error.setVisibility(View.VISIBLE);
+                return;
+            }
+            List<String> subLines = splitLines(subtasksInput.getText().toString());
+            if (subLines.size() > 30) {
+                error.setText("子任务最多 30 项");
+                error.setVisibility(View.VISIBLE);
+                return;
+            }
+            for (String s : subLines) {
+                if (s.length() > 80) {
+                    error.setText("每个子任务最多 80 个字");
+                    error.setVisibility(View.VISIBLE);
+                    return;
+                }
+            }
+            List<String> clLines = splitLines(checklistInput.getText().toString());
+            if (clLines.size() > 20) {
+                error.setText("检查清单最多 20 项");
+                error.setVisibility(View.VISIBLE);
+                return;
+            }
+            busy[0] = true;
+            save.setText("保存中…");
+            error.setVisibility(View.GONE);
+            hideKeyboard();
+            final int estimateValue = est;
+            new Thread(() -> {
+                try {
+                    JSONObject data = new JSONObject(originalData.toString());
+                    data.put("title", newTitle);
+                    int pIdx = projectSpinner.getSelectedItemPosition();
+                    long selectedProject = projectIds.get(Math.max(0, Math.min(projectIds.size() - 1, pIdx)));
+                    data.put("projectId", selectedProject > 0 ? selectedProject : JSONObject.NULL);
+                    data.put("priority", prioritySpinner.getSelectedItemPosition());
+                    data.put("estimateMinutes", estimateValue > 0 ? estimateValue : JSONObject.NULL);
+                    data.put("dueTime", newDueTime.isEmpty() ? JSONObject.NULL : newDueTime);
+                    data.put("tags", splitTags(tagsInput.getText().toString()));
+                    JSONArray subOut = new JSONArray();
+                    for (String s : subLines) subOut.put(s);
+                    data.put("subtasks", subOut);
+                    JSONArray clOut = new JSONArray();
+                    for (String s : clLines) {
+                        JSONObject item = new JSONObject();
+                        item.put("text", s);
+                        item.put("done", false);
+                        clOut.put(item);
+                    }
+                    data.put("checklist", clOut);
+                    data.put("notes", notesInput.getText().toString());
+                    JSONObject payload = new JSONObject();
+                    payload.put("name", newName);
+                    payload.put("data", data);
+                    JSONObject updated = new JSONObject(EtApi.patchForString(getApplicationContext(), "/task-templates/" + tplId, payload.toString(), null));
+                    runOnUiThread(() -> {
+                        if (destroyed) return;
+                        putTemplateInBoot(updated);
+                        if (holder[0] != null) holder[0].dismiss();
+                        toast("模板已保存");
+                        if (onChanged != null) onChanged.run();
+                        refreshAfterRemote();
+                    });
+                } catch (Exception e) {
+                    Log.w("EtNativeSync", "update template failed", e);
+                    final String msg = EtNative.messageOf(e);
+                    runOnUiThread(() -> {
+                        if (destroyed) return;
+                        busy[0] = false;
+                        save.setText("保存模板");
+                        error.setText(msg);
+                        error.setVisibility(View.VISIBLE);
+                    });
+                }
+            }, "etoe-native-template-update").start();
+        });
+        overwrite.setOnClickListener(v -> {
+            if (busy[0]) return;
+            int idx = taskSpinner.getSelectedItemPosition();
+            long taskId = taskIds.get(Math.max(0, Math.min(taskIds.size() - 1, idx)));
+            if (taskId <= 0) {
+                error.setText("请选择要用来覆盖模板的任务");
+                error.setVisibility(View.VISIBLE);
+                return;
+            }
+            busy[0] = true;
+            overwrite.setText("覆盖中…");
+            error.setVisibility(View.GONE);
+            new Thread(() -> {
+                try {
+                    JSONObject payload = new JSONObject();
+                    payload.put("taskId", taskId);
+                    JSONObject updated = new JSONObject(EtApi.request(getApplicationContext(), "PUT", "/task-templates/" + tplId + "/from-task", payload.toString(), null));
+                    runOnUiThread(() -> {
+                        if (destroyed) return;
+                        putTemplateInBoot(updated);
+                        if (holder[0] != null) holder[0].dismiss();
+                        toast("已用任务覆盖模板");
+                        if (onChanged != null) onChanged.run();
+                        refreshAfterRemote();
+                    });
+                } catch (Exception e) {
+                    Log.w("EtNativeSync", "overwrite template failed", e);
+                    final String msg = EtNative.messageOf(e);
+                    runOnUiThread(() -> {
+                        if (destroyed) return;
+                        busy[0] = false;
+                        overwrite.setText("用所选任务覆盖");
+                        error.setText(msg);
+                        error.setVisibility(View.VISIBLE);
+                    });
+                }
+            }, "etoe-native-template-overwrite").start();
+        });
+    }
+
+    // ---------------- 原生目标 ----------------
+
+    private void showGoals() {
+        LinearLayout box = sheetColumn();
+        box.addView(sheetHeader("目标"));
+        TextView desc = EtNative.text(this, "数值型目标手动记录进度；完成后可重新开始，删除会进入回收站。", 12, EtNative.MUTED, false);
+        desc.setPadding(0, 0, 0, EtNative.dp(this, 8));
+        box.addView(desc);
+        TextView addBtn = pillButton("＋ 新建目标", true);
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        alp.setMargins(0, 0, 0, EtNative.dp(this, 8));
+        addBtn.setLayoutParams(alp);
+        box.addView(addBtn);
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        box.addView(body);
+        TextView close = pillButton("关闭", false);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        clp.setMargins(0, EtNative.dp(this, 10), 0, 0);
+        close.setLayoutParams(clp);
+        box.addView(close);
+        final Dialog[] holder = new Dialog[1];
+        holder[0] = showSheet(box, 0.92f);
+        close.setOnClickListener(v -> {
+            if (holder[0] != null) holder[0].dismiss();
+        });
+        addBtn.setOnClickListener(v -> showGoalEditor(null, () -> loadGoalsList(body)));
+        loadGoalsList(body);
+    }
+
+    private void loadGoalsList(LinearLayout body) {
+        body.removeAllViews();
+        TextView loading = EtNative.text(this, "加载中…", 13, EtNative.MUTED, false);
+        loading.setGravity(Gravity.CENTER);
+        loading.setPadding(0, EtNative.dp(this, 20), 0, EtNative.dp(this, 20));
+        body.addView(loading);
+        new Thread(() -> {
+            try {
+                JSONObject root = new JSONObject(EtApi.get(getApplicationContext(), "/goals"));
+                final JSONArray goals = root.optJSONArray("items");
+                final JSONArray list = goals == null ? new JSONArray() : goals;
+                runOnUiThread(() -> {
+                    if (destroyed) return;
+                    try {
+                        boot.put("goals", list);
+                        saveLocalCache();
+                    } catch (Exception ignored) {}
+                    renderGoalsList(body, list);
+                });
+            } catch (Exception e) {
+                Log.w("EtNativeSync", "load goals failed", e);
+                final String msg = EtNative.messageOf(e);
+                runOnUiThread(() -> {
+                    if (destroyed) return;
+                    body.removeAllViews();
+                    TextView err = EtNative.text(this, "加载失败：" + msg, 13, EtNative.DANGER, false);
+                    err.setGravity(Gravity.CENTER);
+                    err.setPadding(0, EtNative.dp(this, 18), 0, EtNative.dp(this, 10));
+                    body.addView(err);
+                    TextView retry = pillButton("重试", false);
+                    LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    retry.setLayoutParams(rlp);
+                    retry.setOnClickListener(v -> loadGoalsList(body));
+                    body.addView(retry);
+                });
+            }
+        }, "etoe-native-goals").start();
+    }
+
+    private String projectNameById(long projectId) {
+        if (projectId <= 0) return "";
+        JSONArray projects = EtNative.arr(boot, "projects");
+        for (int i = 0; i < projects.length(); i++) {
+            JSONObject p = projects.optJSONObject(i);
+            if (p != null && p.optLong("id", 0) == projectId) return p.optString("name", "");
+        }
+        return "";
+    }
+
+    private void renderGoalsList(LinearLayout body, JSONArray goals) {
+        body.removeAllViews();
+        if (goals.length() == 0) {
+            TextView empty = EtNative.text(this, "还没有目标。点「＋ 新建目标」开始追踪一件想完成的事。", 13, EtNative.MUTED, false);
+            empty.setGravity(Gravity.CENTER);
+            empty.setBackgroundResource(R.drawable.native_card);
+            empty.setPadding(EtNative.dp(this, 16), EtNative.dp(this, 24), EtNative.dp(this, 16), EtNative.dp(this, 24));
+            body.addView(empty);
+            return;
+        }
+        List<JSONObject> active = new ArrayList<>();
+        List<JSONObject> done = new ArrayList<>();
+        for (int i = 0; i < goals.length(); i++) {
+            JSONObject g = goals.optJSONObject(i);
+            if (g == null) continue;
+            if ("done".equals(g.optString("status", "active"))) done.add(g);
+            else active.add(g);
+        }
+        if (!active.isEmpty()) {
+            addSectionHeader(body, "进行中", active.size(), EtNative.INK);
+            for (JSONObject g : active) addGoalCard(body, g);
+        }
+        if (!done.isEmpty()) {
+            addSectionHeader(body, "已完成", done.size(), EtNative.MUTED);
+            for (JSONObject g : done) addGoalCard(body, g);
+        }
+    }
+
+    private void addGoalCard(LinearLayout body, JSONObject goal) {
+        final long id = goal.optLong("id", 0);
+        boolean isDone = "done".equals(goal.optString("status", "active"));
+        double current = goal.optDouble("currentValue", 0);
+        double target = goal.optDouble("targetValue", 1);
+        String unit = EtNative.str(goal, "unit", "");
+        int pct = isDone ? 100 : (int) Math.max(0, Math.min(100, Math.round((current / Math.max(0.01, target)) * 100)));
+        String title = EtNative.str(goal, "title", "目标");
+        String notes = EtNative.str(goal, "notes", "");
+        String dueDate = EtNative.str(goal, "dueDate", "");
+        long projectId = goal.optLong("projectId", 0);
+
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackgroundResource(R.drawable.native_card);
+        card.setPadding(EtNative.dp(this, 14), EtNative.dp(this, 12), EtNative.dp(this, 14), EtNative.dp(this, 11));
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        clp.setMargins(0, 0, 0, EtNative.dp(this, 8));
+        card.setLayoutParams(clp);
+        if (isDone) card.setAlpha(0.78f);
+
+        LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        TextView titleView = EtNative.text(this, title, 14.5f, EtNative.INK, true);
+        titleView.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        top.addView(titleView);
+        if (isDone) {
+            TextView badge = statusBadge("已完成", true);
+            top.addView(badge);
+        }
+        card.addView(top);
+
+        String pname = projectNameById(projectId);
+        if (!pname.isEmpty()) {
+            TextView projView = EtNative.text(this, pname, 11.5f, EtNative.MUTED, false);
+            projView.setPadding(0, EtNative.dp(this, 4), 0, 0);
+            card.addView(projView);
+        }
+        if (!notes.isEmpty()) {
+            TextView notesView = EtNative.text(this, notes, 12, EtNative.MUTED, false);
+            notesView.setMaxLines(2);
+            notesView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            notesView.setPadding(0, EtNative.dp(this, 4), 0, 0);
+            card.addView(notesView);
+        }
+
+        android.widget.ProgressBar bar = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        bar.setMax(100);
+        bar.setProgress(pct);
+        bar.setProgressTintList(android.content.res.ColorStateList.valueOf(isDone ? EtNative.MUTED : EtNative.ACCENT));
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, EtNative.dp(this, 8));
+        blp.setMargins(0, EtNative.dp(this, 9), 0, 0);
+        bar.setLayoutParams(blp);
+        card.addView(bar);
+
+        TextView progress = EtNative.text(this,
+            formatGoalNumber(current) + " / " + formatGoalNumber(target) + (unit.isEmpty() ? "" : " " + unit) + " · " + pct + "%",
+            12, EtNative.INK, false);
+        progress.setPadding(0, EtNative.dp(this, 7), 0, 0);
+        card.addView(progress);
+
+        if (!dueDate.isEmpty()) {
+            boolean overdue = !isDone && dueDate.compareTo(today) < 0;
+            int days = overdue ? EtNative.diffDays(dueDate, today) : 0;
+            String dueText = "截止 " + EtNative.dateLabel(dueDate, today);
+            if (overdue) dueText += " · 已逾期 " + days + " 天";
+            TextView dueView = EtNative.text(this, dueText, 11.5f, overdue ? EtNative.WARN : EtNative.MUTED, false);
+            dueView.setPadding(0, EtNative.dp(this, 4), 0, 0);
+            card.addView(dueView);
+        }
+
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        alp.setMargins(0, EtNative.dp(this, 9), 0, 0);
+        actions.setLayoutParams(alp);
+        List<String> labels = new ArrayList<>();
+        List<Runnable> runs = new ArrayList<>();
+        if (isDone) {
+            labels.add("重新开始");
+            runs.add(() -> patchGoal(id, null, "active", body));
+            labels.add("编辑");
+            runs.add(() -> showGoalEditor(goal, () -> loadGoalsList(body)));
+            labels.add("删除");
+            runs.add(() -> confirmDeleteGoal(goal, body));
+        } else {
+            final double cur = current;
+            labels.add("−");
+            runs.add(() -> patchGoal(id, Math.max(0, Math.round((cur - 1) * 100) / 100.0), null, body));
+            labels.add("+1");
+            runs.add(() -> patchGoal(id, Math.round((cur + 1) * 100) / 100.0, null, body));
+            labels.add("编辑");
+            runs.add(() -> showGoalEditor(goal, () -> loadGoalsList(body)));
+            labels.add("完成");
+            runs.add(() -> patchGoal(id, null, "done", body));
+            labels.add("删除");
+            runs.add(() -> confirmDeleteGoal(goal, body));
+        }
+        for (int i = 0; i < labels.size(); i++) {
+            final Runnable run = runs.get(i);
+            TextView btn = miniAction(labels.get(i));
+            if (i == 1 && !isDone) {
+                btn.setTextColor(EtNative.ACCENT);
+                btn.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+                btn.setBackgroundResource(R.drawable.native_chip_on);
+            }
+            if ("删除".equals(labels.get(i))) btn.setTextColor(EtNative.DANGER);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            if (i > 0) lp.setMargins(EtNative.dp(this, 5), 0, 0, 0);
+            btn.setLayoutParams(lp);
+            btn.setOnClickListener(v -> run.run());
+            actions.addView(btn);
+        }
+        card.addView(actions);
+        body.addView(card);
+    }
+
+    private void patchGoal(long id, Double currentValue, String status, LinearLayout body) {
+        new Thread(() -> {
+            try {
+                JSONObject payload = new JSONObject();
+                if (currentValue != null) payload.put("currentValue", currentValue);
+                if (status != null) payload.put("status", status);
+                EtApi.patch(getApplicationContext(), "/goals/" + id, payload.toString());
+                runOnUiThread(() -> {
+                    if (destroyed) return;
+                    if ("done".equals(status)) toast("目标已完成");
+                    loadGoalsList(body);
+                    refreshAfterRemote();
+                });
+            } catch (Exception e) {
+                Log.w("EtNativeSync", "patch goal failed", e);
+                final String msg = EtNative.messageOf(e);
+                runOnUiThread(() -> {
+                    if (!destroyed) toast("更新失败：" + msg);
+                });
+            }
+        }, "etoe-native-goal-patch").start();
+    }
+
+    private void confirmDeleteGoal(JSONObject goal, LinearLayout body) {
+        final long id = goal.optLong("id", 0);
+        String title = EtNative.str(goal, "title", "目标");
+        new AlertDialog.Builder(this)
+            .setTitle("删除目标")
+            .setMessage("删除目标「" + title + "」？目标会进入回收站，可在回收站恢复。")
+            .setNegativeButton("取消", null)
+            .setPositiveButton("删除", (dlg, w) -> new Thread(() -> {
+                try {
+                    EtApi.delete(getApplicationContext(), "/goals/" + id);
+                    runOnUiThread(() -> {
+                        if (destroyed) return;
+                        toast("目标已移入回收站");
+                        loadGoalsList(body);
+                        refreshAfterRemote();
+                    });
+                } catch (Exception e) {
+                    Log.w("EtNativeSync", "delete goal failed", e);
+                    final String msg = EtNative.messageOf(e);
+                    runOnUiThread(() -> {
+                        if (!destroyed) toast("删除失败：" + msg);
+                    });
+                }
+            }, "etoe-native-goal-delete").start())
+            .show();
+    }
+
+    private void showGoalEditor(JSONObject goal, Runnable onChanged) {
+        final boolean isNew = goal == null;
+        final long goalId = isNew ? 0 : goal.optLong("id", 0);
+        LinearLayout box = sheetColumn();
+        box.addView(sheetHeader(isNew ? "新建目标" : "编辑目标"));
+
+        box.addView(fieldLabel("目标名称"));
+        final EditText titleInput = inputField("例如：读完 12 本书", isNew ? "" : EtNative.str(goal, "title", ""));
+        titleInput.setSingleLine(true);
+        box.addView(titleInput);
+
+        box.addView(fieldLabel("备注（可选）"));
+        final EditText notesInput = multiLineField("为什么要做、怎么衡量…", isNew ? "" : EtNative.str(goal, "notes", ""), 2);
+        box.addView(notesInput);
+
+        box.addView(fieldLabel("目标值"));
+        final EditText targetInput = inputField("例如 12", isNew ? "1" : formatGoalNumber(goal.optDouble("targetValue", 1)));
+        targetInput.setSingleLine(true);
+        targetInput.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        box.addView(targetInput);
+
+        box.addView(fieldLabel("当前进度"));
+        final EditText currentInput = inputField("例如 0", isNew ? "0" : formatGoalNumber(goal.optDouble("currentValue", 0)));
+        currentInput.setSingleLine(true);
+        currentInput.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        box.addView(currentInput);
+
+        box.addView(fieldLabel("单位（可选，最多 12 字）"));
+        final EditText unitInput = inputField("例如：本、次、公里", isNew ? "" : EtNative.str(goal, "unit", ""));
+        unitInput.setSingleLine(true);
+        box.addView(unitInput);
+
+        box.addView(fieldLabel("截止日期（YYYY-MM-DD，可留空）"));
+        final EditText dueInput = inputField("例如 2026-12-31", isNew ? "" : EtNative.str(goal, "dueDate", ""));
+        dueInput.setSingleLine(true);
+        box.addView(dueInput);
+
+        final List<Long> projectIds = new ArrayList<>();
+        List<String> projectLabels = new ArrayList<>();
+        projectIds.add(0L);
+        projectLabels.add("无项目");
+        int sel = 0;
+        long currentPid = isNew ? 0 : goal.optLong("projectId", 0);
+        JSONArray projects = EtNative.arr(boot, "projects");
+        for (int i = 0; i < projects.length(); i++) {
+            JSONObject p = projects.optJSONObject(i);
+            if (p == null) continue;
+            long id = p.optLong("id", 0);
+            projectIds.add(id);
+            projectLabels.add(p.optString("name", "项目"));
+            if (id == currentPid) sel = projectIds.size() - 1;
+        }
+        box.addView(fieldLabel("关联项目（可选）"));
+        final Spinner projectSpinner = spinner(projectLabels);
+        projectSpinner.setSelection(sel);
+        box.addView(projectSpinner);
+
+        TextView error = EtNative.text(this, "", 12.5f, EtNative.DANGER, false);
+        error.setPadding(0, EtNative.dp(this, 6), 0, 0);
+        error.setVisibility(View.GONE);
+        box.addView(error);
+
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        alp.setMargins(0, EtNative.dp(this, 12), 0, 0);
+        actions.setLayoutParams(alp);
+        TextView cancel = pillButton("取消", false);
+        actions.addView(cancel);
+        final TextView save = pillButton(isNew ? "创建目标" : "保存", true);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        slp.setMargins(EtNative.dp(this, 8), 0, 0, 0);
+        save.setLayoutParams(slp);
+        actions.addView(save);
+        box.addView(actions);
+
+        final Dialog[] holder = new Dialog[1];
+        holder[0] = showSheet(box, 0.9f);
+        cancel.setOnClickListener(v -> {
+            if (holder[0] != null) holder[0].dismiss();
+        });
+        final boolean[] busy = { false };
+        save.setOnClickListener(v -> {
+            if (busy[0]) return;
+            String title = titleInput.getText().toString().trim();
+            if (title.isEmpty()) {
+                error.setText("给目标起个名字");
+                error.setVisibility(View.VISIBLE);
+                return;
+            }
+            double target, current;
+            try {
+                target = Double.parseDouble(targetInput.getText().toString().trim());
+                current = Double.parseDouble(currentInput.getText().toString().trim());
+            } catch (Exception e) {
+                error.setText("目标值和当前进度要填数字");
+                error.setVisibility(View.VISIBLE);
+                return;
+            }
+            if (!(target > 0)) {
+                error.setText("目标值要大于 0");
+                error.setVisibility(View.VISIBLE);
+                return;
+            }
+            if (current < 0) {
+                error.setText("当前进度不能小于 0");
+                error.setVisibility(View.VISIBLE);
+                return;
+            }
+            String dueDate = dueInput.getText().toString().trim();
+            if (!dueDate.isEmpty() && !dueDate.matches("\\d{4}-\\d{2}-\\d{2}")) {
+                error.setText("截止日期格式应为 YYYY-MM-DD");
+                error.setVisibility(View.VISIBLE);
+                return;
+            }
+            String unit = unitInput.getText().toString().trim();
+            if (unit.length() > 12) {
+                error.setText("单位最多 12 个字");
+                error.setVisibility(View.VISIBLE);
+                return;
+            }
+            busy[0] = true;
+            save.setText("保存中…");
+            error.setVisibility(View.GONE);
+            hideKeyboard();
+            new Thread(() -> {
+                try {
+                    JSONObject payload = new JSONObject();
+                    payload.put("title", title);
+                    payload.put("notes", notesInput.getText().toString().trim());
+                    payload.put("targetValue", target);
+                    payload.put("currentValue", current);
+                    payload.put("unit", unit.isEmpty() ? JSONObject.NULL : unit);
+                    payload.put("dueDate", dueDate.isEmpty() ? JSONObject.NULL : dueDate);
+                    int pIdx = projectSpinner.getSelectedItemPosition();
+                    long pid = projectIds.get(Math.max(0, Math.min(projectIds.size() - 1, pIdx)));
+                    payload.put("projectId", pid > 0 ? pid : JSONObject.NULL);
+                    if (isNew) {
+                        EtApi.postForString(getApplicationContext(), "/goals", payload.toString());
+                    } else {
+                        EtApi.patchForString(getApplicationContext(), "/goals/" + goalId, payload.toString(), null);
+                    }
+                    runOnUiThread(() -> {
+                        if (destroyed) return;
+                        if (holder[0] != null) holder[0].dismiss();
+                        toast(isNew ? "目标已创建" : "目标已保存");
+                        if (onChanged != null) onChanged.run();
+                        refreshAfterRemote();
+                    });
+                } catch (Exception e) {
+                    Log.w("EtNativeSync", "save goal failed", e);
+                    final String msg = EtNative.messageOf(e);
+                    runOnUiThread(() -> {
+                        if (destroyed) return;
+                        busy[0] = false;
+                        save.setText(isNew ? "创建目标" : "保存");
+                        error.setText(msg);
+                        error.setVisibility(View.VISIBLE);
+                    });
+                }
+            }, "etoe-native-goal-save").start();
+        });
+    }
+
+    // ---------------- 原生项目与标签 ----------------
+
+    private int projectTaskCount(long projectId) {
+        int n = 0;
+        JSONArray tasks = EtNative.arr(boot, "tasks");
+        for (int i = 0; i < tasks.length(); i++) {
+            JSONObject t = tasks.optJSONObject(i);
+            if (t == null) continue;
+            if (!"archived".equals(t.optString("status", "active")) && t.optLong("projectId", 0) == projectId) n++;
+        }
+        return n;
+    }
+
+    private void removeProjectFromBoot(long id) {
+        try {
+            JSONArray projects = EtNative.arr(boot, "projects");
+            JSONArray next = new JSONArray();
+            for (int i = 0; i < projects.length(); i++) {
+                JSONObject p = projects.optJSONObject(i);
+                if (p != null && p.optLong("id", 0) != id) next.put(p);
+            }
+            boot.put("projects", next);
+            JSONArray tasks = EtNative.arr(boot, "tasks");
+            for (int i = 0; i < tasks.length(); i++) {
+                JSONObject t = tasks.optJSONObject(i);
+                if (t != null && t.optLong("projectId", 0) == id) t.put("projectId", JSONObject.NULL);
+            }
+            JSONArray goals = EtNative.arr(boot, "goals");
+            for (int i = 0; i < goals.length(); i++) {
+                JSONObject g = goals.optJSONObject(i);
+                if (g != null && g.optLong("projectId", 0) == id) g.put("projectId", JSONObject.NULL);
+            }
+            saveLocalCache();
+        } catch (Exception ignored) {}
+    }
+
+    private void showProjectsTags() {
+        LinearLayout box = sheetColumn();
+        box.addView(sheetHeader("项目与标签"));
+        TextView desc = EtNative.text(this, "项目用于归类任务、目标与时间块；删除项目后其中任务会移到收件箱，项目进入回收站。标签来自任务，点标签可查看相关内容。", 12, EtNative.MUTED, false);
+        desc.setLineSpacing(EtNative.dp(this, 2), 1f);
+        desc.setPadding(0, 0, 0, EtNative.dp(this, 8));
+        box.addView(desc);
+        TextView addBtn = pillButton("＋ 新建项目", true);
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        alp.setMargins(0, 0, 0, EtNative.dp(this, 8));
+        addBtn.setLayoutParams(alp);
+        box.addView(addBtn);
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        box.addView(body);
+        TextView close = pillButton("关闭", false);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        clp.setMargins(0, EtNative.dp(this, 10), 0, 0);
+        close.setLayoutParams(clp);
+        box.addView(close);
+        final Dialog[] holder = new Dialog[1];
+        holder[0] = showSheet(box, 0.92f);
+        close.setOnClickListener(v -> {
+            if (holder[0] != null) holder[0].dismiss();
+        });
+        addBtn.setOnClickListener(v -> showProjectEditor(null, () -> renderProjectsTagsBody(body)));
+        renderProjectsTagsBody(body);
+    }
+
+    private void renderProjectsTagsBody(LinearLayout body) {
+        body.removeAllViews();
+        JSONArray projects = EtNative.arr(boot, "projects");
+        addSectionHeader(body, "项目", projects.length(), EtNative.INK);
+        if (projects.length() == 0) {
+            TextView empty = EtNative.text(this, "还没有项目。新建项目后可以在任务、目标和时间块里选择它。", 12.5f, EtNative.MUTED, false);
+            empty.setGravity(Gravity.CENTER);
+            empty.setBackgroundResource(R.drawable.native_card);
+            empty.setPadding(EtNative.dp(this, 14), EtNative.dp(this, 18), EtNative.dp(this, 14), EtNative.dp(this, 18));
+            body.addView(empty);
+        } else {
+            for (int i = 0; i < projects.length(); i++) {
+                final JSONObject p = projects.optJSONObject(i);
+                if (p == null) continue;
+                final long id = p.optLong("id", 0);
+                String name = EtNative.str(p, "name", "项目");
+                LinearLayout card = new LinearLayout(this);
+                card.setOrientation(LinearLayout.VERTICAL);
+                card.setBackgroundResource(R.drawable.native_card);
+                card.setPadding(EtNative.dp(this, 13), EtNative.dp(this, 10), EtNative.dp(this, 13), EtNative.dp(this, 10));
+                LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                clp.setMargins(0, 0, 0, EtNative.dp(this, 7));
+                card.setLayoutParams(clp);
+                LinearLayout top = new LinearLayout(this);
+                top.setOrientation(LinearLayout.HORIZONTAL);
+                top.setGravity(Gravity.CENTER_VERTICAL);
+                TextView dot = EtNative.text(this, "●", 11, parseColorSafe(EtNative.str(p, "color", "#64748b"), Color.parseColor("#64748b")), false);
+                dot.setPadding(0, 0, EtNative.dp(this, 6), 0);
+                top.addView(dot);
+                TextView nameView = EtNative.text(this, name, 14, EtNative.INK, true);
+                nameView.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                top.addView(nameView);
+                TextView count = EtNative.text(this, projectTaskCount(id) + " 个任务", 11.5f, EtNative.MUTED, false);
+                top.addView(count);
+                card.addView(top);
+                LinearLayout actions = new LinearLayout(this);
+                actions.setOrientation(LinearLayout.HORIZONTAL);
+                LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                alp.setMargins(0, EtNative.dp(this, 8), 0, 0);
+                actions.setLayoutParams(alp);
+                TextView edit = miniAction("编辑");
+                LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                edit.setLayoutParams(elp);
+                edit.setOnClickListener(v -> showProjectEditor(p, () -> renderProjectsTagsBody(body)));
+                actions.addView(edit);
+                TextView del = miniAction("删除");
+                del.setTextColor(EtNative.DANGER);
+                LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                dlp.setMargins(EtNative.dp(this, 5), 0, 0, 0);
+                del.setLayoutParams(dlp);
+                del.setOnClickListener(v -> confirmDeleteProject(id, name, body));
+                actions.addView(del);
+                card.addView(actions);
+                body.addView(card);
+            }
+        }
+
+        Map<String, Integer> tagCounts = new HashMap<>();
+        JSONArray tasks = EtNative.arr(boot, "tasks");
+        for (int i = 0; i < tasks.length(); i++) {
+            JSONObject t = tasks.optJSONObject(i);
+            if (t == null || "archived".equals(t.optString("status", "active"))) continue;
+            JSONArray tags = t.optJSONArray("tags");
+            if (tags == null) continue;
+            for (int k = 0; k < tags.length(); k++) {
+                String tag = tags.optString(k, "").trim();
+                if (!tag.isEmpty()) tagCounts.put(tag, (tagCounts.get(tag) == null ? 0 : tagCounts.get(tag)) + 1);
+            }
+        }
+        List<String> tagNames = new ArrayList<>(tagCounts.keySet());
+        Collections.sort(tagNames, (a, b) -> {
+            int ca = tagCounts.get(a) == null ? 0 : tagCounts.get(a);
+            int cb = tagCounts.get(b) == null ? 0 : tagCounts.get(b);
+            if (ca != cb) return cb - ca;
+            return a.compareToIgnoreCase(b);
+        });
+        addSectionHeader(body, "标签", tagNames.size(), EtNative.INK);
+        if (tagNames.isEmpty()) {
+            TextView empty = EtNative.text(this, "还没有标签。在任务里添加 #标签 后即可在这里查看。", 12.5f, EtNative.MUTED, false);
+            empty.setGravity(Gravity.CENTER);
+            empty.setBackgroundResource(R.drawable.native_card);
+            empty.setPadding(EtNative.dp(this, 14), EtNative.dp(this, 18), EtNative.dp(this, 14), EtNative.dp(this, 18));
+            body.addView(empty);
+        } else {
+            for (String tag : tagNames) {
+                final String tagRef = tag;
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setBackgroundResource(R.drawable.native_card);
+                row.setPadding(EtNative.dp(this, 14), EtNative.dp(this, 11), EtNative.dp(this, 12), EtNative.dp(this, 11));
+                LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                rlp.setMargins(0, 0, 0, EtNative.dp(this, 7));
+                row.setLayoutParams(rlp);
+                row.setClickable(true);
+                row.setOnClickListener(v -> showTagTasks(tagRef));
+                TextView name = EtNative.text(this, "#" + tag, 14, EtNative.ACCENT, true);
+                name.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                row.addView(name);
+                int c = tagCounts.get(tag) == null ? 0 : tagCounts.get(tag);
+                row.addView(EtNative.text(this, c + " 个任务", 11.5f, EtNative.MUTED, false));
+                TextView chev = EtNative.text(this, "›", 20, EtNative.MUTED, false);
+                chev.setPadding(EtNative.dp(this, 7), 0, 0, 0);
+                row.addView(chev);
+                body.addView(row);
+            }
+        }
+    }
+
+    private void showTagTasks(String tag) {
+        LinearLayout box = sheetColumn();
+        box.addView(sheetHeader("#" + tag));
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        box.addView(body);
+        int shown = 0;
+        JSONArray tasks = EtNative.arr(boot, "tasks");
+        for (int i = 0; i < tasks.length(); i++) {
+            final JSONObject t = tasks.optJSONObject(i);
+            if (t == null || "archived".equals(t.optString("status", "active"))) continue;
+            JSONArray tags = t.optJSONArray("tags");
+            boolean match = false;
+            if (tags != null) {
+                for (int k = 0; k < tags.length(); k++) {
+                    if (tag.equals(tags.optString(k, ""))) {
+                        match = true;
+                        break;
+                    }
+                }
+            }
+            if (!match) continue;
+            shown++;
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setBackgroundResource(R.drawable.native_card);
+            card.setPadding(EtNative.dp(this, 13), EtNative.dp(this, 10), EtNative.dp(this, 13), EtNative.dp(this, 10));
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            clp.setMargins(0, 0, 0, EtNative.dp(this, 7));
+            card.setLayoutParams(clp);
+            card.setClickable(true);
+            card.setOnClickListener(v -> showTaskDetail(t));
+            card.addView(EtNative.text(this, EtNative.str(t, "title", "未命名任务"), 14, EtNative.INK, true));
+            StringBuilder meta = new StringBuilder();
+            String pn = projectNameById(t.optLong("projectId", 0));
+            if (!pn.isEmpty()) meta.append(pn).append(" · ");
+            int pr = t.optInt("priority", 1);
+            meta.append(pr == 2 ? "高优先级" : pr == 0 ? "低优先级" : "普通");
+            String dueDate = EtNative.str(t, "dueDate", "");
+            if (!dueDate.isEmpty()) meta.append(" · 截止 ").append(EtNative.dateShort(dueDate, today));
+            if ("paused".equals(t.optString("status", "active"))) meta.append(" · 已暂停");
+            String rep = EtNative.repeatLabel(t);
+            if (!rep.isEmpty()) meta.append(" · ").append(rep);
+            TextView metaView = EtNative.text(this, meta.toString(), 11.5f, EtNative.MUTED, false);
+            metaView.setPadding(0, EtNative.dp(this, 4), 0, 0);
+            card.addView(metaView);
+            body.addView(card);
+        }
+        if (shown == 0) {
+            TextView empty = EtNative.text(this, "这个标签下暂时没有进行中的任务。", 13, EtNative.MUTED, false);
+            empty.setGravity(Gravity.CENTER);
+            empty.setPadding(0, EtNative.dp(this, 20), 0, EtNative.dp(this, 20));
+            body.addView(empty);
+        }
+        TextView close = pillButton("关闭", false);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        clp.setMargins(0, EtNative.dp(this, 10), 0, 0);
+        close.setLayoutParams(clp);
+        box.addView(close);
+        final Dialog[] holder = new Dialog[1];
+        holder[0] = showSheet(box, 0.88f);
+        close.setOnClickListener(v -> {
+            if (holder[0] != null) holder[0].dismiss();
+        });
+    }
+
+    private void showProjectEditor(JSONObject project, Runnable onChanged) {
+        final boolean isNew = project == null;
+        final long projectId = isNew ? 0 : project.optLong("id", 0);
+        LinearLayout box = sheetColumn();
+        box.addView(sheetHeader(isNew ? "新建项目" : "编辑项目"));
+        box.addView(fieldLabel("名称（最多 20 字）"));
+        final EditText nameInput = inputField("例如：工作、学习", isNew ? "" : EtNative.str(project, "name", ""));
+        nameInput.setSingleLine(true);
+        box.addView(nameInput);
+        box.addView(fieldLabel("颜色"));
+        final String initialColor = isNew ? PROJECT_COLORS[0] : EtNative.str(project, "color", PROJECT_COLORS[0]);
+        final String[] selectedColor = { initialColor.matches("^#[0-9a-fA-F]{6}$") ? initialColor : PROJECT_COLORS[0] };
+        final List<String> colors = new ArrayList<>();
+        for (String c : PROJECT_COLORS) colors.add(c);
+        boolean hasInitial = false;
+        for (String c : colors) if (c.equalsIgnoreCase(selectedColor[0])) hasInitial = true;
+        if (!hasInitial) colors.add(selectedColor[0].toLowerCase(Locale.US));
+        LinearLayout swatchRow = new LinearLayout(this);
+        swatchRow.setOrientation(LinearLayout.HORIZONTAL);
+        renderCalendarColorSwatches(swatchRow, colors, selectedColor);
+        HorizontalScrollView swScroll = new HorizontalScrollView(this);
+        swScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout.LayoutParams swlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        swlp.setMargins(0, EtNative.dp(this, 8), 0, 0);
+        swScroll.setLayoutParams(swlp);
+        swScroll.addView(swatchRow);
+        box.addView(swScroll);
+        TextView error = EtNative.text(this, "", 12.5f, EtNative.DANGER, false);
+        error.setPadding(0, EtNative.dp(this, 6), 0, 0);
+        error.setVisibility(View.GONE);
+        box.addView(error);
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        alp.setMargins(0, EtNative.dp(this, 12), 0, 0);
+        actions.setLayoutParams(alp);
+        TextView cancel = pillButton("取消", false);
+        actions.addView(cancel);
+        final TextView save = pillButton(isNew ? "创建项目" : "保存", true);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        slp.setMargins(EtNative.dp(this, 8), 0, 0, 0);
+        save.setLayoutParams(slp);
+        actions.addView(save);
+        box.addView(actions);
+        final Dialog[] holder = new Dialog[1];
+        holder[0] = showSheet(box, 0.78f);
+        cancel.setOnClickListener(v -> {
+            if (holder[0] != null) holder[0].dismiss();
+        });
+        final boolean[] busy = { false };
+        save.setOnClickListener(v -> {
+            if (busy[0]) return;
+            String name = nameInput.getText().toString().trim();
+            if (name.isEmpty()) {
+                error.setText("给项目起个名字");
+                error.setVisibility(View.VISIBLE);
+                return;
+            }
+            if (name.length() > 20) {
+                error.setText("项目名称最多 20 个字");
+                error.setVisibility(View.VISIBLE);
+                return;
+            }
+            busy[0] = true;
+            save.setText("保存中…");
+            error.setVisibility(View.GONE);
+            hideKeyboard();
+            new Thread(() -> {
+                try {
+                    JSONObject payload = new JSONObject();
+                    payload.put("name", name);
+                    payload.put("color", selectedColor[0]);
+                    if (isNew) {
+                        JSONObject created = new JSONObject(EtApi.postForString(getApplicationContext(), "/projects", payload.toString()));
+                        runOnUiThread(() -> {
+                            if (destroyed) return;
+                            try {
+                                JSONArray arr = EtNative.arr(boot, "projects");
+                                arr.put(created);
+                                boot.put("projects", arr);
+                                saveLocalCache();
+                            } catch (Exception ignored) {}
+                            if (holder[0] != null) holder[0].dismiss();
+                            toast("项目已创建");
+                            if (onChanged != null) onChanged.run();
+                            refreshAfterRemote();
+                        });
+                    } else {
+                        EtApi.patch(getApplicationContext(), "/projects/" + projectId, payload.toString());
+                        runOnUiThread(() -> {
+                            if (destroyed) return;
+                            try {
+                                JSONArray arr = EtNative.arr(boot, "projects");
+                                for (int i = 0; i < arr.length(); i++) {
+                                    JSONObject p = arr.optJSONObject(i);
+                                    if (p != null && p.optLong("id", 0) == projectId) {
+                                        p.put("name", name);
+                                        p.put("color", selectedColor[0]);
+                                    }
+                                }
+                                saveLocalCache();
+                            } catch (Exception ignored) {}
+                            if (holder[0] != null) holder[0].dismiss();
+                            toast("项目已保存");
+                            if (onChanged != null) onChanged.run();
+                            refreshAfterRemote();
+                        });
+                    }
+                } catch (Exception e) {
+                    Log.w("EtNativeSync", "save project failed", e);
+                    final String msg = EtNative.messageOf(e);
+                    runOnUiThread(() -> {
+                        if (destroyed) return;
+                        busy[0] = false;
+                        save.setText(isNew ? "创建项目" : "保存");
+                        error.setText(msg);
+                        error.setVisibility(View.VISIBLE);
+                    });
+                }
+            }, "etoe-native-project-save").start();
+        });
+    }
+
+    private void confirmDeleteProject(long id, String name, LinearLayout body) {
+        new AlertDialog.Builder(this)
+            .setTitle("删除项目")
+            .setMessage("删除项目「" + name + "」？其中的任务会移到收件箱，项目会进入回收站并可恢复。")
+            .setNegativeButton("取消", null)
+            .setPositiveButton("删除", (dlg, w) -> new Thread(() -> {
+                try {
+                    EtApi.delete(getApplicationContext(), "/projects/" + id);
+                    runOnUiThread(() -> {
+                        if (destroyed) return;
+                        removeProjectFromBoot(id);
+                        toast("项目已移到回收站，任务已移到收件箱");
+                        renderProjectsTagsBody(body);
+                        refreshAfterRemote();
+                    });
+                } catch (Exception e) {
+                    Log.w("EtNativeSync", "delete project failed", e);
+                    final String msg = EtNative.messageOf(e);
+                    runOnUiThread(() -> {
+                        if (!destroyed) toast("删除失败：" + msg);
+                    });
+                }
+            }, "etoe-native-project-delete").start())
+            .show();
+    }
+
+    // ---------------- 原生历史记录 ----------------
+
+    private void showHistory() {
+        LinearLayout box = sheetColumn();
+        box.addView(sheetHeader("历史记录"));
+        final int[] days = { 7 };
+        LinearLayout topRow = new LinearLayout(this);
+        topRow.setOrientation(LinearLayout.HORIZONTAL);
+        topRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams trlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        trlp.setMargins(0, 0, 0, EtNative.dp(this, 6));
+        topRow.setLayoutParams(trlp);
+        final TextView[] chips = new TextView[2];
+        final int[] presets = { 7, 30 };
+        for (int i = 0; i < presets.length; i++) {
+            final int d = presets[i];
+            TextView chip = chipButton("最近 " + d + " 天", days[0] == d);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            if (i > 0) lp.setMargins(EtNative.dp(this, 7), 0, 0, 0);
+            chip.setLayoutParams(lp);
+            chips[i] = chip;
+            topRow.addView(chip);
+        }
+        box.addView(topRow);
+        final TextView summary = EtNative.text(this, "加载中…", 12, EtNative.MUTED, false);
+        summary.setPadding(0, 0, 0, EtNative.dp(this, 4));
+        box.addView(summary);
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        box.addView(body);
+        TextView close = pillButton("关闭", false);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        clp.setMargins(0, EtNative.dp(this, 10), 0, 0);
+        close.setLayoutParams(clp);
+        box.addView(close);
+        final Dialog[] holder = new Dialog[1];
+        holder[0] = showSheet(box, 0.92f);
+        close.setOnClickListener(v -> {
+            if (holder[0] != null) holder[0].dismiss();
+        });
+        for (int i = 0; i < presets.length; i++) {
+            final int idx = i;
+            chips[i].setOnClickListener(v -> {
+                days[0] = presets[idx];
+                for (int k = 0; k < presets.length; k++) {
+                    boolean on = k == idx;
+                    TextView c = chips[k];
+                    c.setTextColor(on ? EtNative.ACCENT : EtNative.INK);
+                    c.setTypeface(on ? android.graphics.Typeface.DEFAULT_BOLD : android.graphics.Typeface.DEFAULT);
+                    c.setBackgroundResource(on ? R.drawable.native_chip_on : R.drawable.native_chip);
+                }
+                loadHistoryList(days[0], body, summary);
+            });
+        }
+        loadHistoryList(7, body, summary);
+    }
+
+    private void loadHistoryList(int days, LinearLayout body, TextView summaryView) {
+        body.removeAllViews();
+        summaryView.setText("加载中…");
+        TextView loading = EtNative.text(this, "加载中…", 13, EtNative.MUTED, false);
+        loading.setGravity(Gravity.CENTER);
+        loading.setPadding(0, EtNative.dp(this, 20), 0, EtNative.dp(this, 20));
+        body.addView(loading);
+        final String from = EtNative.addDays(today, -(days - 1));
+        final String to = today;
+        new Thread(() -> {
+            try {
+                JSONObject root = new JSONObject(EtApi.get(getApplicationContext(), "/instances?from=" + from + "&to=" + to));
+                final JSONArray items = root.optJSONArray("items");
+                runOnUiThread(() -> {
+                    if (destroyed) return;
+                    renderHistoryList(body, summaryView, items == null ? new JSONArray() : items, days, from, to);
+                });
+            } catch (Exception e) {
+                Log.w("EtNativeSync", "load history failed", e);
+                final String msg = EtNative.messageOf(e);
+                runOnUiThread(() -> {
+                    if (destroyed) return;
+                    summaryView.setText("加载失败");
+                    body.removeAllViews();
+                    TextView err = EtNative.text(this, "历史记录加载失败：" + msg, 13, EtNative.DANGER, false);
+                    err.setGravity(Gravity.CENTER);
+                    err.setPadding(0, EtNative.dp(this, 18), 0, EtNative.dp(this, 10));
+                    body.addView(err);
+                    TextView retry = pillButton("重试", false);
+                    LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    retry.setLayoutParams(rlp);
+                    retry.setOnClickListener(v -> loadHistoryList(days, body, summaryView));
+                    body.addView(retry);
+                });
+            }
+        }, "etoe-native-history").start();
+    }
+
+    private void renderHistoryList(LinearLayout body, TextView summaryView, JSONArray items, int days, String from, String to) {
+        body.removeAllViews();
+        java.util.TreeMap<String, List<JSONObject>> groups = new java.util.TreeMap<>(Collections.reverseOrder());
+        int doneTotal = 0;
+        int skippedTotal = 0;
+        for (int i = 0; i < items.length(); i++) {
+            JSONObject it = items.optJSONObject(i);
+            if (it == null) continue;
+            String d = EtNative.str(it, "dueDate", "");
+            if (d.compareTo(from) < 0 || d.compareTo(to) > 0) continue;
+            List<JSONObject> list = groups.get(d);
+            if (list == null) {
+                list = new ArrayList<>();
+                groups.put(d, list);
+            }
+            list.add(it);
+            String st = it.optString("status", "pending");
+            if ("done".equals(st)) doneTotal++;
+            else if ("skipped".equals(st)) skippedTotal++;
+        }
+        summaryView.setText("最近 " + days + " 天 · 完成 " + doneTotal + " 件" + (skippedTotal > 0 ? " · 跳过 " + skippedTotal + " 件" : ""));
+        if (groups.isEmpty()) {
+            TextView empty = EtNative.text(this, "这段时间没有任务记录。", 13, EtNative.MUTED, false);
+            empty.setGravity(Gravity.CENTER);
+            empty.setBackgroundResource(R.drawable.native_card);
+            empty.setPadding(EtNative.dp(this, 16), EtNative.dp(this, 22), EtNative.dp(this, 16), EtNative.dp(this, 22));
+            body.addView(empty);
+            return;
+        }
+        for (Map.Entry<String, List<JSONObject>> entry : groups.entrySet()) {
+            String date = entry.getKey();
+            List<JSONObject> list = entry.getValue();
+            int done = 0, skipped = 0, pending = 0;
+            for (JSONObject it : list) {
+                String st = it.optString("status", "pending");
+                if ("done".equals(st)) done++;
+                else if ("skipped".equals(st)) skipped++;
+                else pending++;
+            }
+            String title = EtNative.dateLabel(date, today);
+            StringBuilder meta = new StringBuilder();
+            meta.append(done).append(" 完成");
+            if (skipped > 0) meta.append(" · ").append(skipped).append(" 跳过");
+            if (pending > 0) meta.append(" · ").append(pending).append(" 未完成");
+            LinearLayout head = new LinearLayout(this);
+            head.setOrientation(LinearLayout.HORIZONTAL);
+            head.setGravity(Gravity.CENTER_VERTICAL);
+            LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            hlp.setMargins(EtNative.dp(this, 4), EtNative.dp(this, 12), EtNative.dp(this, 4), EtNative.dp(this, 6));
+            head.setLayoutParams(hlp);
+            TextView titleView = EtNative.text(this, title, 13, EtNative.INK, true);
+            titleView.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            head.addView(titleView);
+            head.addView(EtNative.text(this, meta.toString(), 11.5f, EtNative.MUTED, false));
+            body.addView(head);
+            for (JSONObject it : list) {
+                addHistoryRow(body, it);
+            }
+        }
+    }
+
+    private void addHistoryRow(LinearLayout body, JSONObject inst) {
+        final long taskId = inst.optLong("taskId", 0);
+        String status = inst.optString("status", "pending");
+        boolean done = "done".equals(status);
+        boolean skipped = "skipped".equals(status);
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setBackgroundResource(R.drawable.native_card);
+        row.setPadding(EtNative.dp(this, 12), EtNative.dp(this, 9), EtNative.dp(this, 12), EtNative.dp(this, 9));
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rlp.setMargins(0, 0, 0, EtNative.dp(this, 6));
+        row.setLayoutParams(rlp);
+        row.setClickable(true);
+        row.setOnClickListener(v -> {
+            JSONObject task = findTask(taskId);
+            if (task == null) toast("任务已删除或不存在");
+            else showTaskDetail(task);
+        });
+        TextView mark = EtNative.text(this, done ? "✓" : skipped ? "–" : "○", 12, done ? Color.WHITE : EtNative.MUTED, true);
+        mark.setGravity(Gravity.CENTER);
+        mark.setBackgroundResource(done ? R.drawable.native_circle_on : skipped ? R.drawable.native_circle_skip : R.drawable.native_circle);
+        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(EtNative.dp(this, 26), EtNative.dp(this, 26));
+        mark.setLayoutParams(mlp);
+        row.addView(mark);
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        tlp.setMargins(EtNative.dp(this, 10), 0, 0, 0);
+        texts.setLayoutParams(tlp);
+        String title = EtNative.str(inst, "title", "任务");
+        JSONObject localTask = findTask(taskId);
+        if (localTask != null) title = EtNative.str(localTask, "title", title);
+        TextView titleView = EtNative.text(this, title, 13.5f, done || skipped ? EtNative.MUTED : EtNative.INK, false);
+        if (done || skipped) titleView.setPaintFlags(titleView.getPaintFlags() | android.graphics.Paint.STRIKE_THRU_TEXT_FLAG);
+        titleView.setMaxLines(1);
+        titleView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        texts.addView(titleView);
+        StringBuilder meta = new StringBuilder();
+        String pn = EtNative.str(inst, "projectName", "");
+        if (pn.isEmpty() && localTask != null) pn = projectNameById(localTask.optLong("projectId", 0));
+        if (!pn.isEmpty()) meta.append(pn).append(" · ");
+        meta.append(done ? "已完成" : skipped ? "已跳过" : "未完成");
+        String dueAt = EtNative.str(inst, "dueAt", "");
+        String time = EtNative.isoToLocalTime(dueAt, "HH:mm");
+        if (time.isEmpty() && localTask != null) time = EtNative.str(localTask, "dueTime", "");
+        if (!time.isEmpty()) meta.append(" · ").append(time);
+        String doneAt = EtNative.str(inst, "doneAt", "");
+        if (done && !doneAt.isEmpty()) {
+            String t = EtNative.isoToLocalTime(doneAt, "HH:mm");
+            if (!t.isEmpty()) meta.append(" · 完成于 ").append(t);
+        }
+        TextView metaView = EtNative.text(this, meta.toString(), 11.5f, EtNative.MUTED, false);
+        metaView.setPadding(0, EtNative.dp(this, 3), 0, 0);
+        texts.addView(metaView);
+        row.addView(texts);
+        row.addView(EtNative.text(this, "›", 18, EtNative.MUTED, false));
+        body.addView(row);
+    }
+
+    // ---------------- 原生全局搜索 ----------------
+
+    private void showGlobalSearch() {
+        LinearLayout box = sheetColumn();
+        box.addView(sheetHeader("搜索"));
+        final EditText input = inputField("搜索任务、备注、标签、项目或历史记录…", "");
+        input.setSingleLine(true);
+        box.addView(input);
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        blp.setMargins(0, EtNative.dp(this, 8), 0, 0);
+        body.setLayoutParams(blp);
+        box.addView(body);
+        TextView close = pillButton("关闭", false);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        clp.setMargins(0, EtNative.dp(this, 10), 0, 0);
+        close.setLayoutParams(clp);
+        box.addView(close);
+        final Dialog[] holder = new Dialog[1];
+        holder[0] = showSheet(box, 0.9f);
+        close.setOnClickListener(v -> {
+            if (holder[0] != null) holder[0].dismiss();
+        });
+        final Runnable[] pending = { null };
+        final int[] seq = { 0 };
+        showSearchHint(body);
+        input.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+                if (pending[0] != null) handler.removeCallbacks(pending[0]);
+                final String q = s == null ? "" : s.toString().trim();
+                seq[0]++;
+                if (q.isEmpty()) {
+                    showSearchHint(body);
+                    return;
+                }
+                pending[0] = () -> runGlobalSearch(q, body, seq);
+                handler.postDelayed(pending[0], 260);
+            }
+
+            @Override
+            public void afterTextChanged(Editable s) {}
+        });
+    }
+
+    private void showSearchHint(LinearLayout body) {
+        body.removeAllViews();
+        TextView hint = EtNative.text(this, "输入关键词即可搜索任务标题、备注、标签、项目名称与历史记录。", 12.5f, EtNative.MUTED, false);
+        hint.setGravity(Gravity.CENTER);
+        hint.setPadding(EtNative.dp(this, 16), EtNative.dp(this, 24), EtNative.dp(this, 16), EtNative.dp(this, 24));
+        body.addView(hint);
+    }
+
+    private void runGlobalSearch(String query, LinearLayout body, int[] seq) {
+        final int my = ++seq[0];
+        body.removeAllViews();
+        TextView loading = EtNative.text(this, "搜索中…", 13, EtNative.MUTED, false);
+        loading.setGravity(Gravity.CENTER);
+        loading.setPadding(0, EtNative.dp(this, 20), 0, EtNative.dp(this, 20));
+        body.addView(loading);
+        new Thread(() -> {
+            try {
+                JSONObject root = new JSONObject(EtApi.get(getApplicationContext(), "/search?q=" + Uri.encode(query)));
+                final JSONArray tasks = root.optJSONArray("tasks");
+                final JSONArray instances = root.optJSONArray("instances");
+                runOnUiThread(() -> {
+                    if (destroyed || seq[0] != my) return;
+                    renderSearchResults(body, query, tasks == null ? new JSONArray() : tasks, instances == null ? new JSONArray() : instances);
+                });
+            } catch (Exception e) {
+                Log.w("EtNativeSync", "global search failed", e);
+                final String msg = EtNative.messageOf(e);
+                runOnUiThread(() -> {
+                    if (destroyed || seq[0] != my) return;
+                    body.removeAllViews();
+                    TextView err = EtNative.text(this, "搜索失败：" + msg, 13, EtNative.DANGER, false);
+                    err.setGravity(Gravity.CENTER);
+                    err.setPadding(0, EtNative.dp(this, 18), 0, EtNative.dp(this, 18));
+                    body.addView(err);
+                });
+            }
+        }, "etoe-native-search").start();
+    }
+
+    private void renderSearchResults(LinearLayout body, String query, JSONArray tasks, JSONArray instances) {
+        body.removeAllViews();
+        if (tasks.length() == 0 && instances.length() == 0) {
+            TextView empty = EtNative.text(this, "没有找到与「" + query + "」相关的内容。", 13, EtNative.MUTED, false);
+            empty.setGravity(Gravity.CENTER);
+            empty.setPadding(EtNative.dp(this, 16), EtNative.dp(this, 24), EtNative.dp(this, 16), EtNative.dp(this, 24));
+            body.addView(empty);
+            return;
+        }
+        if (tasks.length() > 0) {
+            addSectionHeader(body, "任务", tasks.length(), EtNative.INK);
+            for (int i = 0; i < tasks.length(); i++) {
+                final JSONObject sr = tasks.optJSONObject(i);
+                if (sr == null) continue;
+                final long id = sr.optLong("id", 0);
+                JSONObject local = findTask(id);
+                final JSONObject task = local != null ? local : sr;
+                LinearLayout card = new LinearLayout(this);
+                card.setOrientation(LinearLayout.VERTICAL);
+                card.setBackgroundResource(R.drawable.native_card);
+                card.setPadding(EtNative.dp(this, 13), EtNative.dp(this, 10), EtNative.dp(this, 13), EtNative.dp(this, 10));
+                LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                clp.setMargins(0, 0, 0, EtNative.dp(this, 7));
+                card.setLayoutParams(clp);
+                card.setClickable(true);
+                card.setOnClickListener(v -> showTaskDetail(task));
+                card.addView(EtNative.text(this, EtNative.str(task, "title", "未命名任务"), 14, EtNative.INK, true));
+                StringBuilder meta = new StringBuilder();
+                String pn = projectNameById(task.optLong("projectId", 0));
+                if (pn.isEmpty()) pn = EtNative.str(sr, "projectName", "");
+                if (!pn.isEmpty()) meta.append(pn).append(" · ");
+                String status = task.optString("status", "active");
+                if ("archived".equals(status)) meta.append("回收站 · ");
+                else if ("paused".equals(status)) meta.append("已暂停 · ");
+                int pr = task.optInt("priority", 1);
+                meta.append(pr == 2 ? "高优先级" : pr == 0 ? "低优先级" : "普通");
+                String dueDate = EtNative.str(task, "dueDate", "");
+                if (!dueDate.isEmpty()) meta.append(" · 截止 ").append(EtNative.dateShort(dueDate, today));
+                JSONArray tags = task.optJSONArray("tags");
+                if (tags != null) {
+                    for (int k = 0; k < tags.length() && k < 3; k++) meta.append(" · #").append(tags.optString(k, ""));
+                }
+                TextView metaView = EtNative.text(this, meta.toString(), 11.5f, EtNative.MUTED, false);
+                metaView.setPadding(0, EtNative.dp(this, 4), 0, 0);
+                card.addView(metaView);
+                body.addView(card);
+            }
+        }
+        if (instances.length() > 0) {
+            addSectionHeader(body, "历史记录", instances.length(), EtNative.MUTED);
+            for (int i = 0; i < instances.length(); i++) {
+                final JSONObject inst = instances.optJSONObject(i);
+                if (inst == null) continue;
+                final long taskId = inst.optLong("taskId", 0);
+                String status = inst.optString("status", "pending");
+                String statusLabel = "done".equals(status) ? "完成" : "skipped".equals(status) ? "跳过" : "未完成";
+                String title = EtNative.str(inst, "title", "任务");
+                final JSONObject localTask = findTask(taskId);
+                if (localTask != null) title = EtNative.str(localTask, "title", title);
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setBackgroundResource(R.drawable.native_card);
+                row.setPadding(EtNative.dp(this, 12), EtNative.dp(this, 9), EtNative.dp(this, 12), EtNative.dp(this, 9));
+                LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                rlp.setMargins(0, 0, 0, EtNative.dp(this, 6));
+                row.setLayoutParams(rlp);
+                row.setClickable(true);
+                row.setOnClickListener(v -> {
+                    if (localTask == null) toast("任务已删除或不存在");
+                    else showTaskDetail(localTask);
+                });
+                TextView date = EtNative.text(this, EtNative.dateShort(EtNative.str(inst, "dueDate", ""), today), 11.5f, EtNative.MUTED, false);
+                date.setLayoutParams(new LinearLayout.LayoutParams(EtNative.dp(this, 58), ViewGroup.LayoutParams.WRAP_CONTENT));
+                row.addView(date);
+                LinearLayout texts = new LinearLayout(this);
+                texts.setOrientation(LinearLayout.VERTICAL);
+                texts.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                TextView titleView = EtNative.text(this, title, 13, EtNative.INK, false);
+                titleView.setMaxLines(1);
+                titleView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                texts.addView(titleView);
+                String pn = EtNative.str(inst, "projectName", "");
+                TextView metaView = EtNative.text(this, statusLabel + (pn.isEmpty() ? "" : " · " + pn), 11, EtNative.MUTED, false);
+                metaView.setPadding(0, EtNative.dp(this, 2), 0, 0);
+                texts.addView(metaView);
+                row.addView(texts);
+                row.addView(EtNative.text(this, "›", 18, EtNative.MUTED, false));
+                body.addView(row);
+            }
         }
     }
 
