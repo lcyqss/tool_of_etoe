@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
+using System.Linq;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using Microsoft.Win32;
@@ -26,6 +28,20 @@ public sealed class SettingsForm : Form
     private readonly Label _serverHint = new() { AutoSize = true, ForeColor = Color.FromArgb(0xA0, 0x9C, 0x92) };
     private readonly CheckBox _autostart = new() { Text = "开机自启", AutoSize = true };
 
+    // 账号级提醒策略（与网页 / Android 同步，通过 /settings 读写）
+    private readonly ComboBox _routing = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 300 };
+    private readonly FlowLayoutPanel _snoozePanel = new()
+    {
+        AutoSize = true,
+        WrapContents = true,
+        MaximumSize = new Size(350, 0),
+        Margin = new Padding(0),
+    };
+    private readonly Dictionary<int, CheckBox> _snoozeBoxes = new();
+    private readonly CheckBox _overdueNudge = new() { Text = "逾期催促（+30 / +90 分钟，23:00 后不催）", AutoSize = true };
+    private readonly Label _policyStatus = new() { AutoSize = true, ForeColor = Color.FromArgb(0xA0, 0x9C, 0x92) };
+    private AccountSettings? _accountSettings;
+
     public SettingsForm(AppState state, Api api, Action syncNow)
     {
         _state = state;
@@ -37,7 +53,7 @@ public sealed class SettingsForm : Form
         StartPosition = FormStartPosition.CenterScreen;
         MaximizeBox = false;
         MinimizeBox = false;
-        ClientSize = new Size(460, 745);
+        ClientSize = new Size(470, 745);
         Font = new Font("Microsoft YaHei UI", 9F);
         BackColor = Color.FromArgb(0xFB, 0xFA, 0xF7);
 
@@ -53,10 +69,10 @@ public sealed class SettingsForm : Form
 
         void SyncQuietEnabled()
         {
-            var editable = !_quietFollow.Checked;
-            _quiet.Enabled = editable;
-            _quietFrom.Enabled = editable && _quiet.Checked;
-            _quietTo.Enabled = editable && _quiet.Checked;
+            // 跟随网页设置时，修改会保存到账号级免打扰；取消勾选则只在本机覆盖
+            _quiet.Enabled = true;
+            _quietFrom.Enabled = _quiet.Checked;
+            _quietTo.Enabled = _quiet.Checked;
         }
 
         _quiet.CheckedChanged += (_, _) => SyncQuietEnabled();
@@ -87,8 +103,9 @@ public sealed class SettingsForm : Form
             FlowDirection = FlowDirection.RightToLeft,
             Padding = new Padding(0, 8, 18, 0),
         };
-        var save = new Button { Text = "保存", DialogResult = DialogResult.OK, Width = 90, Height = 30 };
+        var save = new Button { Text = "保存", Width = 90, Height = 30 };
         var cancel = new Button { Text = "取消", DialogResult = DialogResult.Cancel, Width = 90, Height = 30 };
+        save.Click += async (_, _) => await SaveAsync(save);
         buttons.Controls.Add(save);
         buttons.Controls.Add(cancel);
         Controls.Add(table);
@@ -116,7 +133,7 @@ public sealed class SettingsForm : Form
         Row(table, "", _notify);
 
         Row(table, "", _quietFollow);
-        Hint(table, "网页「设置 → 免打扰」是账号级设置；取消勾选才用下面的自定义时段");
+        Hint(table, "勾选时，下面的免打扰修改会保存到账号（与网页同步）；取消勾选只在本机覆盖，不改账号设置");
 
         var quietRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 3, 0, 3) };
         quietRow.Controls.Add(_quiet);
@@ -126,6 +143,30 @@ public sealed class SettingsForm : Form
         quietRow.Controls.Add(_quietTo);
         Row(table, "", quietRow);
         Hint(table, "免打扰期间到点的提醒会压后，解除后合并成一条");
+
+        // ---------- 账号提醒策略 ----------
+        Section(table, "账号提醒策略");
+        Hint(table, "以下设置保存到账号，网页 / Android / Windows 都会按它执行（需要联网）");
+        _routing.Items.AddRange(new object[] { "全部设备都响", "主设备优先（主设备离线自动补位）" });
+        _routing.SelectedIndex = 0;
+        Row(table, "多端提醒路由", _routing);
+        Hint(table, "主设备优先需先在网页「设置 → 设备」里指定主设备；未指定时等同全部设备");
+        foreach (var minutes in new[] { 5, 10, 30, 60, 120 })
+        {
+            var cb = new CheckBox
+            {
+                Text = $"{minutes} 分钟",
+                AutoSize = true,
+                Tag = minutes,
+                Margin = new Padding(0, 0, 10, 3),
+            };
+            _snoozeBoxes[minutes] = cb;
+            _snoozePanel.Controls.Add(cb);
+        }
+        Row(table, "推迟档位", _snoozePanel);
+        Hint(table, "最多勾选 3 档，最短的一档为默认推迟时长；Windows Toast 会直接列出各档按钮");
+        Row(table, "", _overdueNudge);
+        Row(table, "", _policyStatus);
 
         // ---------- 同步 ----------
         Section(table, "同步");
@@ -154,7 +195,113 @@ public sealed class SettingsForm : Form
             ForeColor = Color.FromArgb(0xA0, 0x9C, 0x92),
         });
 
-        Load += async (_, _) => await LoadUserAsync();
+        Load += async (_, _) =>
+        {
+            await LoadUserAsync();
+            await LoadAccountSettingsAsync();
+        };
+    }
+
+    private async Task LoadAccountSettingsAsync()
+    {
+        if (string.IsNullOrEmpty(_state.Token))
+        {
+            _routing.SelectedIndex = 0;
+            _snoozeBoxes[10].Checked = true;
+            _overdueNudge.Checked = true;
+            _policyStatus.Text = "登录后读取账号提醒设置";
+            return;
+        }
+        try
+        {
+            var settings = await _api.GetSettingsAsync(_state.Server, _state.Token);
+            _accountSettings = settings;
+            _routing.SelectedIndex = settings.ReminderRouting == "primary" ? 1 : 0;
+            var options = settings.SnoozeOptions is { Count: > 0 } ? settings.SnoozeOptions : new List<int> { 10, 30, 60 };
+            foreach (var pair in _snoozeBoxes) pair.Value.Checked = options.Contains(pair.Key);
+            if (!_snoozeBoxes.Values.Any(cb => cb.Checked)) _snoozeBoxes[10].Checked = true;
+            _overdueNudge.Checked = settings.OverdueNudge?.Enabled ?? true;
+            if (_quietFollow.Checked && settings.QuietHours != null)
+            {
+                _quiet.Checked = settings.QuietHours.Enabled;
+                _quietFrom.Value = ParseTime(settings.QuietHours.From);
+                _quietTo.Value = ParseTime(settings.QuietHours.To);
+            }
+            _policyStatus.Text = "已读取账号提醒设置";
+        }
+        catch (Exception ex)
+        {
+            _policyStatus.Text = "读取账号设置失败：" + ex.Message;
+            if (!_snoozeBoxes.Values.Any(cb => cb.Checked)) _snoozeBoxes[10].Checked = true;
+        }
+    }
+
+    private async Task SaveAsync(Button saveButton)
+    {
+        var selected = _snoozeBoxes.Where(pair => pair.Value.Checked).Select(pair => pair.Key).OrderBy(x => x).ToList();
+        if (selected.Count == 0)
+        {
+            MessageBox.Show(this, "至少保留一档推迟时长", "设置", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        if (selected.Count > 3)
+        {
+            MessageBox.Show(this, "推迟档位最多选择 3 档", "设置", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        saveButton.Enabled = false;
+        try
+        {
+            if (!string.IsNullOrEmpty(_state.Token))
+            {
+                _policyStatus.Text = "正在保存账号设置…";
+                var payload = new Dictionary<string, object?>
+                {
+                    ["reminderRouting"] = _routing.SelectedIndex == 1 ? "primary" : "all",
+                    ["snoozeOptions"] = selected,
+                    ["overdueNudge"] = new Dictionary<string, object?>
+                    {
+                        ["enabled"] = _overdueNudge.Checked,
+                        ["offsets"] = new[] { 30, 90 },
+                    },
+                };
+                if (_quietFollow.Checked)
+                {
+                    payload["quietHours"] = new Dictionary<string, object?>
+                    {
+                        ["enabled"] = _quiet.Checked,
+                        ["from"] = _quietFrom.Value.ToString("HH:mm"),
+                        ["to"] = _quietTo.Value.ToString("HH:mm"),
+                    };
+                }
+                var saved = await _api.PatchSettingsAsync(_state.Server, _state.Token, payload);
+                _accountSettings = saved;
+                if (_quietFollow.Checked && saved.QuietHours != null)
+                {
+                    _state.QuietEnabled = saved.QuietHours.Enabled;
+                    _state.QuietFrom = saved.QuietHours.From;
+                    _state.QuietTo = saved.QuietHours.To;
+                }
+                if (saved.SnoozeOptions is { Count: > 0 })
+                {
+                    _state.SnoozeOptions = saved.SnoozeOptions.OrderBy(x => x).Take(3).ToList();
+                    _state.SnoozeMinutes = _state.SnoozeOptions[0];
+                }
+                _policyStatus.Text = "账号设置已保存";
+            }
+            Apply();
+            DialogResult = DialogResult.OK;
+            Close();
+        }
+        catch (Exception ex)
+        {
+            _policyStatus.Text = "";
+            MessageBox.Show(this, "保存账号设置失败：" + ex.Message, "设置", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+        finally
+        {
+            saveButton.Enabled = true;
+        }
     }
 
     private async Task LoadUserAsync()

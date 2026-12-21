@@ -71,7 +71,15 @@ public sealed class TrayApp : ApplicationContext
         });
 
         // 先建面板：菜单项的回调里会用到它
-        _panel = new TaskPanel(GetPanelItems, CompleteFromPanel, () => ToastHandler.OpenToday(_state.Server));
+        _panel = new TaskPanel(
+            GetPanelItems,
+            GetInboxItems,
+            CompleteFromPanel,
+            DeleteInboxFromPanel,
+            ConvertInboxFromPanel,
+            EditTaskFromPanel,
+            DeleteTaskFromPanel,
+            () => ToastHandler.OpenToday(_state.Server));
         _panel.Hidden += (_, _) => _suppressUntil = DateTime.Now.AddMilliseconds(1500);
 
         var menu = new ContextMenuStrip();
@@ -194,10 +202,14 @@ public sealed class TrayApp : ApplicationContext
             {
                 // 网络异常时仍可快速添加，只是 @项目 会留在标题里
             }
-            using var form = new QuickAddForm(projectNames, AddQuickTaskAsync);
+            using var form = new QuickAddForm(projectNames, AddQuickTaskAsync, AddQuickInboxAsync);
             if (form.ShowDialog() == DialogResult.OK)
             {
-                _tray.ShowBalloonTip(1500, "eToe", "已快速添加一件待办", ToolTipIcon.Info);
+                _tray.ShowBalloonTip(
+                    1500,
+                    "eToe",
+                    form.CapturedInbox ? "已记到收集箱" : "已快速添加一件待办",
+                    ToolTipIcon.Info);
                 await SyncThenRefreshPanelAsync();
             }
         }
@@ -241,6 +253,11 @@ public sealed class TrayApp : ApplicationContext
             ["remindMax"] = 3,
         };
         await _api.CreateTaskAsync(_state.Server, _state.Token!, payload);
+    }
+
+    private async Task AddQuickInboxAsync(string content)
+    {
+        await _api.CreateInboxAsync(_state.Server, _state.Token!, content);
     }
 
     private bool _loggingIn;
@@ -330,6 +347,15 @@ public sealed class TrayApp : ApplicationContext
             {
                 // 保留旧缓存
             }
+            // 收集箱缓存：失败时保留上次缓存，断网也能在面板查看
+            try
+            {
+                _state.InboxItems = await _api.GetInboxAsync(_state.Server, _state.Token!);
+            }
+            catch
+            {
+                // 保留旧缓存
+            }
             _state.LastSync = DateTimeOffset.Now;
             _state.Save();
             _retryCount = 0;
@@ -352,6 +378,7 @@ public sealed class TrayApp : ApplicationContext
                 _state.Token = null;
                 _state.Items.Clear();
                 _state.DigestItems.Clear();
+                _state.InboxItems.Clear();
                 _muteUntil = null;
                 _wasMuted = false;
                 _state.Save();
@@ -539,6 +566,7 @@ public sealed class TrayApp : ApplicationContext
         {
             form.Apply();
             _ticks = 0;
+            _ = SyncThenRefreshPanelAsync();
         }
         else if (result == DialogResult.Retry)
         {
@@ -555,6 +583,7 @@ public sealed class TrayApp : ApplicationContext
         _state.Username = null;
         _state.Role = null;
         _state.Items.Clear();
+        _state.InboxItems.Clear();
         _state.Save();
         _panel.HidePanel();
         _tray.Text = "eToe · 未登录";
@@ -651,6 +680,82 @@ public sealed class TrayApp : ApplicationContext
             _state.Save();
         }
         UpdateTrayText();
+    }
+
+    private IReadOnlyList<InboxItemBrief> GetInboxItems() => _state.InboxItems;
+
+    private async Task DeleteInboxFromPanel(InboxItemBrief item)
+    {
+        if (string.IsNullOrEmpty(_state.Token)) return;
+        await _api.DeleteInboxAsync(_state.Server, _state.Token, item.Id);
+        _state.InboxItems.RemoveAll(x => x.Id == item.Id);
+        _state.Save();
+        UpdateTrayText();
+    }
+
+    private async Task ConvertInboxFromPanel(InboxItemBrief item)
+    {
+        if (string.IsNullOrEmpty(_state.Token)) return;
+        var projectNames = new List<string>();
+        try
+        {
+            var projects = await _api.GetProjectsAsync(_state.Server, _state.Token);
+            projectNames = projects.Select(p => p.Name).ToList();
+        }
+        catch
+        {
+            // 网络异常时仍按无项目解析
+        }
+        var parsed = QuickParser.Parse(item.Content, DateTime.Today, projectNames);
+        if (string.IsNullOrWhiteSpace(parsed.Title))
+        {
+            throw new Exception("速记内容为空，无法转为任务");
+        }
+        await AddQuickTaskAsync(parsed);
+        await _api.DeleteInboxAsync(_state.Server, _state.Token, item.Id, hard: true);
+        _state.InboxItems.RemoveAll(x => x.Id == item.Id);
+        _state.Save();
+        UpdateTrayText();
+        _tray.ShowBalloonTip(1500, "eToe", $"已转为任务：{parsed.Title}", ToolTipIcon.Info);
+    }
+
+    private async Task EditTaskFromPanel(PlanItem item)
+    {
+        if (string.IsNullOrEmpty(_state.Token) || item.TaskId <= 0) return;
+        _panel.HidePanel();
+        var detail = await _api.GetTaskAsync(_state.Server, _state.Token, item.TaskId);
+        using var form = new TaskEditForm(detail);
+        if (form.ShowDialog() != DialogResult.OK) return;
+        var payload = new Dictionary<string, object?>
+        {
+            ["title"] = form.TitleValue,
+            ["startDate"] = form.DateValue,
+            ["dueTime"] = form.DueTimeValue,
+            ["priority"] = form.PriorityValue,
+            ["notes"] = form.NotesValue,
+            ["tags"] = form.TagsValue,
+        };
+        await _api.UpdateTaskAsync(_state.Server, _state.Token, detail.Id, payload, detail.Version);
+        _tray.ShowBalloonTip(1500, "eToe", "已保存任务", ToolTipIcon.Info);
+        await SyncThenRefreshPanelAsync();
+    }
+
+    private async Task DeleteTaskFromPanel(PlanItem item)
+    {
+        if (string.IsNullOrEmpty(_state.Token) || item.TaskId <= 0) return;
+        var confirm = MessageBox.Show(
+            $"删除任务「{item.Title}」？\n任务会进入回收站，可在网页回收站恢复。",
+            "删除任务",
+            MessageBoxButtons.OKCancel,
+            MessageBoxIcon.Question,
+            MessageBoxDefaultButton.Button2);
+        if (confirm != DialogResult.OK) return;
+        await _api.DeleteTaskAsync(_state.Server, _state.Token, item.TaskId);
+        _state.Items.RemoveAll(x => x.TaskId == item.TaskId);
+        _state.Save();
+        UpdateTrayText();
+        _tray.ShowBalloonTip(1500, "eToe", "已移到回收站", ToolTipIcon.Info);
+        await SyncThenRefreshPanelAsync();
     }
 
     /// <summary>告诉服务端"刚响了一次"，否则它不知道今天还剩几次</summary>

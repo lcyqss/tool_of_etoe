@@ -7,21 +7,30 @@ using System.Windows.Forms;
 
 namespace EtEToe;
 
-/// <summary>全局热键唤出的快速添加小窗：只填一句话，解析结果实时预览</summary>
+/// <summary>全局热键唤出的快速添加小窗：只填一句话，解析结果实时预览；也可原样记到收集箱</summary>
 public sealed class QuickAddForm : Form
 {
     private readonly TextBox _input;
     private readonly Label _preview;
     private readonly Label _error;
     private readonly Button _save;
+    private readonly Button _inbox;
     private readonly string[] _projectNames;
     private readonly Func<QuickAddInput, Task> _onSubmit;
+    private readonly Func<string, Task> _onCaptureInbox;
     private bool _busy;
 
-    public QuickAddForm(IEnumerable<string> projectNames, Func<QuickAddInput, Task> onSubmit)
+    /// <summary>本次成功提交的是收集箱速记（而非任务）</summary>
+    public bool CapturedInbox { get; private set; }
+
+    public QuickAddForm(
+        IEnumerable<string> projectNames,
+        Func<QuickAddInput, Task> onSubmit,
+        Func<string, Task> onCaptureInbox)
     {
         _projectNames = projectNames.ToArray();
         _onSubmit = onSubmit;
+        _onCaptureInbox = onCaptureInbox;
 
         Text = "eToe 快速添加";
         FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -56,6 +65,13 @@ public sealed class QuickAddForm : Form
             Height = 22,
             ForeColor = Color.FromArgb(0xC0, 0x39, 0x2B),
         };
+        _inbox = new Button
+        {
+            Text = "记到收集箱",
+            Location = new Point(222, 122),
+            Width = 102,
+            Height = 30,
+        };
         _save = new Button
         {
             Text = "添加",
@@ -76,11 +92,12 @@ public sealed class QuickAddForm : Form
             DialogResult = DialogResult.Cancel,
         };
 
-        Controls.AddRange(new Control[] { _input, _preview, _error, _save, cancel });
+        Controls.AddRange(new Control[] { _input, _preview, _error, _inbox, _save, cancel });
         AcceptButton = _save;
         CancelButton = cancel;
         _input.TextChanged += (_, _) => UpdatePreview();
         _save.Click += async (_, _) => await SubmitAsync();
+        _inbox.Click += async (_, _) => await SubmitInboxAsync();
         Shown += (_, _) => _input.Focus();
         UpdatePreview();
     }
@@ -104,10 +121,12 @@ public sealed class QuickAddForm : Form
         }
         _busy = true;
         _save.Enabled = false;
+        _inbox.Enabled = false;
         _error.Text = "";
         try
         {
             await _onSubmit(parsed);
+            CapturedInbox = false;
             DialogResult = DialogResult.OK;
             Close();
         }
@@ -119,6 +138,39 @@ public sealed class QuickAddForm : Form
         {
             _busy = false;
             _save.Enabled = true;
+            _inbox.Enabled = true;
+        }
+    }
+
+    private async Task SubmitInboxAsync()
+    {
+        if (_busy) return;
+        var raw = _input.Text.Trim();
+        if (string.IsNullOrEmpty(raw))
+        {
+            _error.Text = "先写点什么吧";
+            return;
+        }
+        _busy = true;
+        _save.Enabled = false;
+        _inbox.Enabled = false;
+        _error.Text = "";
+        try
+        {
+            await _onCaptureInbox(raw);
+            CapturedInbox = true;
+            DialogResult = DialogResult.OK;
+            Close();
+        }
+        catch (Exception ex)
+        {
+            _error.Text = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+            _save.Enabled = true;
+            _inbox.Enabled = true;
         }
     }
 }

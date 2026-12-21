@@ -2,12 +2,13 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace EtEToe;
 
 /// <summary>
-/// 托盘弹出的小面板：今日 + 逾期，点圆圈完成。
+/// 托盘弹出的小面板：今日 + 收集箱，点圆圈完成；今日任务右键可编辑/删除。
 /// 无边框、置顶、不抢焦点（WS_EX_NOACTIVATE），鼠标移开 400ms 自动隐藏。
 /// </summary>
 public sealed class TaskPanel : Form
@@ -20,9 +21,19 @@ public sealed class TaskPanel : Form
     private const int Pad = 12;
 
     private readonly Func<IReadOnlyList<PlanItem>> _getItems;
-    private readonly Func<long, System.Threading.Tasks.Task> _onComplete;
+    private readonly Func<IReadOnlyList<InboxItemBrief>> _getInbox;
+    private readonly Func<long, Task> _onComplete;
+    private readonly Func<InboxItemBrief, Task> _onDeleteInbox;
+    private readonly Func<InboxItemBrief, Task> _onConvertInbox;
+    private readonly Func<PlanItem, Task> _onEditTask;
+    private readonly Func<PlanItem, Task> _onDeleteTask;
     private readonly Action _onOpenWeb;
     private readonly System.Windows.Forms.Timer _hideTimer;
+    private readonly ContextMenuStrip _rowMenu;
+    private readonly ToolTip _tip = new();
+    private PlanItem? _menuItem;
+    private bool _menuOpen;
+    private bool _showInbox;
     private DateTime _leftAt = DateTime.MinValue;
 
     /// <summary>上次同步时间，显示在底部，方便判断看到的是不是旧数据</summary>
@@ -30,11 +41,21 @@ public sealed class TaskPanel : Form
 
     public TaskPanel(
         Func<IReadOnlyList<PlanItem>> getItems,
-        Func<long, System.Threading.Tasks.Task> onComplete,
+        Func<IReadOnlyList<InboxItemBrief>> getInbox,
+        Func<long, Task> onComplete,
+        Func<InboxItemBrief, Task> onDeleteInbox,
+        Func<InboxItemBrief, Task> onConvertInbox,
+        Func<PlanItem, Task> onEditTask,
+        Func<PlanItem, Task> onDeleteTask,
         Action onOpenWeb)
     {
         _getItems = getItems;
+        _getInbox = getInbox;
         _onComplete = onComplete;
+        _onDeleteInbox = onDeleteInbox;
+        _onConvertInbox = onConvertInbox;
+        _onEditTask = onEditTask;
+        _onDeleteTask = onDeleteTask;
         _onOpenWeb = onOpenWeb;
 
         FormBorderStyle = FormBorderStyle.None;
@@ -46,6 +67,35 @@ public sealed class TaskPanel : Form
 
         _hideTimer = new System.Windows.Forms.Timer { Interval = 150 };
         _hideTimer.Tick += (_, _) => CheckMouseLeave();
+
+        _rowMenu = new ContextMenuStrip();
+        _rowMenu.Items.Add("编辑任务…", null, async (_, _) =>
+        {
+            await RunRowActionAsync(() =>
+            {
+                var item = _menuItem;
+                return item == null ? Task.CompletedTask : _onEditTask(item);
+            });
+        });
+        _rowMenu.Items.Add("删除任务", null, async (_, _) =>
+        {
+            await RunRowActionAsync(() =>
+            {
+                var item = _menuItem;
+                return item == null ? Task.CompletedTask : _onDeleteTask(item);
+            });
+        });
+        _rowMenu.Opening += (_, _) =>
+        {
+            _menuOpen = true;
+            _hideTimer.Stop();
+        };
+        _rowMenu.Closed += (_, _) =>
+        {
+            _menuOpen = false;
+            _menuItem = null;
+            _hideTimer.Start();
+        };
     }
 
     protected override bool ShowWithoutActivation => true;
@@ -79,7 +129,8 @@ public sealed class TaskPanel : Form
         e.Graphics.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
     }
 
-    public void ShowNearTray()    {
+    public void ShowNearTray()
+    {
         RefreshContent();
         var wa = Screen.FromPoint(Cursor.Position).WorkingArea;
         Location = new Point(wa.Right - Width - 12, wa.Bottom - Height - 12);
@@ -102,6 +153,7 @@ public sealed class TaskPanel : Form
 
     private void CheckMouseLeave()
     {
+        if (_menuOpen) return;
         var inside = Bounds.Contains(Cursor.Position);
         if (inside)
         {
@@ -116,6 +168,19 @@ public sealed class TaskPanel : Form
         if ((DateTime.Now - _leftAt).TotalMilliseconds > 400) HidePanel();
     }
 
+    private async Task RunRowActionAsync(Func<Task> action)
+    {
+        try
+        {
+            await action();
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show("操作失败：" + ex.Message, "eToe", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+        if (!IsDisposed) RefreshContent();
+    }
+
     public void RefreshContent()
     {
         SuspendLayout();
@@ -128,59 +193,93 @@ public sealed class TaskPanel : Form
         }
 
         var items = _getItems();
+        var inbox = _getInbox();
         var today = DateTimeOffset.Now.Date;
-        var rows = items.Take(MaxRows).ToList();
 
         int y = Pad;
 
-        var header = new Label
+        var todayTab = TabLabel($"今天 · {items.Count} 件", !_showInbox);
+        todayTab.Location = new Point(Pad, y);
+        todayTab.Click += (_, _) =>
         {
-            Text = $"今天 · {items.Count} 件",
-            Font = new Font("Microsoft YaHei UI", 9.5F, FontStyle.Bold),
-            ForeColor = Color.FromArgb(0x1C, 0x1B, 0x18),
-            Location = new Point(Pad, y),
-            AutoSize = true,
+            if (_showInbox)
+            {
+                _showInbox = false;
+                RefreshContent();
+            }
         };
-        Controls.Add(header);
+        Controls.Add(todayTab);
 
-        var date = new Label
+        var inboxTab = TabLabel($"收集箱 · {inbox.Count}", _showInbox);
+        inboxTab.Location = new Point(PanelWidth - Pad - inboxTab.PreferredWidth, y);
+        inboxTab.Click += (_, _) =>
         {
-            Text = $"{today:MM/dd}",
-            Font = new Font("Microsoft YaHei UI", 8.5F),
-            ForeColor = Color.FromArgb(0x7A, 0x77, 0x6F),
-            AutoSize = true,
+            if (!_showInbox)
+            {
+                _showInbox = true;
+                RefreshContent();
+            }
         };
-        date.Location = new Point(PanelWidth - Pad - date.PreferredWidth, y + 2);
-        Controls.Add(date);
+        Controls.Add(inboxTab);
 
         y += HeaderHeight;
         Controls.Add(Separator(y));
         y += 6;
 
-        if (rows.Count == 0)
+        if (!_showInbox)
         {
-            var empty = new Label
+            var rows = items.Take(MaxRows).ToList();
+            if (rows.Count == 0)
             {
-                Text = "今天空着",
-                Font = new Font("Microsoft YaHei UI", 9F),
-                ForeColor = Color.FromArgb(0xA9, 0xA5, 0x9B),
-                Location = new Point(Pad, y + 8),
-                AutoSize = true,
-            };
-            Controls.Add(empty);
-            y += RowHeight;
+                Controls.Add(EmptyLabel("今天空着", y));
+                y += RowHeight;
+            }
+            else
+            {
+                foreach (var item in rows)
+                {
+                    var row = BuildRow(item);
+                    row.Location = new Point(0, y);
+                    Controls.Add(row);
+                    y += RowHeight;
+                }
+            }
+            AddFooter(ref y, items.Count - rows.Count, lastSyncText: true);
         }
         else
         {
-            foreach (var item in rows)
+            var rows = inbox.Take(MaxRows).ToList();
+            if (rows.Count == 0)
             {
-                var row = BuildRow(item);
-                row.Location = new Point(0, y);
-                Controls.Add(row);
+                Controls.Add(EmptyLabel("收集箱是空的", y));
                 y += RowHeight;
             }
+            else
+            {
+                foreach (var item in rows)
+                {
+                    var row = BuildInboxRow(item);
+                    row.Location = new Point(0, y);
+                    Controls.Add(row);
+                    y += RowHeight;
+                }
+            }
+            AddFooter(ref y, inbox.Count - rows.Count, lastSyncText: true);
         }
 
+        y += FooterHeight + Pad;
+
+        int oldBottom = Top + Height;
+        Width = PanelWidth;
+        Height = y;
+        if (Visible) Top = oldBottom - Height; // 保持底边不动，避免跳动
+
+        ResumeLayout();
+        Invalidate();
+    }
+
+    private void AddFooter(ref int y, int hiddenCount, bool lastSyncText)
+    {
         y += 2;
         Controls.Add(Separator(y));
         y += 6;
@@ -204,25 +303,106 @@ public sealed class TaskPanel : Form
         var more = new Label
         {
             // 有隐藏条目就报数量，否则显示上次同步时间——免得看到的是旧数据却不知道
-            Text = items.Count > rows.Count
-                ? $"还有 {items.Count - rows.Count} 件"
-                : LastSync == default ? "" : $"{LastSync.ToLocalTime():HH:mm} 同步",
+            Text = hiddenCount > 0
+                ? $"还有 {hiddenCount} 件"
+                : !lastSyncText || LastSync == default ? "" : $"{LastSync.ToLocalTime():HH:mm} 同步",
             Font = new Font("Microsoft YaHei UI", 8.5F),
             ForeColor = Color.FromArgb(0x7A, 0x77, 0x6F),
             AutoSize = true,
         };
         more.Location = new Point(PanelWidth - Pad - more.PreferredWidth, y + 4);
         Controls.Add(more);
+    }
 
-        y += FooterHeight + Pad;
+    private Label TabLabel(string text, bool active) => new()
+    {
+        Text = text,
+        Font = new Font(
+            "Microsoft YaHei UI",
+            active ? 9.5F : 9F,
+            active ? FontStyle.Bold : FontStyle.Regular),
+        ForeColor = active ? Color.FromArgb(0x1F, 0x6F, 0x5C) : Color.FromArgb(0x8A, 0x87, 0x7D),
+        AutoSize = true,
+        Cursor = Cursors.Hand,
+        BackColor = Color.Transparent,
+    };
 
-        int oldBottom = Top + Height;
-        Width = PanelWidth;
-        Height = y;
-        if (Visible) Top = oldBottom - Height; // 保持底边不动，避免跳动
+    private static Label EmptyLabel(string text, int y) => new()
+    {
+        Text = text,
+        Font = new Font("Microsoft YaHei UI", 9F),
+        ForeColor = Color.FromArgb(0xA9, 0xA5, 0x9B),
+        Location = new Point(Pad, y + 8),
+        AutoSize = true,
+    };
 
-        ResumeLayout();
-        Invalidate();
+    private Control BuildInboxRow(InboxItemBrief item)
+    {
+        var row = new Panel
+        {
+            Location = new Point(0, 0),
+            Size = new Size(PanelWidth, RowHeight),
+            BackColor = Color.White,
+        };
+        var content = new Label
+        {
+            Text = item.Content,
+            Font = new Font("Microsoft YaHei UI", 9F),
+            ForeColor = Color.FromArgb(0x1C, 0x1B, 0x18),
+            Location = new Point(Pad, 9),
+            Width = PanelWidth - Pad - 108,
+            Height = 20,
+            AutoEllipsis = true,
+            BackColor = Color.Transparent,
+        };
+        _tip.SetToolTip(content, item.Content);
+
+        var convert = new Label
+        {
+            Text = "转为任务",
+            Font = new Font("Microsoft YaHei UI", 8.5F),
+            ForeColor = Color.FromArgb(0x1F, 0x6F, 0x5C),
+            AutoSize = true,
+            Cursor = Cursors.Hand,
+            BackColor = Color.Transparent,
+        };
+        convert.Location = new Point(PanelWidth - Pad - 78, 10);
+        convert.Click += async (_, _) =>
+        {
+            await RunRowActionAsync(() => _onConvertInbox(item));
+        };
+
+        var remove = new Label
+        {
+            Text = "×",
+            Font = new Font("Microsoft YaHei UI", 10.5F),
+            ForeColor = Color.FromArgb(0xB4, 0x23, 0x18),
+            AutoSize = true,
+            Cursor = Cursors.Hand,
+            BackColor = Color.Transparent,
+        };
+        remove.Location = new Point(PanelWidth - Pad - 16, 6);
+        remove.Click += async (_, _) =>
+        {
+            await RunRowActionAsync(() => _onDeleteInbox(item));
+        };
+
+        row.Controls.Add(content);
+        row.Controls.Add(convert);
+        row.Controls.Add(remove);
+
+        void Hover(Control c)
+        {
+            c.MouseEnter += (_, _) => row.BackColor = Color.FromArgb(0xF6, 0xF5, 0xF2);
+            c.MouseLeave += (_, _) =>
+            {
+                if (!row.ClientRectangle.Contains(row.PointToClient(Cursor.Position)))
+                    row.BackColor = Color.White;
+            };
+            foreach (Control child in c.Controls) Hover(child);
+        }
+        Hover(row);
+        return row;
     }
 
     private Control BuildRow(PlanItem item)
@@ -246,12 +426,10 @@ public sealed class TaskPanel : Form
         };
 
         // 和网页保持一致：只有"到期日早于今天"才算逾期。
-        // 按时刻算的话，每天 09:00 之后所有全天任务都会变红，提示就没意义了。
         var now = DateTimeOffset.Now;
         var today = now.Date;
         var overdue = item.DueAt.ToLocalTime().Date < today;
         var snoozedUntil = item.SnoozeUntil is DateTimeOffset u && u > now ? u : (DateTimeOffset?)null;
-        // 自动提醒用完了：和网页一样标出来，别再让人等一个不会来的提醒
         var exhausted = item.RemindMax > 0 && item.RemindCount >= item.RemindMax;
         var timeText = overdue
             ? $"{item.DueAt.ToLocalTime():MM-dd} 逾期"
@@ -262,7 +440,6 @@ public sealed class TaskPanel : Form
                     : $"{item.DueAt.ToLocalTime():HH:mm}";
         var timeFont = new Font("Microsoft YaHei UI", 8.5F);
 
-        // 固定宽度 + 右对齐，右边缘贴在 PanelWidth - Pad，避免测量误差把字裁掉
         const int timeW = 118;
         var timeX = PanelWidth - Pad - timeW;
         var time = new Label
@@ -302,6 +479,12 @@ public sealed class TaskPanel : Form
                 if (!row.ClientRectangle.Contains(row.PointToClient(Cursor.Position)))
                     row.BackColor = Color.White;
             };
+            c.MouseUp += (_, e) =>
+            {
+                if (e.Button != MouseButtons.Right) return;
+                _menuItem = item;
+                _rowMenu.Show(Cursor.Position);
+            };
             c.Click += async (_, _) => await CompleteAsync(row, circle, title, item.InstanceId);
             foreach (Control child in c.Controls) Wire(child);
         }
@@ -310,7 +493,7 @@ public sealed class TaskPanel : Form
         return row;
     }
 
-    private async System.Threading.Tasks.Task CompleteAsync(Control row, Label circle, Label title, long instanceId)
+    private async Task CompleteAsync(Control row, Label circle, Label title, long instanceId)
     {
         // 先变灰，300ms 后移除，给一个明确的反馈
         circle.Text = "✓";
@@ -334,7 +517,7 @@ public sealed class TaskPanel : Form
             return;
         }
 
-        await System.Threading.Tasks.Task.Delay(300);
+        await Task.Delay(300);
         if (!IsDisposed) RefreshContent();
     }
 

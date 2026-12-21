@@ -1,8 +1,11 @@
 using System;
+using System.Collections.Generic;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -186,6 +189,116 @@ public sealed class Api
 
     public async Task PostAsync(string server, string token, string path, string json, CancellationToken ct = default)
         => await SendAsync(HttpMethod.Post, server, token, path, json, ct);
+
+    /// <summary>收集箱列表（Windows 客户端面板「收集箱」页）</summary>
+    public async Task<List<InboxItemBrief>> GetInboxAsync(string server, string token, CancellationToken ct = default)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Get, BaseOf(server) + "/api/v1/inbox");
+        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        var resp = await _http.SendAsync(req, ct);
+        var text = await resp.Content.ReadAsStringAsync(ct);
+        if (!resp.IsSuccessStatusCode) throw new Exception(ErrorMessage(text) ?? $"HTTP {(int)resp.StatusCode}");
+        using var doc = JsonDocument.Parse(text);
+        var list = new List<InboxItemBrief>();
+        if (doc.RootElement.TryGetProperty("items", out var items) && items.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var it in items.EnumerateArray())
+            {
+                list.Add(new InboxItemBrief
+                {
+                    Id = it.TryGetProperty("id", out var id) ? id.GetInt64() : 0,
+                    Content = it.TryGetProperty("content", out var content) ? content.GetString() ?? "" : "",
+                    CreatedAt = it.TryGetProperty("createdAt", out var ca) ? ca.GetString() ?? "" : "",
+                    UpdatedAt = it.TryGetProperty("updatedAt", out var ua) ? ua.GetString() ?? "" : "",
+                });
+            }
+        }
+        return list;
+    }
+
+    public async Task CreateInboxAsync(
+        string server, string token, string content, CancellationToken ct = default)
+    {
+        var json = JsonSerializer.Serialize(new Dictionary<string, object?> { ["content"] = content });
+        await PostAsync(server, token, "/inbox", json, ct);
+    }
+
+    public async Task DeleteInboxAsync(
+        string server, string token, long id, bool hard = false, CancellationToken ct = default)
+    {
+        using var req = new HttpRequestMessage(
+            HttpMethod.Delete,
+            BaseOf(server) + "/api/v1" + $"/inbox/{id}" + (hard ? "?hard=1" : ""));
+        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        var resp = await _http.SendAsync(req, ct);
+        if (!resp.IsSuccessStatusCode)
+        {
+            var text = await resp.Content.ReadAsStringAsync(ct);
+            throw new Exception(ErrorMessage(text) ?? $"HTTP {(int)resp.StatusCode}");
+        }
+    }
+
+    public async Task<TaskDetail> GetTaskAsync(
+        string server, string token, long id, CancellationToken ct = default)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Get, BaseOf(server) + $"/api/v1/tasks/{id}");
+        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        var resp = await _http.SendAsync(req, ct);
+        var text = await resp.Content.ReadAsStringAsync(ct);
+        if (!resp.IsSuccessStatusCode) throw new Exception(ErrorMessage(text) ?? $"HTTP {(int)resp.StatusCode}");
+        return JsonSerializer.Deserialize<TaskDetail>(text) ?? new TaskDetail();
+    }
+
+    public async Task UpdateTaskAsync(
+        string server, string token, long id, object payload, int version, CancellationToken ct = default)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Patch, BaseOf(server) + $"/api/v1/tasks/{id}");
+        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        req.Headers.TryAddWithoutValidation("If-Match", version.ToString());
+        req.Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
+        var resp = await _http.SendAsync(req, ct);
+        if (!resp.IsSuccessStatusCode)
+        {
+            var text = await resp.Content.ReadAsStringAsync(ct);
+            throw new Exception(ErrorMessage(text) ?? $"HTTP {(int)resp.StatusCode}");
+        }
+    }
+
+    public async Task DeleteTaskAsync(
+        string server, string token, long id, CancellationToken ct = default)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Delete, BaseOf(server) + $"/api/v1/tasks/{id}");
+        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        var resp = await _http.SendAsync(req, ct);
+        if (!resp.IsSuccessStatusCode)
+        {
+            var text = await resp.Content.ReadAsStringAsync(ct);
+            throw new Exception(ErrorMessage(text) ?? $"HTTP {(int)resp.StatusCode}");
+        }
+    }
+
+    public async Task<AccountSettings> GetSettingsAsync(
+        string server, string token, CancellationToken ct = default)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Get, BaseOf(server) + "/api/v1/settings");
+        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        var resp = await _http.SendAsync(req, ct);
+        var text = await resp.Content.ReadAsStringAsync(ct);
+        if (!resp.IsSuccessStatusCode) throw new Exception(ErrorMessage(text) ?? $"HTTP {(int)resp.StatusCode}");
+        return JsonSerializer.Deserialize<AccountSettings>(text) ?? new AccountSettings();
+    }
+
+    public async Task<AccountSettings> PatchSettingsAsync(
+        string server, string token, object payload, CancellationToken ct = default)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Patch, BaseOf(server) + "/api/v1/settings");
+        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        req.Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
+        var resp = await _http.SendAsync(req, ct);
+        var text = await resp.Content.ReadAsStringAsync(ct);
+        if (!resp.IsSuccessStatusCode) throw new Exception(ErrorMessage(text) ?? $"HTTP {(int)resp.StatusCode}");
+        return JsonSerializer.Deserialize<AccountSettings>(text) ?? new AccountSettings();
+    }
 
     /// <summary>快速添加用：取项目列表（做 @项目 匹配）</summary>
     public async Task<List<ProjectBrief>> GetProjectsAsync(string server, string token, CancellationToken ct = default)

@@ -11,6 +11,10 @@ public sealed class PlanItem
     [JsonPropertyName("instanceId")]
     public long InstanceId { get; set; }
 
+    /// <summary>所属任务模板 ID（/plan 已下发），用于编辑/删除任务</summary>
+    [JsonPropertyName("taskId")]
+    public long TaskId { get; set; }
+
     [JsonPropertyName("dueAt")]
     public DateTimeOffset DueAt { get; set; }
 
@@ -138,6 +142,82 @@ public sealed class NudgeRule
     public List<int> Offsets { get; set; } = new() { 30, 90 };
 }
 
+public sealed class InboxItemBrief
+{
+    [JsonPropertyName("id")]
+    public long Id { get; set; }
+
+    [JsonPropertyName("content")]
+    public string Content { get; set; } = "";
+
+    [JsonPropertyName("createdAt")]
+    public string CreatedAt { get; set; } = "";
+
+    [JsonPropertyName("updatedAt")]
+    public string UpdatedAt { get; set; } = "";
+}
+
+public sealed class TaskDetail
+{
+    [JsonPropertyName("id")]
+    public long Id { get; set; }
+
+    [JsonPropertyName("title")]
+    public string Title { get; set; } = "";
+
+    [JsonPropertyName("notes")]
+    public string Notes { get; set; } = "";
+
+    [JsonPropertyName("priority")]
+    public int Priority { get; set; } = 1;
+
+    [JsonPropertyName("tags")]
+    public List<string> Tags { get; set; } = new();
+
+    [JsonPropertyName("startDate")]
+    public string StartDate { get; set; } = "";
+
+    [JsonPropertyName("dueTime")]
+    public string? DueTime { get; set; }
+
+    [JsonPropertyName("remindAt")]
+    public string? RemindAt { get; set; }
+
+    [JsonPropertyName("version")]
+    public int Version { get; set; } = 1;
+}
+
+/// <summary>账号级提醒设置（/api/v1/settings）</summary>
+public sealed class AccountSettings
+{
+    [JsonPropertyName("quietHours")]
+    public QuietHours QuietHours { get; set; } = new();
+
+    [JsonPropertyName("digestMorning")]
+    public DigestRule DigestMorning { get; set; } = new() { Time = "07:30" };
+
+    [JsonPropertyName("digestEvening")]
+    public DigestRule DigestEvening { get; set; } = new() { Time = "21:30" };
+
+    [JsonPropertyName("allDayRemindAt")]
+    public string AllDayRemindAt { get; set; } = "09:00";
+
+    [JsonPropertyName("muteUntil")]
+    public DateTimeOffset? MuteUntil { get; set; }
+
+    [JsonPropertyName("snoozeOptions")]
+    public List<int> SnoozeOptions { get; set; } = new() { 10, 30, 60 };
+
+    [JsonPropertyName("overduePromptDays")]
+    public int OverduePromptDays { get; set; } = 7;
+
+    [JsonPropertyName("overdueNudge")]
+    public NudgeRule OverdueNudge { get; set; } = new();
+
+    [JsonPropertyName("reminderRouting")]
+    public string ReminderRouting { get; set; } = "all";
+}
+
 public sealed class QuietHours
 {
     [JsonPropertyName("enabled")]
@@ -159,6 +239,8 @@ public sealed class AppState
     public List<PlanItem> Items { get; set; } = new();
     /// <summary>最近一次 /instances 的简要快照，用于本地生成早间汇总/晚间复盘（离线也能发）</summary>
     public List<InstanceBrief> DigestItems { get; set; } = new();
+    /// <summary>最近一次 /inbox 的缓存，用于托盘面板「收集箱」标签页</summary>
+    public List<InboxItemBrief> InboxItems { get; set; } = new();
     public HashSet<string> Fired { get; set; } = new();
     public DateTimeOffset LastSync { get; set; }
 

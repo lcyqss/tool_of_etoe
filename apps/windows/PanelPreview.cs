@@ -29,7 +29,20 @@ internal static class PanelPreview
                 new() { InstanceId = 7, Title = "英语单词", DueAt = now.Date.AddHours(9), RepeatLabel = "每天", RemindMax = 3, RemindCount = 3 },
             };
 
-            var panel = new TaskPanel(() => items, _ => Task.CompletedTask, () => { });
+            var inboxItems = new List<InboxItemBrief>
+            {
+                new() { Id = 1, Content = "明天 9点 交周报 @工作 #汇报" },
+                new() { Id = 2, Content = "周末查一下体检报告" },
+            };
+            var panel = new TaskPanel(
+                () => items,
+                () => inboxItems,
+                _ => Task.CompletedTask,
+                _ => Task.CompletedTask,
+                _ => Task.CompletedTask,
+                _ => Task.CompletedTask,
+                _ => Task.CompletedTask,
+                () => { });
             panel.StartPosition = FormStartPosition.Manual;
             panel.Location = new Point(-6000, -6000); // 屏幕外，不打扰用户
             panel.Show();
