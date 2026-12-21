@@ -27,6 +27,15 @@ public final class EtStore {
         return prefs(c).getString(KEY_TOKEN, "");
     }
 
+    /** 当前登录对应的设备 id，用于在设备列表里标记「本机」 */
+    public static long deviceId(Context c) {
+        return prefs(c).getLong("device_id", 0L);
+    }
+
+    public static void saveDeviceId(Context c, long id) {
+        prefs(c).edit().putLong("device_id", Math.max(0L, id)).apply();
+    }
+
     public static String plan(Context c) {
         return prefs(c).getString(KEY_PLAN, "");
     }
@@ -115,6 +124,7 @@ public final class EtStore {
             .remove("native_focus_run")
             .remove("native_outbox")
             .remove("pending_actions")
+            .remove("device_id")
             .apply();
     }
 

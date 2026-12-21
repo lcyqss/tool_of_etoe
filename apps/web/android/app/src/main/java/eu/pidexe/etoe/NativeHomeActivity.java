@@ -47,8 +47,13 @@ import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Calendar;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.Date;
@@ -66,6 +71,11 @@ import org.json.JSONObject;
  */
 public class NativeHomeActivity extends AppCompatActivity {
     private static final int REQ_NOTIFY = 9101;
+    private static final int REQ_EXPORT_JSON = 9201;
+    private static final int REQ_EXPORT_ICS = 9202;
+    private static final int REQ_IMPORT_JSON = 9203;
+    private String pendingExportContent = "";
+    private String pendingExportName = "";
     private static final String DEFAULT_SERVER = "https://etoe.pidexe.eu.org";
     private static final String[] TAB_LABELS = { "今日", "日程", "收集箱", "我的" };
     private static final String[] CAL_COLORS = { "#7c5cd6", "#3b6fd4", "#1f8a6d", "#d97706", "#c2410c", "#0e7490" };
@@ -289,6 +299,7 @@ public class NativeHomeActivity extends AppCompatActivity {
                 if (token.isEmpty()) throw new IllegalStateException("服务器没有返回设备令牌");
                 String normalized = server.replaceAll("/+$", "").replaceAll("/api/v1$", "").replaceAll("/api$", "");
                 EtStore.saveCredentials(getApplicationContext(), normalized, token);
+                EtStore.saveDeviceId(getApplicationContext(), device.optLong("id", 0));
                 EtStore.saveUsername(getApplicationContext(), username);
                 EtStore.savePlan(getApplicationContext(), "");
                 try {
@@ -2833,8 +2844,9 @@ public class NativeHomeActivity extends AppCompatActivity {
         }
 
         addSectionHeader(col, "账号与数据", 0, EtNative.MUTED);
-        addMoreItem(col, "回收站", "恢复或彻底删除已删除内容", false, v -> openWeb("trash"));
-        addMoreItem(col, "更多设置", "提醒策略、账号安全、导入导出等", false, v -> openWeb("settings"));
+        int trashCount = boot.optInt("trashCount", 0);
+        addMoreItem(col, "回收站", trashCount > 0 ? trashCount + " 项已删除内容，可恢复或彻底删除" : "恢复或彻底删除已删除内容", false, v -> showTrash());
+        addMoreItem(col, "设置", "提醒与时间、同步与设备、账号安全、数据备份", false, v -> showSettings());
         addMoreItem(col, "退出登录", "清除本机登录状态和缓存，停止提醒与后台同步", true, v -> confirmLogout());
 
         TextView foot = EtNative.text(
@@ -5667,7 +5679,9 @@ public class NativeHomeActivity extends AppCompatActivity {
     private TextView chipButton(String label, boolean on) {
         TextView tv = EtNative.text(this, label, 12, on ? EtNative.ACCENT : EtNative.INK, on);
         tv.setGravity(Gravity.CENTER);
-        tv.setPadding(EtNative.dp(this, 12), EtNative.dp(this, 7), EtNative.dp(this, 12), EtNative.dp(this, 7));
+        tv.setSingleLine(true);
+        tv.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        tv.setPadding(EtNative.dp(this, 8), EtNative.dp(this, 7), EtNative.dp(this, 8), EtNative.dp(this, 7));
         tv.setBackgroundResource(on ? R.drawable.native_chip_on : R.drawable.native_chip);
         tv.setClickable(true);
         return tv;
@@ -6123,6 +6137,2036 @@ public class NativeHomeActivity extends AppCompatActivity {
         });
     }
 
+    // ---------------- 原生设置、回收站与数据 ----------------
+
+    private String todayStamp() {
+        return new SimpleDateFormat("yyyyMMdd", Locale.US).format(new Date());
+    }
+
+    private long parseIsoMs(String iso) {
+        if (iso == null || iso.isEmpty()) return 0L;
+        try {
+            SimpleDateFormat f = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
+            f.setTimeZone(TimeZone.getTimeZone("UTC"));
+            Date d = f.parse(iso);
+            return d == null ? 0L : d.getTime();
+        } catch (Exception e) {
+            return 0L;
+        }
+    }
+
+    private String isoFromMs(long ms) {
+        SimpleDateFormat f = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
+        f.setTimeZone(TimeZone.getTimeZone("UTC"));
+        return f.format(new Date(ms));
+    }
+
+    private void settingsSectionTitle(LinearLayout box, String title) {
+        TextView tv = EtNative.text(this, title, 13.5f, EtNative.ACCENT, true);
+        tv.setPadding(0, EtNative.dp(this, 12), 0, EtNative.dp(this, 2));
+        box.addView(tv);
+    }
+
+    private LinearLayout settingRow(String title, String hint, View right) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, EtNative.dp(this, 9), 0, EtNative.dp(this, 9));
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        texts.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        texts.addView(EtNative.text(this, title, 14, EtNative.INK, false));
+        if (hint != null && !hint.isEmpty()) {
+            TextView h = EtNative.text(this, hint, 11.5f, EtNative.MUTED, false);
+            h.setPadding(0, EtNative.dp(this, 3), 0, 0);
+            h.setLineSpacing(EtNative.dp(this, 1), 1f);
+            texts.addView(h);
+        }
+        row.addView(texts);
+        if (right != null) {
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rlp.setMargins(EtNative.dp(this, 10), 0, 0, 0);
+            right.setLayoutParams(rlp);
+            row.addView(right);
+        }
+        return row;
+    }
+
+    private TextView toggleChip(boolean initial, java.util.function.Consumer<Boolean> onChange) {
+        final boolean[] state = { initial };
+        TextView tv = chipButton(initial ? "已开启" : "已关闭", initial);
+        tv.setOnClickListener(v -> {
+            state[0] = !state[0];
+            tv.setText(state[0] ? "已开启" : "已关闭");
+            tv.setTextColor(state[0] ? EtNative.ACCENT : EtNative.INK);
+            tv.setTypeface(state[0] ? android.graphics.Typeface.DEFAULT_BOLD : android.graphics.Typeface.DEFAULT);
+            tv.setBackgroundResource(state[0] ? R.drawable.native_chip_on : R.drawable.native_chip);
+            onChange.accept(state[0]);
+        });
+        return tv;
+    }
+
+    private TextView timeFieldButton(String initial, java.util.function.Consumer<String> onChange) {
+        final String[] cur = { initial != null && initial.matches("\\d{2}:\\d{2}") ? initial : "09:00" };
+        TextView btn = EtNative.text(this, cur[0], 13.5f, EtNative.INK, true);
+        btn.setGravity(Gravity.CENTER);
+        btn.setPadding(EtNative.dp(this, 8), EtNative.dp(this, 9), EtNative.dp(this, 8), EtNative.dp(this, 9));
+        btn.setBackgroundResource(R.drawable.native_input);
+        btn.setLayoutParams(new LinearLayout.LayoutParams(EtNative.dp(this, 84), ViewGroup.LayoutParams.WRAP_CONTENT));
+        btn.setClickable(true);
+        btn.setOnClickListener(v -> {
+            int hh = 9, mm = 0;
+            try {
+                hh = Integer.parseInt(cur[0].substring(0, 2));
+                mm = Integer.parseInt(cur[0].substring(3, 5));
+            } catch (Exception ignored) {}
+            new TimePickerDialog(this, (view, h, m) -> {
+                cur[0] = String.format(Locale.US, "%02d:%02d", h, m);
+                btn.setText(cur[0]);
+                onChange.accept(cur[0]);
+            }, hh, mm, true).show();
+        });
+        return btn;
+    }
+
+    private void showSettings() {
+        LinearLayout box = sheetColumn();
+        box.addView(sheetHeader("设置"));
+        TextView desc = EtNative.text(this, "账号与提醒策略会同步到你的所有设备；本机通知权限与静默状态可在对应页面管理。", 12, EtNative.MUTED, false);
+        desc.setLineSpacing(EtNative.dp(this, 2), 1f);
+        desc.setPadding(0, 0, 0, EtNative.dp(this, 8));
+        box.addView(desc);
+
+        final Dialog[] holder = new Dialog[1];
+        addMoreItem(box, "提醒与时间", "免打扰、静默、汇总、推迟、时区与每日可用时长", false, v -> {
+            if (holder[0] != null) holder[0].dismiss();
+            showReminderSettings();
+        });
+        addMoreItem(box, "同步与设备", "本机提醒开关、通知权限、测试提醒与已登录设备", false, v -> {
+            if (holder[0] != null) holder[0].dismiss();
+            showSyncSettings();
+        });
+        addMoreItem(box, "账号与安全", "用户名、密码与两步验证", false, v -> {
+            if (holder[0] != null) holder[0].dismiss();
+            showAccountSettings();
+        });
+        addMoreItem(box, "数据与备份", "导出 JSON / ICS、导入恢复、自动备份与清空数据", false, v -> {
+            if (holder[0] != null) holder[0].dismiss();
+            showDataSettings();
+        });
+        addMoreItem(box, "关于", "版本信息与浏览器高级管理", false, v -> {
+            if (holder[0] != null) holder[0].dismiss();
+            showAboutSettings();
+        });
+
+        TextView close = pillButton("关闭", false);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        clp.setMargins(0, EtNative.dp(this, 12), 0, 0);
+        close.setLayoutParams(clp);
+        box.addView(close);
+        holder[0] = showSheet(box, 0.86f);
+        close.setOnClickListener(v -> {
+            if (holder[0] != null) holder[0].dismiss();
+        });
+    }
+
+    private void showReminderSettings() {
+        JSONObject s = boot.optJSONObject("settings");
+        if (s == null) s = new JSONObject();
+        JSONObject quiet = s.optJSONObject("quietHours");
+        JSONObject dm = s.optJSONObject("digestMorning");
+        JSONObject de = s.optJSONObject("digestEvening");
+        JSONObject nudge = s.optJSONObject("overdueNudge");
+        JSONObject user = boot.optJSONObject("user");
+
+        final boolean[] quietEnabled = { quiet == null || quiet.optBoolean("enabled", true) };
+        final String[] quietFrom = { quiet == null ? "23:00" : EtNative.str(quiet, "from", "23:00") };
+        final String[] quietTo = { quiet == null ? "07:30" : EtNative.str(quiet, "to", "07:30") };
+        final boolean[] morningEnabled = { dm == null || dm.optBoolean("enabled", true) };
+        final String[] morningTime = { dm == null ? "07:30" : EtNative.str(dm, "time", "07:30") };
+        final boolean[] eveningEnabled = { de == null || de.optBoolean("enabled", true) };
+        final String[] eveningTime = { de == null ? "21:30" : EtNative.str(de, "time", "21:30") };
+        final String[] allDayTime = { EtNative.str(s, "allDayRemindAt", "09:00") };
+        final boolean[] nudgeEnabled = { nudge == null || nudge.optBoolean("enabled", true) };
+        final int[] overdueDays = { s.optInt("overduePromptDays", 7) };
+        final String[] routing = { "primary".equals(EtNative.str(s, "reminderRouting", "all")) ? "primary" : "all" };
+        final String[] muteUntil = { EtNative.str(s, "muteUntil", "") };
+        final String timezone = user == null ? EtNative.str(boot, "userTimezone", TimeZone.getDefault().getID()) : EtNative.str(user, "timezone", TimeZone.getDefault().getID());
+
+        final List<Integer> snooze = new ArrayList<>();
+        JSONArray nudgeArr = nudge == null ? null : nudge.optJSONArray("offsets");
+        JSONArray snoozeOpts = s.optJSONArray("snoozeOptions");
+        if (snoozeOpts != null) {
+            for (int i = 0; i < snoozeOpts.length() && snooze.size() < 3; i++) {
+                int m = snoozeOpts.optInt(i, 0);
+                if (m >= 1 && m <= 1440 && !snooze.contains(m)) snooze.add(m);
+            }
+        }
+        if (snooze.isEmpty()) {
+            snooze.add(10);
+            snooze.add(30);
+            snooze.add(60);
+        }
+        Collections.sort(snooze);
+
+        LinearLayout box = sheetColumn();
+        box.addView(sheetHeader("提醒与时间"));
+
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        box.addView(body);
+
+        settingsSectionTitle(body, "免打扰与静默");
+        body.addView(settingRow("免打扰时段", "开启后此时段内不弹提醒，跨午夜也可识别", toggleChip(quietEnabled[0], on -> quietEnabled[0] = on)));
+        body.addView(settingRow("免打扰开始", "", timeFieldButton(quietFrom[0], v -> quietFrom[0] = v)));
+        body.addView(settingRow("免打扰结束", "", timeFieldButton(quietTo[0], v -> quietTo[0] = v)));
+
+        final boolean muted = parseIsoMs(muteUntil[0]) > System.currentTimeMillis();
+        String muteDesc;
+        if (muted) {
+            String when = EtNative.isoToLocalTime(muteUntil[0], "M月d日 HH:mm");
+            muteDesc = "静默中，至 " + (when.isEmpty() ? muteUntil[0] : when) + "；期间所有设备的提醒与汇总都不响。";
+        } else {
+            muteDesc = "全局静默一段时间（会议 / 午休），期间所有设备的提醒都不响，结束后发一条汇总。";
+        }
+        TextView muteHint = EtNative.text(this, muteDesc, 12, muted ? EtNative.ACCENT : EtNative.MUTED, muted);
+        muteHint.setLineSpacing(EtNative.dp(this, 2), 1f);
+        muteHint.setPadding(0, EtNative.dp(this, 2), 0, EtNative.dp(this, 6));
+        body.addView(muteHint);
+        LinearLayout muteRow = new LinearLayout(this);
+        muteRow.setOrientation(LinearLayout.HORIZONTAL);
+        final Dialog[] holder = new Dialog[1];
+        final Runnable[] muteRenderer = new Runnable[1];
+        muteRenderer[0] = () -> {
+            muteRow.removeAllViews();
+            if (muted) {
+                TextView cancel = chipButton("取消静默", true);
+                cancel.setOnClickListener(v -> applyMute(null, holder));
+                muteRow.addView(cancel);
+            } else {
+                String[] labels = { "30 分钟", "1 小时", "到明早" };
+                long[] offsets = { 30L, 60L, -1L };
+                for (int i = 0; i < labels.length; i++) {
+                    final long off = offsets[i];
+                    TextView chip = chipButton(labels[i], false);
+                    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                    if (i > 0) lp.setMargins(EtNative.dp(this, 6), 0, 0, 0);
+                    chip.setLayoutParams(lp);
+                    chip.setOnClickListener(v -> {
+                        long until;
+                        if (off < 0) {
+                            Calendar cal = Calendar.getInstance();
+                            cal.set(Calendar.HOUR_OF_DAY, 8);
+                            cal.set(Calendar.MINUTE, 0);
+                            cal.set(Calendar.SECOND, 0);
+                            cal.set(Calendar.MILLISECOND, 0);
+                            if (cal.getTimeInMillis() <= System.currentTimeMillis()) cal.add(Calendar.DAY_OF_YEAR, 1);
+                            until = cal.getTimeInMillis();
+                        } else {
+                            until = System.currentTimeMillis() + off * 60_000L;
+                        }
+                        applyMute(isoFromMs(until), holder);
+                    });
+                    muteRow.addView(chip);
+                }
+            }
+        };
+        muteRenderer[0].run();
+        body.addView(muteRow);
+
+        settingsSectionTitle(body, "提醒与汇总");
+        body.addView(settingRow("全天任务默认提醒时刻", "新建全天任务、或任务没有单独设置时刻时使用", timeFieldButton(allDayTime[0], v -> allDayTime[0] = v)));
+        LinearLayout morningRight = new LinearLayout(this);
+        morningRight.setOrientation(LinearLayout.HORIZONTAL);
+        morningRight.setGravity(Gravity.CENTER_VERTICAL);
+        morningRight.addView(timeFieldButton(morningTime[0], v -> morningTime[0] = v));
+        TextView morningToggle = toggleChip(morningEnabled[0], on -> morningEnabled[0] = on);
+        LinearLayout.LayoutParams mtlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        mtlp.setMargins(EtNative.dp(this, 6), 0, 0, 0);
+        morningToggle.setLayoutParams(mtlp);
+        morningRight.addView(morningToggle);
+        body.addView(settingRow("早间汇总", "今天有几件事、有没有逾期；断网也发", morningRight));
+        LinearLayout eveningRight = new LinearLayout(this);
+        eveningRight.setOrientation(LinearLayout.HORIZONTAL);
+        eveningRight.setGravity(Gravity.CENTER_VERTICAL);
+        eveningRight.addView(timeFieldButton(eveningTime[0], v -> eveningTime[0] = v));
+        TextView eveningToggle = toggleChip(eveningEnabled[0], on -> eveningEnabled[0] = on);
+        LinearLayout.LayoutParams etlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        etlp.setMargins(EtNative.dp(this, 6), 0, 0, 0);
+        eveningToggle.setLayoutParams(etlp);
+        eveningRight.addView(eveningToggle);
+        body.addView(settingRow("晚间复盘", "还有几件没完成；没有未完成事项时当天不打扰", eveningRight));
+
+        settingsSectionTitle(body, "推迟与逾期");
+        TextView snoozeHint = EtNative.text(this, "点通知上的「稍后…」可选 1–3 档（按从短到长）", 11.5f, EtNative.MUTED, false);
+        body.addView(snoozeHint);
+        LinearLayout snoozeRow = new LinearLayout(this);
+        snoozeRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams srlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        srlp.setMargins(0, EtNative.dp(this, 6), 0, EtNative.dp(this, 4));
+        snoozeRow.setLayoutParams(srlp);
+        final int[] snoozeMinutesPreset = { 5, 10, 30, 60, 120 };
+        final Runnable[] renderSnooze = new Runnable[1];
+        renderSnooze[0] = () -> {
+            snoozeRow.removeAllViews();
+            for (int i = 0; i < snoozeMinutesPreset.length; i++) {
+                final int m = snoozeMinutesPreset[i];
+                boolean on = snooze.contains(m);
+                TextView chip = chipButton(m + " 分钟", on);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                if (i > 0) lp.setMargins(EtNative.dp(this, 4), 0, 0, 0);
+                chip.setLayoutParams(lp);
+                chip.setOnClickListener(v -> {
+                    if (snooze.contains(m)) {
+                        if (snooze.size() > 1) snooze.remove(Integer.valueOf(m));
+                    } else if (snooze.size() < 3) {
+                        snooze.add(m);
+                        Collections.sort(snooze);
+                    } else {
+                        toast("最多选 3 档推迟时长");
+                    }
+                    renderSnooze[0].run();
+                });
+                snoozeRow.addView(chip);
+            }
+        };
+        renderSnooze[0].run();
+        body.addView(snoozeRow);
+
+        TextView overdueHint = EtNative.text(this, "逾期超过多少天的待办在今日页顶部提示「顺延到今天 / 放弃」", 11.5f, EtNative.MUTED, false);
+        body.addView(overdueHint);
+        LinearLayout overdueRow = new LinearLayout(this);
+        overdueRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams orlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        orlp.setMargins(0, EtNative.dp(this, 6), 0, EtNative.dp(this, 4));
+        overdueRow.setLayoutParams(orlp);
+        final int[] overduePresets = { 3, 7, 14, 30 };
+        final Runnable[] renderOverdue = new Runnable[1];
+        renderOverdue[0] = () -> {
+            overdueRow.removeAllViews();
+            for (int i = 0; i < overduePresets.length; i++) {
+                final int d = overduePresets[i];
+                TextView chip = chipButton(d + " 天", overdueDays[0] == d);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                if (i > 0) lp.setMargins(EtNative.dp(this, 6), 0, 0, 0);
+                chip.setLayoutParams(lp);
+                chip.setOnClickListener(v -> {
+                    overdueDays[0] = d;
+                    renderOverdue[0].run();
+                });
+                overdueRow.addView(chip);
+            }
+        };
+        renderOverdue[0].run();
+        body.addView(overdueRow);
+        body.addView(settingRow("逾期催促", "过点未做时再提醒；不占每日次数，23:00 后不催", toggleChip(nudgeEnabled[0], on -> nudgeEnabled[0] = on)));
+
+        settingsSectionTitle(body, "多端与容量");
+        LinearLayout routingRow = new LinearLayout(this);
+        routingRow.setOrientation(LinearLayout.HORIZONTAL);
+        final String[] routingLabels = { "全部设备", "主设备优先" };
+        final String[] routingValues = { "all", "primary" };
+        final Runnable[] renderRouting = new Runnable[1];
+        renderRouting[0] = () -> {
+            routingRow.removeAllViews();
+            for (int i = 0; i < routingLabels.length; i++) {
+                final String val = routingValues[i];
+                TextView chip = chipButton(routingLabels[i], val.equals(routing[0]));
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                if (i > 0) lp.setMargins(EtNative.dp(this, 7), 0, 0, 0);
+                chip.setLayoutParams(lp);
+                chip.setOnClickListener(v -> {
+                    routing[0] = val;
+                    renderRouting[0].run();
+                });
+                routingRow.addView(chip);
+            }
+        };
+        renderRouting[0].run();
+        body.addView(settingRow("多端提醒路由", "全部设备：各自提醒并自动去重；主设备优先：主设备离线时其他设备自动补位", routingRow));
+
+        final EditText capacityInput = inputField("480", String.valueOf(s.optInt("dailyCapacityMinutes", 480)));
+        capacityInput.setInputType(InputType.TYPE_CLASS_NUMBER);
+        capacityInput.setTextSize(14);
+        capacityInput.setGravity(Gravity.CENTER);
+        capacityInput.setLayoutParams(new LinearLayout.LayoutParams(EtNative.dp(this, 88), ViewGroup.LayoutParams.WRAP_CONTENT));
+        body.addView(settingRow("每日可用时长（分钟）", "用于每日规划容量参考，60–1440 分钟", capacityInput));
+
+        final TextView timezoneLabel = EtNative.text(this, timezone, 12.5f, EtNative.ACCENT, true);
+        timezoneLabel.setPadding(EtNative.dp(this, 8), EtNative.dp(this, 7), EtNative.dp(this, 8), EtNative.dp(this, 7));
+        timezoneLabel.setBackgroundResource(R.drawable.native_chip_on);
+        timezoneLabel.setClickable(true);
+        timezoneLabel.setOnClickListener(v -> showTimezoneDialog(timezoneLabel.getText().toString(), newTimezone -> timezoneLabel.setText(newTimezone)));
+        body.addView(settingRow("时区", "任务日期与提醒时间按此时区解释；切换后未完成实例会重排", timezoneLabel));
+
+        TextView formError = EtNative.text(this, "", 12.5f, EtNative.DANGER, false);
+        formError.setPadding(0, EtNative.dp(this, 6), 0, 0);
+        formError.setVisibility(View.GONE);
+        box.addView(formError);
+
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        alp.setMargins(0, EtNative.dp(this, 12), 0, 0);
+        actions.setLayoutParams(alp);
+        TextView cancelBtn = pillButton("取消", false);
+        actions.addView(cancelBtn);
+        final TextView saveBtn = pillButton("保存设置", true);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        slp.setMargins(EtNative.dp(this, 8), 0, 0, 0);
+        saveBtn.setLayoutParams(slp);
+        actions.addView(saveBtn);
+        box.addView(actions);
+
+        holder[0] = showSheet(box, 0.94f);
+        cancelBtn.setOnClickListener(v -> {
+            if (holder[0] != null) holder[0].dismiss();
+        });
+        final boolean[] saveBusy = { false };
+        saveBtn.setOnClickListener(v -> {
+            if (saveBusy[0]) return;
+            int capacity;
+            try {
+                capacity = Integer.parseInt(capacityInput.getText().toString().trim());
+            } catch (Exception e) {
+                formError.setText("每日可用时长要填数字");
+                formError.setVisibility(View.VISIBLE);
+                return;
+            }
+            if (capacity < 60 || capacity > 1440) {
+                formError.setText("每日可用时长要在 60–1440 分钟之间");
+                formError.setVisibility(View.VISIBLE);
+                return;
+            }
+            if (snooze.isEmpty()) {
+                formError.setText("至少保留一档推迟时长");
+                formError.setVisibility(View.VISIBLE);
+                return;
+            }
+            saveBusy[0] = true;
+            saveBtn.setText("保存中…");
+            formError.setVisibility(View.GONE);
+            hideKeyboard();
+            new Thread(() -> {
+                try {
+                    JSONObject payload = new JSONObject();
+                    JSONObject q = new JSONObject();
+                    q.put("enabled", quietEnabled[0]);
+                    q.put("from", quietFrom[0]);
+                    q.put("to", quietTo[0]);
+                    payload.put("quietHours", q);
+                    JSONObject dmj = new JSONObject();
+                    dmj.put("enabled", morningEnabled[0]);
+                    dmj.put("time", morningTime[0]);
+                    payload.put("digestMorning", dmj);
+                    JSONObject dej = new JSONObject();
+                    dej.put("enabled", eveningEnabled[0]);
+                    dej.put("time", eveningTime[0]);
+                    payload.put("digestEvening", dej);
+                    payload.put("allDayRemindAt", allDayTime[0]);
+                    JSONArray snoozeArr = new JSONArray();
+                    for (int m : snooze) snoozeArr.put(m);
+                    payload.put("snoozeOptions", snoozeArr);
+                    payload.put("overduePromptDays", overdueDays[0]);
+                    JSONObject nj = new JSONObject();
+                    nj.put("enabled", nudgeEnabled[0]);
+                    if (nudgeArr != null && nudgeArr.length() > 0) {
+                        JSONArray copy = new JSONArray();
+                        for (int i = 0; i < nudgeArr.length() && i < 3; i++) copy.put(nudgeArr.optInt(i, 30));
+                        nj.put("offsets", copy);
+                    } else {
+                        JSONArray copy = new JSONArray();
+                        copy.put(30);
+                        copy.put(90);
+                        nj.put("offsets", copy);
+                    }
+                    payload.put("overdueNudge", nj);
+                    payload.put("reminderRouting", routing[0]);
+                    payload.put("dailyCapacityMinutes", capacity);
+                    String raw = EtApi.patchForString(getApplicationContext(), "/settings", payload.toString(), null);
+                    JSONObject fresh = new JSONObject(raw);
+                    runOnUiThread(() -> {
+                        if (destroyed) return;
+                        try {
+                            boot.put("settings", fresh);
+                        } catch (Exception ignored) {}
+                        saveLocalCache();
+                        if (holder[0] != null) holder[0].dismiss();
+                        toast("设置已保存");
+                        refreshAfterRemote();
+                    });
+                } catch (Exception e) {
+                    Log.w("EtNativeSync", "save settings failed", e);
+                    final String msg = EtNative.messageOf(e);
+                    runOnUiThread(() -> {
+                        if (destroyed) return;
+                        saveBusy[0] = false;
+                        saveBtn.setText("保存设置");
+                        formError.setText(msg);
+                        formError.setVisibility(View.VISIBLE);
+                    });
+                }
+            }, "etoe-native-save-settings").start();
+        });
+    }
+
+    private void applyMute(String muteUntilIso, Dialog[] holder) {
+        new Thread(() -> {
+            try {
+                JSONObject payload = new JSONObject();
+                if (muteUntilIso == null) payload.put("muteUntil", JSONObject.NULL);
+                else payload.put("muteUntil", muteUntilIso);
+                String raw = EtApi.patchForString(getApplicationContext(), "/settings", payload.toString(), null);
+                JSONObject fresh = new JSONObject(raw);
+                runOnUiThread(() -> {
+                    if (destroyed) return;
+                    try {
+                        boot.put("settings", fresh);
+                    } catch (Exception ignored) {}
+                    saveLocalCache();
+                    if (holder[0] != null) holder[0].dismiss();
+                    toast(muteUntilIso == null ? "已取消静默" : "已开启静默");
+                    showReminderSettings();
+                    refreshAfterRemote();
+                });
+            } catch (Exception e) {
+                Log.w("EtNativeSync", "apply mute failed", e);
+                final String msg = EtNative.messageOf(e);
+                runOnUiThread(() -> {
+                    if (!destroyed) toast("保存失败：" + msg);
+                });
+            }
+        }, "etoe-native-mute-setting").start();
+    }
+
+    private void showTimezoneDialog(String current, java.util.function.Consumer<String> onChanged) {
+        String deviceTz = TimeZone.getDefault().getID();
+        LinearLayout container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
+        container.setPadding(EtNative.dp(this, 20), EtNative.dp(this, 8), EtNative.dp(this, 20), 0);
+        TextView note = EtNative.text(this, "使用 IANA 时区名，例如 Asia/Shanghai。切换后未完成实例会按新的本地墙钟时间重排；本机时区：" + deviceTz, 12, EtNative.MUTED, false);
+        note.setLineSpacing(EtNative.dp(this, 2), 1f);
+        container.addView(note);
+        final EditText input = inputField("Asia/Shanghai", current);
+        input.setSingleLine(true);
+        container.addView(input);
+        final TextView error = EtNative.text(this, "", 12.5f, EtNative.DANGER, false);
+        error.setPadding(0, EtNative.dp(this, 6), 0, 0);
+        error.setVisibility(View.GONE);
+        container.addView(error);
+        TextView useLocal = chipButton("填入本机时区", false);
+        LinearLayout.LayoutParams ullp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ullp.setMargins(0, EtNative.dp(this, 10), 0, 0);
+        useLocal.setLayoutParams(ullp);
+        useLocal.setOnClickListener(v -> input.setText(deviceTz));
+        container.addView(useLocal);
+        final AlertDialog[] dialogRef = new AlertDialog[1];
+        AlertDialog d = new AlertDialog.Builder(this)
+            .setTitle("切换时区")
+            .setView(container)
+            .setNegativeButton("取消", null)
+            .setPositiveButton("切换", null)
+            .create();
+        dialogRef[0] = d;
+        d.setOnShowListener(x -> d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String tz = input.getText().toString().trim();
+            if (tz.isEmpty()) {
+                error.setText("请输入时区");
+                error.setVisibility(View.VISIBLE);
+                return;
+            }
+            error.setVisibility(View.GONE);
+            hideKeyboard();
+            new Thread(() -> {
+                try {
+                    JSONObject payload = new JSONObject();
+                    payload.put("timezone", tz);
+                    JSONObject result = new JSONObject(EtApi.patchForString(getApplicationContext(), "/auth/timezone", payload.toString(), null));
+                    final String newTz = EtNative.str(result, "timezone", tz);
+                    final boolean changed = result.optBoolean("changed", false);
+                    final int updated = result.optInt("updatedInstances", 0);
+                    runOnUiThread(() -> {
+                        if (destroyed) return;
+                        d.dismiss();
+                        if (onChanged != null) onChanged.accept(newTz);
+                        toast(changed ? "时区已切换" + (updated > 0 ? "，重排 " + updated + " 条待办" : "") : "时区未变化");
+                        refreshFromServer(true);
+                    });
+                } catch (Exception e) {
+                    Log.w("EtNativeSync", "change timezone failed", e);
+                    final String msg = EtNative.messageOf(e);
+                    runOnUiThread(() -> {
+                        if (destroyed) return;
+                        error.setText(msg);
+                        error.setVisibility(View.VISIBLE);
+                    });
+                }
+            }, "etoe-native-timezone").start();
+        }));
+        d.show();
+    }
+
+    private void sendTestReminder() {
+        if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+            != PackageManager.PERMISSION_GRANTED) {
+            requestNotificationPermission();
+            toast("请先允许通知权限，授权后再点一次测试提醒");
+            return;
+        }
+        try {
+            EtNotify.ensureDigestChannel(getApplicationContext());
+            EtNotify.showDigest(getApplicationContext(), 2_000_200_001, "eToe 测试提醒", "如果你看到这条通知，说明提醒通道正常。");
+            toast("已发送测试提醒");
+        } catch (Exception e) {
+            toast("发送失败：" + EtNative.messageOf(e));
+        }
+    }
+
+    private void showSyncSettings() {
+        LinearLayout box = sheetColumn();
+        box.addView(sheetHeader("同步与设备"));
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        box.addView(body);
+
+        settingsSectionTitle(body, "本机提醒");
+        body.addView(settingRow("本机弹提醒", "关闭后本机不弹任务提醒与汇总，其他设备不受影响", toggleChip(EtStore.remindEnabled(this), on -> {
+            EtStore.saveRemindEnabled(getApplicationContext(), on);
+            toast(on ? "本机提醒已开启" : "本机提醒已关闭");
+        })));
+
+        boolean notifyOk = Build.VERSION.SDK_INT < 33 || ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED;
+        TextView notifyChip = chipButton(notifyOk ? "已授权" : "去允许", notifyOk);
+        notifyChip.setOnClickListener(v -> {
+            boolean granted = Build.VERSION.SDK_INT < 33 || ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                == PackageManager.PERMISSION_GRANTED;
+            if (!granted) {
+                requestNotificationPermission();
+                return;
+            }
+            notifyChip.setText("已授权");
+            notifyChip.setTextColor(EtNative.ACCENT);
+            notifyChip.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            notifyChip.setBackgroundResource(R.drawable.native_chip_on);
+            toast("通知权限已开启");
+        });
+        body.addView(settingRow("通知权限", "到点提醒与汇总通知依赖此权限", notifyChip));
+
+        if (Build.VERSION.SDK_INT >= 31) {
+            android.app.AlarmManager am = (android.app.AlarmManager) getSystemService(ALARM_SERVICE);
+            boolean exactOk = am == null || am.canScheduleExactAlarms();
+            TextView exactChip = chipButton(exactOk ? "已授权" : "去开启", exactOk);
+            exactChip.setOnClickListener(v -> {
+                android.app.AlarmManager nowAm = (android.app.AlarmManager) getSystemService(ALARM_SERVICE);
+                if (nowAm == null || nowAm.canScheduleExactAlarms()) {
+                    exactChip.setText("已授权");
+                    exactChip.setTextColor(EtNative.ACCENT);
+                    exactChip.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+                    exactChip.setBackgroundResource(R.drawable.native_chip_on);
+                    toast("精确闹钟已允许");
+                    return;
+                }
+                try {
+                    startActivity(new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:" + getPackageName())));
+                } catch (Exception e) {
+                    toast("请在系统设置中允许精确闹钟");
+                }
+            });
+            body.addView(settingRow("精确闹钟", "允许 eToe 准时响铃，避免提醒被系统延迟", exactChip));
+        }
+
+        LinearLayout quickRow = new LinearLayout(this);
+        quickRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams qlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        qlp.setMargins(0, EtNative.dp(this, 4), 0, EtNative.dp(this, 6));
+        quickRow.setLayoutParams(qlp);
+        TextView testBtn = pillButton("发送测试提醒", false);
+        testBtn.setOnClickListener(v -> sendTestReminder());
+        quickRow.addView(testBtn);
+        TextView syncBtn = pillButton("立即同步", true);
+        LinearLayout.LayoutParams sblp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        sblp.setMargins(EtNative.dp(this, 8), 0, 0, 0);
+        syncBtn.setLayoutParams(sblp);
+        syncBtn.setOnClickListener(v -> {
+            toast("正在同步…");
+            refreshFromServer(true);
+        });
+        quickRow.addView(syncBtn);
+        body.addView(quickRow);
+
+        settingsSectionTitle(body, "已登录设备");
+        TextView deviceHint = EtNative.text(this, "可以设为主设备，或移除不再使用的设备。", 11.5f, EtNative.MUTED, false);
+        body.addView(deviceHint);
+        LinearLayout devicesBody = new LinearLayout(this);
+        devicesBody.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams dblp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dblp.setMargins(0, EtNative.dp(this, 6), 0, 0);
+        devicesBody.setLayoutParams(dblp);
+        body.addView(devicesBody);
+        loadSyncDevices(devicesBody);
+
+        TextView close = pillButton("关闭", false);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        clp.setMargins(0, EtNative.dp(this, 12), 0, 0);
+        close.setLayoutParams(clp);
+        box.addView(close);
+        final Dialog[] holder = new Dialog[1];
+        holder[0] = showSheet(box, 0.92f);
+        close.setOnClickListener(v -> {
+            if (holder[0] != null) holder[0].dismiss();
+        });
+    }
+
+    private void loadSyncDevices(LinearLayout body) {
+        body.removeAllViews();
+        TextView loading = EtNative.text(this, "读取设备中…", 12.5f, EtNative.MUTED, false);
+        loading.setPadding(0, EtNative.dp(this, 10), 0, EtNative.dp(this, 10));
+        body.addView(loading);
+        new Thread(() -> {
+            try {
+                String raw = EtApi.get(getApplicationContext(), "/devices");
+                final JSONArray devices = new JSONArray(raw);
+                runOnUiThread(() -> {
+                    if (destroyed) return;
+                    renderSyncDevices(body, devices);
+                });
+            } catch (Exception e) {
+                Log.w("EtNativeSync", "load devices failed", e);
+                final String msg = EtNative.messageOf(e);
+                runOnUiThread(() -> {
+                    if (destroyed) return;
+                    body.removeAllViews();
+                    TextView err = EtNative.text(this, "设备加载失败：" + msg, 12.5f, EtNative.DANGER, false);
+                    body.addView(err);
+                    TextView retry = chipButton("重试", false);
+                    LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    rlp.setMargins(0, EtNative.dp(this, 8), 0, 0);
+                    retry.setLayoutParams(rlp);
+                    retry.setOnClickListener(v -> loadSyncDevices(body));
+                    body.addView(retry);
+                });
+            }
+        }, "etoe-native-devices").start();
+    }
+
+    private void renderSyncDevices(LinearLayout body, JSONArray devices) {
+        body.removeAllViews();
+        if (devices.length() == 0) {
+            TextView empty = EtNative.text(this, "还没有已登录的设备。", 12.5f, EtNative.MUTED, false);
+            body.addView(empty);
+            return;
+        }
+        final long myDeviceId = EtStore.deviceId(this);
+        for (int i = 0; i < devices.length(); i++) {
+            final JSONObject d = devices.optJSONObject(i);
+            if (d == null) continue;
+            final long id = d.optLong("id", 0);
+            boolean primary = d.optBoolean("isPrimary", false);
+            boolean isMine = myDeviceId > 0 && id == myDeviceId;
+            String name = EtNative.str(d, "name", "设备");
+            String platform = "windows".equals(EtNative.str(d, "platform", "")) ? "Windows" : "Android";
+            String lastSeenIso = EtNative.str(d, "lastSeenAt", "");
+            String lastSeen = lastSeenIso.isEmpty() ? "尚未同步" : "最近活动 " + EtNative.isoToLocalTime(lastSeenIso, "M月d日 HH:mm");
+
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setBackgroundResource(R.drawable.native_card);
+            card.setPadding(EtNative.dp(this, 12), EtNative.dp(this, 10), EtNative.dp(this, 12), EtNative.dp(this, 10));
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            clp.setMargins(0, 0, 0, EtNative.dp(this, 7));
+            card.setLayoutParams(clp);
+
+            LinearLayout top = new LinearLayout(this);
+            top.setOrientation(LinearLayout.HORIZONTAL);
+            top.setGravity(Gravity.CENTER_VERTICAL);
+            TextView nameView = EtNative.text(this, name, 13.5f, EtNative.INK, true);
+            nameView.setSingleLine(true);
+            nameView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            nameView.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            top.addView(nameView);
+            if (isMine) {
+                TextView mine = statusBadge("本机", true);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                lp.setMargins(EtNative.dp(this, 5), 0, 0, 0);
+                mine.setLayoutParams(lp);
+                top.addView(mine);
+            }
+            if (primary) {
+                TextView pri = statusBadge("主设备", true);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                lp.setMargins(EtNative.dp(this, 5), 0, 0, 0);
+                pri.setLayoutParams(lp);
+                top.addView(pri);
+            }
+            card.addView(top);
+            String meta = platform + (EtNative.str(d, "appVersion", "").isEmpty() ? "" : " · v" + EtNative.str(d, "appVersion", "")) + " · " + lastSeen;
+            TextView metaView = EtNative.text(this, meta, 11.5f, EtNative.MUTED, false);
+            metaView.setPadding(0, EtNative.dp(this, 4), 0, EtNative.dp(this, 6));
+            card.addView(metaView);
+
+            LinearLayout actions = new LinearLayout(this);
+            actions.setOrientation(LinearLayout.HORIZONTAL);
+            if (!primary) {
+                TextView setPrimary = miniAction("设为主设备");
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                setPrimary.setLayoutParams(lp);
+                setPrimary.setOnClickListener(v -> setPrimaryDevice(id, body));
+                actions.addView(setPrimary);
+            }
+            TextView remove = miniAction("移除");
+            remove.setTextColor(EtNative.DANGER);
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            if (actions.getChildCount() > 0) rlp.setMargins(EtNative.dp(this, 5), 0, 0, 0);
+            remove.setLayoutParams(rlp);
+            remove.setOnClickListener(v -> confirmRemoveDevice(id, name, isMine, body));
+            actions.addView(remove);
+            card.addView(actions);
+            body.addView(card);
+        }
+    }
+
+    private void setPrimaryDevice(long id, LinearLayout body) {
+        new Thread(() -> {
+            try {
+                EtApi.post(getApplicationContext(), "/devices/" + id + "/primary", "{}");
+                runOnUiThread(() -> {
+                    if (destroyed) return;
+                    toast("已设为主设备");
+                    loadSyncDevices(body);
+                    refreshAfterRemote();
+                });
+            } catch (Exception e) {
+                Log.w("EtNativeSync", "set primary device failed", e);
+                final String msg = EtNative.messageOf(e);
+                runOnUiThread(() -> {
+                    if (!destroyed) toast("设置失败：" + msg);
+                });
+            }
+        }, "etoe-native-device-primary").start();
+    }
+
+    private void confirmRemoveDevice(long id, String name, boolean isMine, LinearLayout body) {
+        String message = isMine
+            ? "「" + name + "」是当前设备。移除后会立即退出登录，需要重新输入账号密码。"
+            : "移除「" + name + "」后，该设备需要重新登录。";
+        new AlertDialog.Builder(this)
+            .setTitle("移除设备")
+            .setMessage(message)
+            .setNegativeButton("取消", null)
+            .setPositiveButton("移除", (dlg, w) -> new Thread(() -> {
+                try {
+                    EtApi.delete(getApplicationContext(), "/devices/" + id);
+                    runOnUiThread(() -> {
+                        if (destroyed) return;
+                        if (isMine) {
+                            if (isFinishing()) return;
+                            toast("当前设备已移除，请重新登录");
+                            logout();
+                        } else {
+                            toast("已移除「" + name + "」");
+                            loadSyncDevices(body);
+                            refreshAfterRemote();
+                        }
+                    });
+                } catch (Exception e) {
+                    Log.w("EtNativeSync", "remove device failed", e);
+                    final String msg = EtNative.messageOf(e);
+                    runOnUiThread(() -> {
+                        if (!destroyed) toast("移除失败：" + msg);
+                    });
+                }
+            }, "etoe-native-device-remove").start())
+            .show();
+    }
+
+    // ---------------- 原生回收站 ----------------
+
+    private String trashKindLabel(String kind) {
+        if ("task".equals(kind)) return "任务";
+        if ("project".equals(kind)) return "项目";
+        if ("goal".equals(kind)) return "目标";
+        if ("block".equals(kind)) return "时间块";
+        if ("inbox".equals(kind)) return "速记";
+        return "内容";
+    }
+
+    private String trashItemTitle(String kind, JSONObject item) {
+        if ("task".equals(kind)) return EtNative.str(item, "title", "未命名任务");
+        if ("project".equals(kind)) return EtNative.str(item, "name", "未命名项目");
+        if ("goal".equals(kind)) {
+            String title = EtNative.str(item, "title", "未命名目标");
+            return title + "（" + formatGoalNumber(item.optDouble("currentValue", 0)) + "/" + formatGoalNumber(item.optDouble("targetValue", 0)) + "）";
+        }
+        if ("block".equals(kind)) {
+            String title = EtNative.str(item, "title", "时间块");
+            String when = EtNative.str(item, "date", "") + " " + EtNative.str(item, "startTime", "") + "–" + EtNative.str(item, "endTime", "");
+            return title + " · " + when;
+        }
+        if ("inbox".equals(kind)) {
+            String content = EtNative.str(item, "content", "速记").replaceAll("\\s+", " ").trim();
+            return content.length() > 60 ? content.substring(0, 60) + "…" : content;
+        }
+        return "内容";
+    }
+
+    private void showTrash() {
+        LinearLayout box = sheetColumn();
+        box.addView(sheetHeader("回收站"));
+        TextView desc = EtNative.text(this, "删除的任务、项目、目标、时间块与速记会先放在这里，可恢复或彻底删除。", 12, EtNative.MUTED, false);
+        desc.setLineSpacing(EtNative.dp(this, 2), 1f);
+        desc.setPadding(0, 0, 0, EtNative.dp(this, 8));
+        box.addView(desc);
+
+        final int[] currentTotal = { 0 };
+        final Dialog[] holder = new Dialog[1];
+        final TextView clearBtn = pillButton("清空回收站", false);
+        clearBtn.setTextColor(EtNative.DANGER);
+        LinearLayout topRow = new LinearLayout(this);
+        topRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams trlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        trlp.setMargins(0, 0, 0, EtNative.dp(this, 8));
+        topRow.setLayoutParams(trlp);
+        topRow.addView(clearBtn);
+        TextView refreshBtn = pillButton("刷新", true);
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        rlp.setMargins(EtNative.dp(this, 8), 0, 0, 0);
+        refreshBtn.setLayoutParams(rlp);
+        topRow.addView(refreshBtn);
+        box.addView(topRow);
+        clearBtn.setOnClickListener(v -> {
+            if (currentTotal[0] <= 0) return;
+            showTypedConfirmSheet(
+                "清空回收站",
+                "此操作会彻底删除回收站里的所有任务、项目、目标、时间块与速记，且无法恢复。",
+                "清空回收站",
+                "彻底清空",
+                () -> emptyTrash(holder, currentTotal)
+            );
+        });
+
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        box.addView(body);
+        TextView close = pillButton("关闭", false);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        clp.setMargins(0, EtNative.dp(this, 10), 0, 0);
+        close.setLayoutParams(clp);
+        box.addView(close);
+
+        holder[0] = showSheet(box, 0.92f);
+        close.setOnClickListener(v -> {
+            if (holder[0] != null) holder[0].dismiss();
+        });
+        refreshBtn.setOnClickListener(v -> loadTrashList(body, clearBtn, currentTotal));
+        loadTrashList(body, clearBtn, currentTotal);
+    }
+
+    private void loadTrashList(LinearLayout body, TextView clearBtn, int[] currentTotal) {
+        body.removeAllViews();
+        TextView loading = EtNative.text(this, "加载中…", 13, EtNative.MUTED, false);
+        loading.setGravity(Gravity.CENTER);
+        loading.setPadding(0, EtNative.dp(this, 20), 0, EtNative.dp(this, 20));
+        body.addView(loading);
+        new Thread(() -> {
+            try {
+                JSONObject root = new JSONObject(EtApi.get(getApplicationContext(), "/trash"));
+                final JSONObject items = root.optJSONObject("items");
+                final JSONObject counts = root.optJSONObject("counts");
+                final int total = counts == null ? 0 : counts.optInt("total", 0);
+                runOnUiThread(() -> {
+                    if (destroyed) return;
+                    currentTotal[0] = total;
+                    clearBtn.setEnabled(total > 0);
+                    clearBtn.setAlpha(total > 0 ? 1f : 0.4f);
+                    renderTrashList(body, items, counts, clearBtn, currentTotal);
+                });
+            } catch (Exception e) {
+                Log.w("EtNativeSync", "load trash failed", e);
+                final String msg = EtNative.messageOf(e);
+                runOnUiThread(() -> {
+                    if (destroyed) return;
+                    body.removeAllViews();
+                    TextView err = EtNative.text(this, "加载失败：" + msg, 13, EtNative.DANGER, false);
+                    err.setGravity(Gravity.CENTER);
+                    err.setPadding(0, EtNative.dp(this, 18), 0, EtNative.dp(this, 10));
+                    body.addView(err);
+                    TextView retry = pillButton("重试", false);
+                    LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    retry.setLayoutParams(rlp);
+                    retry.setOnClickListener(v -> loadTrashList(body, clearBtn, currentTotal));
+                    body.addView(retry);
+                });
+            }
+        }, "etoe-native-trash").start();
+    }
+
+    private void renderTrashList(LinearLayout body, JSONObject items, JSONObject counts, TextView clearBtn, int[] currentTotal) {
+        body.removeAllViews();
+        if (items == null) items = new JSONObject();
+        int total = counts == null ? 0 : counts.optInt("total", 0);
+        if (total == 0) {
+            TextView empty = EtNative.text(this, "回收站是空的。", 13, EtNative.MUTED, false);
+            empty.setGravity(Gravity.CENTER);
+            empty.setBackgroundResource(R.drawable.native_card);
+            empty.setPadding(EtNative.dp(this, 16), EtNative.dp(this, 24), EtNative.dp(this, 16), EtNative.dp(this, 24));
+            body.addView(empty);
+            return;
+        }
+        String[] kinds = { "task", "project", "goal", "block", "inbox" };
+        String[] keys = { "tasks", "projects", "goals", "blocks", "inbox" };
+        for (int k = 0; k < kinds.length; k++) {
+            JSONArray arr = items.optJSONArray(keys[k]);
+            if (arr == null || arr.length() == 0) continue;
+            addSectionHeader(body, trashKindLabel(kinds[k]), arr.length(), EtNative.MUTED);
+            for (int i = 0; i < arr.length(); i++) {
+                final JSONObject item = arr.optJSONObject(i);
+                if (item == null) continue;
+                final String kind = kinds[k];
+                final long id = item.optLong("id", 0);
+                if (id <= 0) continue;
+                String title = trashItemTitle(kind, item);
+                String when = EtNative.isoToLocalTime(EtNative.str(item, "deletedAt", ""), "M月d日 HH:mm");
+                LinearLayout card = new LinearLayout(this);
+                card.setOrientation(LinearLayout.VERTICAL);
+                card.setBackgroundResource(R.drawable.native_card);
+                card.setPadding(EtNative.dp(this, 13), EtNative.dp(this, 10), EtNative.dp(this, 13), EtNative.dp(this, 10));
+                LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                clp.setMargins(0, 0, 0, EtNative.dp(this, 7));
+                card.setLayoutParams(clp);
+                TextView titleView = EtNative.text(this, title, 13.5f, EtNative.INK, false);
+                titleView.setMaxLines(2);
+                titleView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                card.addView(titleView);
+                TextView meta = EtNative.text(this, trashKindLabel(kind) + (when.isEmpty() ? "" : " · 删除于 " + when), 11.5f, EtNative.MUTED, false);
+                meta.setPadding(0, EtNative.dp(this, 4), 0, EtNative.dp(this, 7));
+                card.addView(meta);
+                LinearLayout actions = new LinearLayout(this);
+                actions.setOrientation(LinearLayout.HORIZONTAL);
+                TextView restore = miniAction("恢复");
+                restore.setTextColor(EtNative.ACCENT);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                restore.setLayoutParams(lp);
+                restore.setOnClickListener(v -> restoreTrashItem(kind, id, body, clearBtn, currentTotal));
+                actions.addView(restore);
+                TextView del = miniAction("彻底删除");
+                del.setTextColor(EtNative.DANGER);
+                LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                dlp.setMargins(EtNative.dp(this, 5), 0, 0, 0);
+                del.setLayoutParams(dlp);
+                del.setOnClickListener(v -> confirmDeleteTrashItem(kind, id, title, body, clearBtn, currentTotal));
+                actions.addView(del);
+                card.addView(actions);
+                body.addView(card);
+            }
+        }
+    }
+
+    private void restoreTrashItem(String kind, long id, LinearLayout body, TextView clearBtn, int[] currentTotal) {
+        new Thread(() -> {
+            try {
+                EtApi.post(getApplicationContext(), "/trash/" + kind + "/" + id + "/restore", "{}");
+                runOnUiThread(() -> {
+                    if (destroyed) return;
+                    toast("已恢复");
+                    loadTrashList(body, clearBtn, currentTotal);
+                    refreshAfterRemote();
+                });
+            } catch (Exception e) {
+                Log.w("EtNativeSync", "restore trash item failed", e);
+                final String msg = EtNative.messageOf(e);
+                runOnUiThread(() -> {
+                    if (!destroyed) toast("恢复失败：" + msg);
+                });
+            }
+        }, "etoe-native-trash-restore").start();
+    }
+
+    private void confirmDeleteTrashItem(String kind, long id, String title, LinearLayout body, TextView clearBtn, int[] currentTotal) {
+        new AlertDialog.Builder(this)
+            .setTitle("彻底删除")
+            .setMessage("彻底删除「" + title + "」？删除后无法恢复。")
+            .setNegativeButton("取消", null)
+            .setPositiveButton("彻底删除", (dlg, w) -> new Thread(() -> {
+                try {
+                    EtApi.delete(getApplicationContext(), "/trash/" + kind + "/" + id);
+                    runOnUiThread(() -> {
+                        if (destroyed) return;
+                        toast("已彻底删除");
+                        loadTrashList(body, clearBtn, currentTotal);
+                        refreshAfterRemote();
+                    });
+                } catch (Exception e) {
+                    Log.w("EtNativeSync", "delete trash item failed", e);
+                    final String msg = EtNative.messageOf(e);
+                    runOnUiThread(() -> {
+                        if (!destroyed) toast("删除失败：" + msg);
+                    });
+                }
+            }, "etoe-native-trash-delete").start())
+            .show();
+    }
+
+    private void emptyTrash(Dialog[] trashHolder, int[] currentTotal) {
+        currentTotal[0] = 0;
+        new Thread(() -> {
+            try {
+                JSONObject payload = new JSONObject();
+                payload.put("confirm", "清空回收站");
+                String raw = EtApi.postForString(getApplicationContext(), "/trash/empty", payload.toString());
+                JSONObject result = new JSONObject(raw);
+                JSONObject removed = result.optJSONObject("removed");
+                final int tasks = removed == null ? 0 : removed.optInt("tasks", 0);
+                runOnUiThread(() -> {
+                    if (destroyed) return;
+                    toast("已清空回收站" + (tasks > 0 ? "，删除 " + tasks + " 个任务" : ""));
+                    if (trashHolder[0] != null) trashHolder[0].dismiss();
+                    showTrash();
+                    refreshAfterRemote();
+                });
+            } catch (Exception e) {
+                Log.w("EtNativeSync", "empty trash failed", e);
+                final String msg = EtNative.messageOf(e);
+                runOnUiThread(() -> {
+                    if (!destroyed) toast("清空失败：" + msg);
+                });
+            }
+        }, "etoe-native-trash-empty").start();
+    }
+
+    private void showTypedConfirmSheet(String title, String message, String expected, String confirmLabel, Runnable onConfirm) {
+        LinearLayout box = sheetColumn();
+        box.addView(sheetHeader(title));
+        TextView desc = EtNative.text(this, message, 12.5f, EtNative.MUTED, false);
+        desc.setLineSpacing(EtNative.dp(this, 2), 1f);
+        box.addView(desc);
+        box.addView(fieldLabel("请输入「" + expected + "」确认"));
+        final EditText input = inputField(expected, "");
+        input.setSingleLine(true);
+        box.addView(input);
+        TextView error = EtNative.text(this, "", 12.5f, EtNative.DANGER, false);
+        error.setPadding(0, EtNative.dp(this, 6), 0, 0);
+        error.setVisibility(View.GONE);
+        box.addView(error);
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        alp.setMargins(0, EtNative.dp(this, 12), 0, 0);
+        actions.setLayoutParams(alp);
+        TextView cancel = pillButton("取消", false);
+        actions.addView(cancel);
+        TextView confirm = pillButton(confirmLabel, true);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        clp.setMargins(EtNative.dp(this, 8), 0, 0, 0);
+        confirm.setLayoutParams(clp);
+        actions.addView(confirm);
+        box.addView(actions);
+        final Dialog[] holder = new Dialog[1];
+        holder[0] = showSheet(box, 0.72f);
+        cancel.setOnClickListener(v -> {
+            if (holder[0] != null) holder[0].dismiss();
+        });
+        confirm.setOnClickListener(v -> {
+            String typed = input.getText().toString().trim();
+            if (!typed.equals(expected)) {
+                error.setText("输入不匹配，请重新输入");
+                error.setVisibility(View.VISIBLE);
+                return;
+            }
+            hideKeyboard();
+            if (holder[0] != null) holder[0].dismiss();
+            onConfirm.run();
+        });
+    }
+
+    // ---------------- 原生账号与安全 ----------------
+
+    private void showAccountSettings() {
+        JSONObject user = boot.optJSONObject("user");
+        String username = user == null ? EtStore.username(this) : EtNative.str(user, "username", EtStore.username(this));
+        String timezone = user == null ? "Asia/Shanghai" : EtNative.str(user, "timezone", "Asia/Shanghai");
+        String role = user == null ? "member" : EtNative.str(user, "role", "member");
+        boolean totpEnabled = user != null && user.optBoolean("totpEnabled", false);
+
+        LinearLayout box = sheetColumn();
+        box.addView(sheetHeader("账号与安全"));
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackgroundResource(R.drawable.native_card_soft);
+        card.setPadding(EtNative.dp(this, 14), EtNative.dp(this, 12), EtNative.dp(this, 14), EtNative.dp(this, 12));
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        clp.setMargins(0, 0, 0, EtNative.dp(this, 10));
+        card.setLayoutParams(clp);
+        card.addView(EtNative.text(this, username.isEmpty() ? "已登录" : username, 17, EtNative.INK, true));
+        card.addView(EtNative.text(this, timezone + (("admin".equals(role)) ? " · 管理员" : " · 成员"), 12, EtNative.MUTED, false));
+        box.addView(card);
+
+        final Dialog[] holder = new Dialog[1];
+        addMoreItem(box, "修改用户名", "用户名就是登录名，修改后下次用新名字登录", false, v -> {
+            if (holder[0] != null) holder[0].dismiss();
+            showUsernameDialog();
+        });
+        addMoreItem(box, "修改密码", "修改后其他设备与 API 令牌需要重新登录", false, v -> {
+            if (holder[0] != null) holder[0].dismiss();
+            showPasswordDialog();
+        });
+        addMoreItem(box, "两步验证", totpEnabled ? "已开启 · 登录时需要 6 位动态码" : "未开启 · 建议开启保护账号", false, v -> {
+            if (holder[0] != null) holder[0].dismiss();
+            showTotpSettings();
+        });
+
+        TextView close = pillButton("关闭", false);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(0, EtNative.dp(this, 12), 0, 0);
+        close.setLayoutParams(lp);
+        box.addView(close);
+        holder[0] = showSheet(box, 0.72f);
+        close.setOnClickListener(v -> {
+            if (holder[0] != null) holder[0].dismiss();
+        });
+    }
+
+    private void showUsernameDialog() {
+        JSONObject user = boot.optJSONObject("user");
+        String current = user == null ? EtStore.username(this) : EtNative.str(user, "username", EtStore.username(this));
+        LinearLayout box = sheetColumn();
+        box.addView(sheetHeader("修改用户名"));
+        TextView desc = EtNative.text(this, "用户名用于登录，当前为「" + current + "」。", 12, EtNative.MUTED, false);
+        box.addView(desc);
+        box.addView(fieldLabel("新用户名"));
+        final EditText nameInput = inputField("3–32 个字符", current);
+        nameInput.setSingleLine(true);
+        box.addView(nameInput);
+        box.addView(fieldLabel("当前密码"));
+        final EditText passwordInput = inputField("用于确认身份", "");
+        passwordInput.setSingleLine(true);
+        passwordInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        box.addView(passwordInput);
+        TextView error = EtNative.text(this, "", 12.5f, EtNative.DANGER, false);
+        error.setPadding(0, EtNative.dp(this, 6), 0, 0);
+        error.setVisibility(View.GONE);
+        box.addView(error);
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        alp.setMargins(0, EtNative.dp(this, 12), 0, 0);
+        actions.setLayoutParams(alp);
+        TextView cancel = pillButton("取消", false);
+        actions.addView(cancel);
+        final TextView save = pillButton("保存", true);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        slp.setMargins(EtNative.dp(this, 8), 0, 0, 0);
+        save.setLayoutParams(slp);
+        actions.addView(save);
+        box.addView(actions);
+        final Dialog[] holder = new Dialog[1];
+        holder[0] = showSheet(box, 0.78f);
+        cancel.setOnClickListener(v -> {
+            if (holder[0] != null) holder[0].dismiss();
+        });
+        final boolean[] busy = { false };
+        save.setOnClickListener(v -> {
+            if (busy[0]) return;
+            String username = nameInput.getText().toString().trim();
+            String password = passwordInput.getText().toString();
+            if (username.length() < 3 || username.length() > 32) {
+                error.setText("用户名需要在 3–32 个字符之间");
+                error.setVisibility(View.VISIBLE);
+                return;
+            }
+            if (password.isEmpty()) {
+                error.setText("请输入当前密码");
+                error.setVisibility(View.VISIBLE);
+                return;
+            }
+            busy[0] = true;
+            save.setText("保存中…");
+            error.setVisibility(View.GONE);
+            hideKeyboard();
+            new Thread(() -> {
+                try {
+                    JSONObject payload = new JSONObject();
+                    payload.put("username", username);
+                    payload.put("password", password);
+                    JSONObject result = new JSONObject(EtApi.postForString(getApplicationContext(), "/auth/username", payload.toString()));
+                    final String newName = EtNative.str(result, "username", username);
+                    runOnUiThread(() -> {
+                        if (destroyed) return;
+                        try {
+                            JSONObject bootUser = boot.optJSONObject("user");
+                            if (bootUser == null) {
+                                bootUser = new JSONObject();
+                                boot.put("user", bootUser);
+                            }
+                            bootUser.put("username", newName);
+                        } catch (Exception ignored) {}
+                        EtStore.saveUsername(getApplicationContext(), newName);
+                        saveLocalCache();
+                        if (holder[0] != null) holder[0].dismiss();
+                        toast("用户名已修改为「" + newName + "」");
+                        refreshAfterRemote();
+                    });
+                } catch (Exception e) {
+                    Log.w("EtNativeSync", "change username failed", e);
+                    final String msg = EtNative.messageOf(e);
+                    runOnUiThread(() -> {
+                        if (destroyed) return;
+                        busy[0] = false;
+                        save.setText("保存");
+                        error.setText(msg);
+                        error.setVisibility(View.VISIBLE);
+                    });
+                }
+            }, "etoe-native-username").start();
+        });
+    }
+
+    private void showPasswordDialog() {
+        LinearLayout box = sheetColumn();
+        box.addView(sheetHeader("修改密码"));
+        TextView desc = EtNative.text(this, "修改密码后，其他设备与 API 令牌会立即退出登录；当前设备保持登录。", 12, EtNative.MUTED, false);
+        desc.setLineSpacing(EtNative.dp(this, 2), 1f);
+        box.addView(desc);
+        box.addView(fieldLabel("当前密码"));
+        final EditText currentInput = inputField("当前密码", "");
+        currentInput.setSingleLine(true);
+        currentInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        box.addView(currentInput);
+        box.addView(fieldLabel("新密码"));
+        final EditText nextInput = inputField("至少 8 位", "");
+        nextInput.setSingleLine(true);
+        nextInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        box.addView(nextInput);
+        box.addView(fieldLabel("确认新密码"));
+        final EditText confirmInput = inputField("再输入一次新密码", "");
+        confirmInput.setSingleLine(true);
+        confirmInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        box.addView(confirmInput);
+        TextView error = EtNative.text(this, "", 12.5f, EtNative.DANGER, false);
+        error.setPadding(0, EtNative.dp(this, 6), 0, 0);
+        error.setVisibility(View.GONE);
+        box.addView(error);
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        alp.setMargins(0, EtNative.dp(this, 12), 0, 0);
+        actions.setLayoutParams(alp);
+        TextView cancel = pillButton("取消", false);
+        actions.addView(cancel);
+        final TextView save = pillButton("修改密码", true);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        slp.setMargins(EtNative.dp(this, 8), 0, 0, 0);
+        save.setLayoutParams(slp);
+        actions.addView(save);
+        box.addView(actions);
+        final Dialog[] holder = new Dialog[1];
+        holder[0] = showSheet(box, 0.86f);
+        cancel.setOnClickListener(v -> {
+            if (holder[0] != null) holder[0].dismiss();
+        });
+        final boolean[] busy = { false };
+        save.setOnClickListener(v -> {
+            if (busy[0]) return;
+            String current = currentInput.getText().toString();
+            String next = nextInput.getText().toString();
+            String confirm = confirmInput.getText().toString();
+            if (current.isEmpty()) {
+                error.setText("请输入当前密码");
+                error.setVisibility(View.VISIBLE);
+                return;
+            }
+            if (next.length() < 8 || next.length() > 128) {
+                error.setText("新密码需要在 8–128 个字符之间");
+                error.setVisibility(View.VISIBLE);
+                return;
+            }
+            if (!next.equals(confirm)) {
+                error.setText("两次输入的新密码不一致");
+                error.setVisibility(View.VISIBLE);
+                return;
+            }
+            busy[0] = true;
+            save.setText("修改中…");
+            error.setVisibility(View.GONE);
+            hideKeyboard();
+            new Thread(() -> {
+                try {
+                    JSONObject payload = new JSONObject();
+                    payload.put("current", current);
+                    payload.put("next", next);
+                    EtApi.post(getApplicationContext(), "/auth/password", payload.toString());
+                    runOnUiThread(() -> {
+                        if (destroyed) return;
+                        if (holder[0] != null) holder[0].dismiss();
+                        toast("密码已修改，其他设备需要重新登录");
+                        refreshAfterRemote();
+                    });
+                } catch (Exception e) {
+                    Log.w("EtNativeSync", "change password failed", e);
+                    final String msg = EtNative.messageOf(e);
+                    runOnUiThread(() -> {
+                        if (destroyed) return;
+                        busy[0] = false;
+                        save.setText("修改密码");
+                        error.setText(msg);
+                        error.setVisibility(View.VISIBLE);
+                    });
+                }
+            }, "etoe-native-password").start();
+        });
+    }
+
+    private void showTotpSettings() {
+        JSONObject user = boot.optJSONObject("user");
+        boolean enabled = user != null && user.optBoolean("totpEnabled", false);
+        LinearLayout box = sheetColumn();
+        box.addView(sheetHeader("两步验证"));
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        box.addView(body);
+        TextView close = pillButton("关闭", false);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        clp.setMargins(0, EtNative.dp(this, 12), 0, 0);
+        close.setLayoutParams(clp);
+        box.addView(close);
+        final Dialog[] holder = new Dialog[1];
+        holder[0] = showSheet(box, 0.9f);
+        close.setOnClickListener(v -> {
+            if (holder[0] != null) holder[0].dismiss();
+        });
+        if (enabled) renderTotpDisable(body, holder);
+        else renderTotpIntro(body, holder);
+    }
+
+    private void renderTotpIntro(LinearLayout body, Dialog[] holder) {
+        body.removeAllViews();
+        TextView desc = EtNative.text(this, "两步验证开启后，所有登录都需要额外输入身份验证器 App 中的 6 位动态码，能明显降低密码泄露的风险。", 12.5f, EtNative.MUTED, false);
+        desc.setLineSpacing(EtNative.dp(this, 2), 1f);
+        desc.setPadding(0, 0, 0, EtNative.dp(this, 12));
+        body.addView(desc);
+        final TextView start = pillButton("开始设置", true);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        start.setLayoutParams(lp);
+        body.addView(start);
+        start.setOnClickListener(v -> {
+            start.setEnabled(false);
+            start.setText("生成密钥中…");
+            new Thread(() -> {
+                try {
+                    JSONObject result = new JSONObject(EtApi.postForString(getApplicationContext(), "/auth/totp/setup", "{}"));
+                    final String secret = EtNative.str(result, "secret", "");
+                    final String uri = EtNative.str(result, "uri", "");
+                    runOnUiThread(() -> {
+                        if (destroyed) return;
+                        if (secret.isEmpty()) {
+                            start.setEnabled(true);
+                            start.setText("开始设置");
+                            toast("服务器没有返回密钥");
+                            return;
+                        }
+                        renderTotpSetup(body, holder, secret, uri);
+                    });
+                } catch (Exception e) {
+                    Log.w("EtNativeSync", "totp setup failed", e);
+                    final String msg = EtNative.messageOf(e);
+                    runOnUiThread(() -> {
+                        if (destroyed) return;
+                        start.setEnabled(true);
+                        start.setText("开始设置");
+                        toast("生成密钥失败：" + msg);
+                    });
+                }
+            }, "etoe-native-totp-setup").start();
+        });
+    }
+
+    private void renderTotpSetup(LinearLayout body, Dialog[] holder, String secret, String uri) {
+        body.removeAllViews();
+        TextView step = EtNative.text(this, "在身份验证器 App（如 Google Authenticator、Microsoft Authenticator、1Password 等）中添加账号：可手动输入下方密钥，或复制 otpauth 链接导入。", 12.5f, EtNative.MUTED, false);
+        step.setLineSpacing(EtNative.dp(this, 2), 1f);
+        body.addView(step);
+
+        TextView secretLabel = EtNative.text(this, "密钥", 12, EtNative.MUTED, false);
+        secretLabel.setPadding(0, EtNative.dp(this, 10), 0, EtNative.dp(this, 4));
+        body.addView(secretLabel);
+        TextView secretView = EtNative.text(this, secret, 16, EtNative.INK, true);
+        secretView.setTypeface(android.graphics.Typeface.MONOSPACE);
+        secretView.setTextIsSelectable(true);
+        secretView.setBackgroundResource(R.drawable.native_card_soft);
+        secretView.setPadding(EtNative.dp(this, 12), EtNative.dp(this, 12), EtNative.dp(this, 12), EtNative.dp(this, 12));
+        body.addView(secretView);
+
+        if (!uri.isEmpty()) {
+            TextView uriLabel = EtNative.text(this, "otpauth 链接", 12, EtNative.MUTED, false);
+            uriLabel.setPadding(0, EtNative.dp(this, 10), 0, EtNative.dp(this, 4));
+            body.addView(uriLabel);
+            TextView uriView = EtNative.text(this, uri, 10.5f, EtNative.MUTED, false);
+            uriView.setTypeface(android.graphics.Typeface.MONOSPACE);
+            uriView.setTextIsSelectable(true);
+            uriView.setBackgroundResource(R.drawable.native_card);
+            uriView.setPadding(EtNative.dp(this, 10), EtNative.dp(this, 9), EtNative.dp(this, 10), EtNative.dp(this, 9));
+            body.addView(uriView);
+        }
+
+        LinearLayout copyRow = new LinearLayout(this);
+        copyRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams crlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        crlp.setMargins(0, EtNative.dp(this, 8), 0, 0);
+        copyRow.setLayoutParams(crlp);
+        TextView copySecret = miniAction("复制密钥");
+        LinearLayout.LayoutParams c1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        copySecret.setLayoutParams(c1);
+        copySecret.setOnClickListener(v -> copyToClipboard("eToe 两步验证密钥", secret, "已复制密钥"));
+        copyRow.addView(copySecret);
+        if (!uri.isEmpty()) {
+            TextView copyUri = miniAction("复制链接");
+            LinearLayout.LayoutParams c2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            c2.setMargins(EtNative.dp(this, 6), 0, 0, 0);
+            copyUri.setLayoutParams(c2);
+            copyUri.setOnClickListener(v -> copyToClipboard("eToe 两步验证链接", uri, "已复制链接"));
+            copyRow.addView(copyUri);
+        }
+        body.addView(copyRow);
+
+        body.addView(fieldLabel("身份验证器中的 6 位验证码"));
+        final EditText codeInput = inputField("6 位数字", "");
+        codeInput.setSingleLine(true);
+        codeInput.setInputType(InputType.TYPE_CLASS_NUMBER);
+        codeInput.setFilters(new android.text.InputFilter[] { new android.text.InputFilter.LengthFilter(6) });
+        body.addView(codeInput);
+        TextView error = EtNative.text(this, "", 12.5f, EtNative.DANGER, false);
+        error.setPadding(0, EtNative.dp(this, 6), 0, 0);
+        error.setVisibility(View.GONE);
+        body.addView(error);
+
+        final TextView enable = pillButton("开启两步验证", true);
+        LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        elp.setMargins(0, EtNative.dp(this, 12), 0, 0);
+        enable.setLayoutParams(elp);
+        body.addView(enable);
+        final boolean[] busy = { false };
+        enable.setOnClickListener(v -> {
+            if (busy[0]) return;
+            String code = codeInput.getText().toString().trim();
+            if (!code.matches("\\d{6}")) {
+                error.setText("请输入 6 位数字验证码");
+                error.setVisibility(View.VISIBLE);
+                return;
+            }
+            busy[0] = true;
+            enable.setText("验证中…");
+            error.setVisibility(View.GONE);
+            hideKeyboard();
+            new Thread(() -> {
+                try {
+                    JSONObject payload = new JSONObject();
+                    payload.put("secret", secret);
+                    payload.put("code", code);
+                    JSONObject result = new JSONObject(EtApi.postForString(getApplicationContext(), "/auth/totp/enable", payload.toString()));
+                    JSONArray codes = result.optJSONArray("recoveryCodes");
+                    if (codes == null) codes = new JSONArray();
+                    final JSONArray finalCodes = codes;
+                    runOnUiThread(() -> {
+                        if (destroyed) return;
+                        try {
+                            JSONObject user = boot.optJSONObject("user");
+                            if (user == null) {
+                                user = new JSONObject();
+                                boot.put("user", user);
+                            }
+                            user.put("totpEnabled", true);
+                        } catch (Exception ignored) {}
+                        saveLocalCache();
+                        renderTotpRecovery(body, holder, finalCodes);
+                        refreshAfterRemote();
+                    });
+                } catch (Exception e) {
+                    Log.w("EtNativeSync", "totp enable failed", e);
+                    final String msg = EtNative.messageOf(e);
+                    runOnUiThread(() -> {
+                        if (destroyed) return;
+                        busy[0] = false;
+                        enable.setText("开启两步验证");
+                        error.setText(msg);
+                        error.setVisibility(View.VISIBLE);
+                    });
+                }
+            }, "etoe-native-totp-enable").start();
+        });
+    }
+
+    private void renderTotpRecovery(LinearLayout body, Dialog[] holder, JSONArray codes) {
+        body.removeAllViews();
+        TextView warn = EtNative.text(this, "请立即保存下面 10 个恢复码：它们只显示这一次，每个只能使用一次；手机丢失或无法打开身份验证器时，用恢复码代替 6 位动态码登录。", 13, EtNative.DANGER, true);
+        warn.setLineSpacing(EtNative.dp(this, 2), 1f);
+        body.addView(warn);
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < codes.length(); i++) {
+            if (i > 0) sb.append("\n");
+            sb.append(codes.optString(i, ""));
+        }
+        final String all = sb.toString();
+        TextView list = EtNative.text(this, all, 15, EtNative.INK, true);
+        list.setTypeface(android.graphics.Typeface.MONOSPACE);
+        list.setTextIsSelectable(true);
+        list.setBackgroundResource(R.drawable.native_card_soft);
+        list.setPadding(EtNative.dp(this, 14), EtNative.dp(this, 14), EtNative.dp(this, 14), EtNative.dp(this, 14));
+        list.setLineSpacing(EtNative.dp(this, 4), 1f);
+        LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        llp.setMargins(0, EtNative.dp(this, 10), 0, EtNative.dp(this, 10));
+        list.setLayoutParams(llp);
+        body.addView(list);
+        LinearLayout copyRow = new LinearLayout(this);
+        copyRow.setOrientation(LinearLayout.HORIZONTAL);
+        TextView copy = miniAction("复制全部恢复码");
+        LinearLayout.LayoutParams c1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        copy.setLayoutParams(c1);
+        copy.setOnClickListener(v -> copyToClipboard("eToe 恢复码", all, "已复制恢复码"));
+        copyRow.addView(copy);
+        TextView share = miniAction("分享备份");
+        LinearLayout.LayoutParams c2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        c2.setMargins(EtNative.dp(this, 6), 0, 0, 0);
+        share.setLayoutParams(c2);
+        share.setOnClickListener(v -> {
+            try {
+                Intent send = new Intent(Intent.ACTION_SEND);
+                send.setType("text/plain");
+                send.putExtra(Intent.EXTRA_SUBJECT, "eToe 两步验证恢复码");
+                send.putExtra(Intent.EXTRA_TEXT, all);
+                startActivity(Intent.createChooser(send, "保存恢复码"));
+            } catch (Exception e) {
+                toast("分享失败，请手动复制");
+            }
+        });
+        copyRow.addView(share);
+        body.addView(copyRow);
+        final TextView done = pillButton("我已保存，完成", true);
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dlp.setMargins(0, EtNative.dp(this, 12), 0, 0);
+        done.setLayoutParams(dlp);
+        done.setOnClickListener(v -> {
+            if (holder[0] != null) holder[0].dismiss();
+            toast("已开启两步验证");
+            refreshAfterRemote();
+        });
+        body.addView(done);
+    }
+
+    private void renderTotpDisable(LinearLayout body, Dialog[] holder) {
+        body.removeAllViews();
+        TextView desc = EtNative.text(this, "两步验证已开启。关闭需要输入当前密码和身份验证器中的 6 位动态码。若丢失验证器，可由管理员重置密码来兜底恢复。", 12.5f, EtNative.MUTED, false);
+        desc.setLineSpacing(EtNative.dp(this, 2), 1f);
+        body.addView(desc);
+        body.addView(fieldLabel("当前密码"));
+        final EditText passwordInput = inputField("当前密码", "");
+        passwordInput.setSingleLine(true);
+        passwordInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        body.addView(passwordInput);
+        body.addView(fieldLabel("6 位动态码"));
+        final EditText codeInput = inputField("6 位数字", "");
+        codeInput.setSingleLine(true);
+        codeInput.setInputType(InputType.TYPE_CLASS_NUMBER);
+        codeInput.setFilters(new android.text.InputFilter[] { new android.text.InputFilter.LengthFilter(6) });
+        body.addView(codeInput);
+        TextView error = EtNative.text(this, "", 12.5f, EtNative.DANGER, false);
+        error.setPadding(0, EtNative.dp(this, 6), 0, 0);
+        error.setVisibility(View.GONE);
+        body.addView(error);
+        final TextView disable = pillButton("关闭两步验证", false);
+        disable.setTextColor(EtNative.DANGER);
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dlp.setMargins(0, EtNative.dp(this, 12), 0, 0);
+        disable.setLayoutParams(dlp);
+        body.addView(disable);
+        final boolean[] busy = { false };
+        disable.setOnClickListener(v -> {
+            if (busy[0]) return;
+            String password = passwordInput.getText().toString();
+            String code = codeInput.getText().toString().trim();
+            if (password.isEmpty()) {
+                error.setText("请输入当前密码");
+                error.setVisibility(View.VISIBLE);
+                return;
+            }
+            if (!code.matches("\\d{6}")) {
+                error.setText("请输入 6 位数字验证码");
+                error.setVisibility(View.VISIBLE);
+                return;
+            }
+            busy[0] = true;
+            disable.setText("关闭中…");
+            error.setVisibility(View.GONE);
+            hideKeyboard();
+            new Thread(() -> {
+                try {
+                    JSONObject payload = new JSONObject();
+                    payload.put("password", password);
+                    payload.put("code", code);
+                    EtApi.post(getApplicationContext(), "/auth/totp/disable", payload.toString());
+                    runOnUiThread(() -> {
+                        if (destroyed) return;
+                        try {
+                            JSONObject user = boot.optJSONObject("user");
+                            if (user != null) user.put("totpEnabled", false);
+                        } catch (Exception ignored) {}
+                        saveLocalCache();
+                        if (holder[0] != null) holder[0].dismiss();
+                        toast("已关闭两步验证");
+                        refreshAfterRemote();
+                    });
+                } catch (Exception e) {
+                    Log.w("EtNativeSync", "totp disable failed", e);
+                    final String msg = EtNative.messageOf(e);
+                    runOnUiThread(() -> {
+                        if (destroyed) return;
+                        busy[0] = false;
+                        disable.setText("关闭两步验证");
+                        error.setText(msg);
+                        error.setVisibility(View.VISIBLE);
+                    });
+                }
+            }, "etoe-native-totp-disable").start();
+        });
+    }
+
+    private void copyToClipboard(String label, String text, String successToast) {
+        try {
+            android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            if (cm != null) {
+                cm.setPrimaryClip(android.content.ClipData.newPlainText(label, text));
+                toast(successToast);
+            }
+        } catch (Exception e) {
+            toast("复制失败，请手动选择文本复制");
+        }
+    }
+
+    // ---------------- 原生数据与备份 ----------------
+
+    private void showDataSettings() {
+        JSONObject user = boot.optJSONObject("user");
+        String username = user == null ? EtStore.username(this) : EtNative.str(user, "username", EtStore.username(this));
+        LinearLayout box = sheetColumn();
+        box.addView(sheetHeader("数据与备份"));
+
+        LinearLayout backupCard = new LinearLayout(this);
+        backupCard.setOrientation(LinearLayout.VERTICAL);
+        backupCard.setBackgroundResource(R.drawable.native_card_soft);
+        backupCard.setPadding(EtNative.dp(this, 14), EtNative.dp(this, 11), EtNative.dp(this, 14), EtNative.dp(this, 11));
+        LinearLayout.LayoutParams bclp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        bclp.setMargins(0, 0, 0, EtNative.dp(this, 10));
+        backupCard.setLayoutParams(bclp);
+        TextView backupTitle = EtNative.text(this, "自动备份", 13.5f, EtNative.INK, true);
+        backupCard.addView(backupTitle);
+        final TextView backupStatus = EtNative.text(this, "正在读取备份状态…", 12, EtNative.MUTED, false);
+        backupStatus.setPadding(0, EtNative.dp(this, 4), 0, 0);
+        backupCard.addView(backupStatus);
+        box.addView(backupCard);
+        loadBackupStatus(backupStatus);
+
+        final Dialog[] holder = new Dialog[1];
+        addMoreItem(box, "导出 JSON", "完整备份：任务、项目、实例、目标、专注、时间块、模板、规划与设置", false, v -> exportData("json"));
+        addMoreItem(box, "导出日历 .ics", "带重复规则的日程，可导入其他日历应用", false, v -> exportData("ics"));
+        addMoreItem(box, "导入恢复", "从导出的 JSON 合并或覆盖恢复数据", false, v -> pickImportFile());
+        addMoreItem(box, "清空全部任务与项目", "保留账号、提醒设置与设备；需输入用户名确认", true, v -> {
+            if (holder[0] != null) holder[0].dismiss();
+            showTypedConfirmSheet(
+                "清空全部任务与项目",
+                "会删除全部任务、实例、项目、模板、保存视图与每日规划，且无法恢复。建议先导出 JSON 备份。",
+                username,
+                "确认清空",
+                () -> clearAllTasks(username)
+            );
+        });
+
+        TextView close = pillButton("关闭", false);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        clp.setMargins(0, EtNative.dp(this, 12), 0, 0);
+        close.setLayoutParams(clp);
+        box.addView(close);
+        holder[0] = showSheet(box, 0.82f);
+        close.setOnClickListener(v -> {
+            if (holder[0] != null) holder[0].dismiss();
+        });
+    }
+
+    private void loadBackupStatus(TextView statusView) {
+        new Thread(() -> {
+            try {
+                JSONObject health = new JSONObject(EtApi.get(getApplicationContext(), "/health"));
+                JSONObject backup = health.optJSONObject("backup");
+                final String text;
+                final int color;
+                if (backup == null) {
+                    text = "服务器未返回备份信息";
+                    color = EtNative.MUTED;
+                } else {
+                    boolean ok = backup.optBoolean("ok", false);
+                    int count = backup.optInt("count", 0);
+                    String latestAt = backup.optString("latestAt", "");
+                    String when = EtNative.isoToLocalTime(latestAt, "M月d日 HH:mm");
+                    if (ok && count > 0) {
+                        text = "运行正常 · 共 " + count + " 份" + (when.isEmpty() ? "" : " · 最近 " + when);
+                        color = EtNative.ACCENT;
+                    } else {
+                        text = count > 0 ? "备份可能已过期 · 共 " + count + " 份" + (when.isEmpty() ? "" : " · 最近 " + when) : "暂无备份文件";
+                        color = EtNative.WARN;
+                    }
+                }
+                runOnUiThread(() -> {
+                    if (destroyed) return;
+                    statusView.setText(text);
+                    statusView.setTextColor(color);
+                });
+            } catch (Exception e) {
+                final String msg = EtNative.messageOf(e);
+                runOnUiThread(() -> {
+                    if (destroyed) return;
+                    statusView.setText("备份状态读取失败：" + msg);
+                    statusView.setTextColor(EtNative.MUTED);
+                });
+            }
+        }, "etoe-native-backup-status").start();
+    }
+
+    private void exportData(String type) {
+        final boolean ics = "ics".equals(type);
+        toast(ics ? "正在生成日历文件…" : "正在生成备份文件…");
+        new Thread(() -> {
+            try {
+                String raw = EtApi.get(getApplicationContext(), ics ? "/export.ics" : "/export.json");
+                final String content = raw;
+                runOnUiThread(() -> {
+                    if (destroyed) return;
+                    String fileName = (ics ? "etoe-" : "etoe-export-") + todayStamp() + (ics ? ".ics" : ".json");
+                    startExportFile(fileName, ics ? "text/calendar" : "application/json", content, ics ? REQ_EXPORT_ICS : REQ_EXPORT_JSON);
+                });
+            } catch (Exception e) {
+                Log.w("EtNativeSync", "export failed", e);
+                final String msg = EtNative.messageOf(e);
+                runOnUiThread(() -> {
+                    if (!destroyed) toast("导出失败：" + msg);
+                });
+            }
+        }, "etoe-native-export").start();
+    }
+
+    private void startExportFile(String fileName, String mime, String content, int requestCode) {
+        pendingExportContent = content;
+        pendingExportName = fileName;
+        try {
+            Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType(mime);
+            i.putExtra(Intent.EXTRA_TITLE, fileName);
+            startActivityForResult(i, requestCode);
+        } catch (Exception e) {
+            pendingExportContent = "";
+            pendingExportName = "";
+            toast("无法打开文件保存窗口：" + EtNative.messageOf(e));
+        }
+    }
+
+    private void pickImportFile() {
+        try {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("*/*");
+            i.putExtra(Intent.EXTRA_MIME_TYPES, new String[] { "application/json", "text/plain" });
+            startActivityForResult(i, REQ_IMPORT_JSON);
+        } catch (Exception e) {
+            toast("无法打开文件选择窗口：" + EtNative.messageOf(e));
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_EXPORT_JSON || requestCode == REQ_EXPORT_ICS) {
+            final String content = pendingExportContent;
+            final String fileName = pendingExportName;
+            pendingExportContent = "";
+            pendingExportName = "";
+            if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
+            final Uri uri = data.getData();
+            new Thread(() -> {
+                try {
+                    OutputStream os = getContentResolver().openOutputStream(uri);
+                    if (os == null) throw new IllegalStateException("无法写入文件");
+                    os.write(content.getBytes(StandardCharsets.UTF_8));
+                    os.close();
+                    runOnUiThread(() -> {
+                        if (!destroyed) toast("已导出 " + fileName);
+                    });
+                } catch (Exception e) {
+                    Log.w("EtNativeSync", "write export failed", e);
+                    final String msg = EtNative.messageOf(e);
+                    runOnUiThread(() -> {
+                        if (!destroyed) toast("保存失败：" + msg);
+                    });
+                }
+            }, "etoe-native-write-export").start();
+            return;
+        }
+        if (requestCode == REQ_IMPORT_JSON) {
+            if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
+            final Uri uri = data.getData();
+            new Thread(() -> {
+                try {
+                    InputStream is = getContentResolver().openInputStream(uri);
+                    if (is == null) throw new IllegalStateException("无法读取文件");
+                    ByteArrayOutputStream out = new ByteArrayOutputStream();
+                    byte[] buf = new byte[8192];
+                    int n;
+                    while ((n = is.read(buf)) > 0) out.write(buf, 0, n);
+                    is.close();
+                    String text = out.toString("UTF-8");
+                    JSONObject backup = new JSONObject(text);
+                    if (backup.optJSONArray("projects") == null || backup.optJSONArray("tasks") == null || backup.optJSONArray("instances") == null) {
+                        throw new IllegalArgumentException("不是有效的 eToe 导出文件（缺少 projects / tasks / instances）");
+                    }
+                    final JSONObject dataObj = backup;
+                    runOnUiThread(() -> {
+                        if (!destroyed) showImportChoice(dataObj);
+                    });
+                } catch (Exception e) {
+                    Log.w("EtNativeSync", "read import failed", e);
+                    final String msg = EtNative.messageOf(e);
+                    runOnUiThread(() -> {
+                        if (!destroyed) toast("读取失败：" + msg);
+                    });
+                }
+            }, "etoe-native-read-import").start();
+        }
+    }
+
+    private void showImportChoice(JSONObject backup) {
+        JSONArray projects = backup.optJSONArray("projects");
+        JSONArray tasks = backup.optJSONArray("tasks");
+        JSONArray instances = backup.optJSONArray("instances");
+        int pn = projects == null ? 0 : projects.length();
+        int tn = tasks == null ? 0 : tasks.length();
+        int in = instances == null ? 0 : instances.length();
+        new AlertDialog.Builder(this)
+            .setTitle("导入备份")
+            .setMessage("备份包含 " + pn + " 个项目、" + tn + " 个任务、" + in + " 条任务记录。\n\n合并：保留当前数据，追加导入内容。\n覆盖：先清空当前任务、项目、模板、规划与设置，再恢复备份；需要输入用户名确认。")
+            .setNegativeButton("取消", null)
+            .setNeutralButton("合并导入", (dlg, w) -> sendImport(backup, "merge", ""))
+            .setPositiveButton("覆盖导入", (dlg, w) -> {
+                JSONObject user = boot.optJSONObject("user");
+                String username = user == null ? EtStore.username(this) : EtNative.str(user, "username", EtStore.username(this));
+                showTypedConfirmSheet(
+                    "覆盖导入",
+                    "覆盖导入会先清空当前任务、项目、实例、模板、规划与设置，再恢复备份内容，且无法撤销。建议先导出当前数据。",
+                    username,
+                    "覆盖导入",
+                    () -> sendImport(backup, "replace", username)
+                );
+            })
+            .show();
+    }
+
+    private void sendImport(JSONObject backup, String mode, String confirm) {
+        toast("正在导入…");
+        new Thread(() -> {
+            try {
+                JSONObject payload = new JSONObject();
+                payload.put("mode", mode);
+                payload.put("confirm", confirm);
+                payload.put("data", backup);
+                JSONObject result = new JSONObject(EtApi.postForString(getApplicationContext(), "/import", payload.toString()));
+                JSONObject imported = result.optJSONObject("imported");
+                int projects = imported == null ? 0 : imported.optInt("projects", 0);
+                int tasks = imported == null ? 0 : imported.optInt("tasks", 0);
+                int instances = imported == null ? 0 : imported.optInt("instances", 0);
+                int inbox = imported == null ? 0 : imported.optInt("inbox", 0);
+                int goals = imported == null ? 0 : imported.optInt("goals", 0);
+                int blocks = imported == null ? 0 : imported.optInt("timeBlocks", 0);
+                String msg = ("replace".equals(mode) ? "已覆盖导入 " : "已合并导入 ") + projects + " 个项目、" + tasks + " 个任务、" + instances + " 条记录"
+                    + (inbox > 0 ? "、" + inbox + " 条速记" : "")
+                    + (goals > 0 ? "、" + goals + " 个目标" : "")
+                    + (blocks > 0 ? "、" + blocks + " 个时间块" : "");
+                runOnUiThread(() -> {
+                    if (destroyed) return;
+                    toast(msg);
+                    refreshFromServer(true);
+                });
+            } catch (Exception e) {
+                Log.w("EtNativeSync", "import failed", e);
+                final String msg = EtNative.messageOf(e);
+                runOnUiThread(() -> {
+                    if (!destroyed) toast("导入失败：" + msg);
+                });
+            }
+        }, "etoe-native-import").start();
+    }
+
+    private void clearAllTasks(String username) {
+        new Thread(() -> {
+            try {
+                JSONObject payload = new JSONObject();
+                payload.put("scope", "tasks");
+                payload.put("confirm", username);
+                String raw = EtApi.postForString(getApplicationContext(), "/me/clear", payload.toString());
+                JSONObject result = new JSONObject(raw);
+                JSONObject removed = result.optJSONObject("removed");
+                int tasks = removed == null ? 0 : removed.optInt("tasks", 0);
+                runOnUiThread(() -> {
+                    if (destroyed) return;
+                    toast("已清空任务与项目" + (tasks > 0 ? "（" + tasks + " 个任务）" : ""));
+                    refreshFromServer(true);
+                });
+            } catch (Exception e) {
+                Log.w("EtNativeSync", "clear all failed", e);
+                final String msg = EtNative.messageOf(e);
+                runOnUiThread(() -> {
+                    if (!destroyed) toast("清空失败：" + msg);
+                });
+            }
+        }, "etoe-native-clear-all").start();
+    }
+
+    private void showAboutSettings() {
+        String version = appVersionName();
+        JSONObject user = boot.optJSONObject("user");
+        String username = user == null ? EtStore.username(this) : EtNative.str(user, "username", EtStore.username(this));
+        String role = user == null ? "member" : EtNative.str(user, "role", "member");
+        LinearLayout box = sheetColumn();
+        box.addView(sheetHeader("关于"));
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackgroundResource(R.drawable.native_card_soft);
+        card.setPadding(EtNative.dp(this, 16), EtNative.dp(this, 14), EtNative.dp(this, 16), EtNative.dp(this, 14));
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        clp.setMargins(0, 0, 0, EtNative.dp(this, 10));
+        card.setLayoutParams(clp);
+        card.addView(EtNative.text(this, "eToe", 20, EtNative.INK, true));
+        card.addView(EtNative.text(this, (version.isEmpty() ? "" : "版本 " + version + " · ") + "自托管个人执行与时间管理", 12, EtNative.MUTED, false));
+        card.addView(EtNative.text(this, username + " · " + ("admin".equals(role) ? "管理员" : "成员") + " · " + EtStore.server(this), 11.5f, EtNative.MUTED, false));
+        box.addView(card);
+        addMoreItem(box, "在浏览器中打开网页版", "API 令牌、Webhook" + ("admin".equals(role) ? "、管理员后台" : "") + " 等高级功能请在浏览器中管理", false, v -> openExternalBrowser());
+        TextView close = pillButton("关闭", false);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(0, EtNative.dp(this, 12), 0, 0);
+        close.setLayoutParams(lp);
+        box.addView(close);
+        final Dialog[] holder = new Dialog[1];
+        holder[0] = showSheet(box, 0.72f);
+        close.setOnClickListener(v -> {
+            if (holder[0] != null) holder[0].dismiss();
+        });
+    }
+
+    private void openExternalBrowser() {
+        try {
+            String server = EtStore.server(this);
+            if (server == null || server.isEmpty()) server = DEFAULT_SERVER;
+            Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(server));
+            startActivity(i);
+        } catch (Exception e) {
+            toast("无法打开浏览器");
+        }
+    }
+
     // ---------------- 底部弹层工具 ----------------
 
     private LinearLayout sheetColumn() {
@@ -6168,11 +8212,4 @@ public class NativeHomeActivity extends AppCompatActivity {
         return d;
     }
 
-    // ---------------- 网页长尾 ----------------
-
-    private void openWeb(String route) {
-        Intent i = new Intent(this, MainActivity.class);
-        i.putExtra("native_route", route == null ? "" : route);
-        startActivity(i);
-    }
 }
