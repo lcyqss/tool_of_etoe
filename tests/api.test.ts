@@ -1990,7 +1990,7 @@ test("JSON 导入恢复：覆盖当前账号数据并校验确认文字", async 
   assert.equal(block.status, 201, block.text);
   const exported = await u.get("/export.json");
   assert.equal(exported.status, 200);
-  assert.equal(exported.data.schemaVersion, 3);
+  assert.equal(exported.data.schemaVersion, 4);
   assert.equal(exported.data.inbox.length, 1);
   assert.equal(exported.data.goals.length, 1);
   assert.equal(exported.data.focusSessions.length, 1);
@@ -2919,7 +2919,7 @@ test("计划日期与截止日期分离、保存的筛选视图与移动端底�
   assert.equal((await alice.delete(`/saved-views/${aliceViewRes.data.id}`)).status, 200);
 
   const exp = await admin.get("/export.json");
-  assert.equal(exp.data.schemaVersion, 3);
+  assert.equal(exp.data.schemaVersion, 4);
   assert.equal(exp.data.tasks.find((t: any) => t.id === dueTask.id).dueDate, "2031-04-08");
   assert.ok(exp.data.savedViews.some((v: any) => v.id === view.id));
 
@@ -2997,4 +2997,185 @@ test("计划日期与截止日期分离、保存的筛选视图与移动端底�
     (await admin.get("/saved-views")).data.items.some((v: any) => v.id === view.id),
     false,
   );
+});
+
+test("每日规划与日终收尾：重点任务校验、关闭重开、按任务专注汇总与导出导入", async () => {
+  const boot = await bootstrap(admin);
+  const today = boot.today;
+  const tz = boot.user.timezone;
+  const planDate = "2031-06-01";
+  const t1 = await createTask(admin, { title: "规划重点一", startDate: planDate, estimateMinutes: 60 });
+  const t2 = await createTask(admin, { title: "规划重点二", startDate: planDate });
+  const t3 = await createTask(admin, { title: "规划重点三", startDate: planDate });
+  const t4 = await createTask(admin, { title: "规划重点四", startDate: planDate });
+  const archived = await createTask(admin, { title: "规划归档任务", startDate: planDate });
+  await admin.delete(`/tasks/${archived.id}`);
+
+  const before = await admin.get(`/daily-plans/${planDate}`);
+  assert.equal(before.status, 200);
+  assert.equal(before.data.plan, null);
+
+  const put = await admin.raw("PUT", `/daily-plans/${planDate}`, {
+    focusTaskIds: [t1.id, t2.id],
+    planNote: "  今天优先写方案  ",
+  });
+  assert.equal(put.status, 200, put.text);
+  assert.deepEqual(put.data.focusTaskIds, [t1.id, t2.id]);
+  assert.equal(put.data.planNote, "今天优先写方案");
+  assert.ok(put.data.plannedAt);
+  assert.equal(put.data.shutdownAt, null);
+
+  for (const bad of [
+    { focusTaskIds: [t1.id, t2.id, t3.id, t4.id] },
+    { focusTaskIds: [999999] },
+    { focusTaskIds: [archived.id] },
+    { focusTaskIds: "bad" },
+    { closed: "yes" },
+    { planNote: "x".repeat(501) },
+    { shutdownNote: "x".repeat(1001) },
+  ]) {
+    const r = await admin.raw("PUT", `/daily-plans/${planDate}`, bad);
+    assert.equal(r.status, 400, `应拒绝非法规划 ${JSON.stringify(bad)}: ${r.text}`);
+  }
+
+  // 重复 ID 去重；部分更新只改备注时保留重点与 plannedAt
+  const dedup = await admin.raw("PUT", "/daily-plans/2031-06-04", {
+    focusTaskIds: [t1.id, t1.id, t2.id],
+  });
+  assert.equal(dedup.status, 200, dedup.text);
+  assert.deepEqual(dedup.data.focusTaskIds, [t1.id, t2.id]);
+
+  const partial = await admin.raw("PUT", `/daily-plans/${planDate}`, { planNote: "只改备注" });
+  assert.equal(partial.status, 200, partial.text);
+  assert.deepEqual(partial.data.focusTaskIds, [t1.id, t2.id]);
+  assert.equal(partial.data.planNote, "只改备注");
+  assert.equal(partial.data.plannedAt, put.data.plannedAt);
+
+  // 日终收尾：关闭、重复关闭时间不变、重新打开保留备注
+  const closed = await admin.raw("PUT", `/daily-plans/${planDate}`, {
+    closed: true,
+    shutdownNote: "今天完成 A，明天继续 B",
+  });
+  assert.equal(closed.status, 200, closed.text);
+  assert.ok(closed.data.shutdownAt);
+  assert.equal(closed.data.shutdownNote, "今天完成 A，明天继续 B");
+  const closedAgain = await admin.raw("PUT", `/daily-plans/${planDate}`, { closed: true });
+  assert.equal(closedAgain.data.shutdownAt, closed.data.shutdownAt);
+  const reopened = await admin.raw("PUT", `/daily-plans/${planDate}`, { closed: false });
+  assert.equal(reopened.status, 200, reopened.text);
+  assert.equal(reopened.data.shutdownAt, null);
+  assert.equal(reopened.data.shutdownNote, "今天完成 A，明天继续 B");
+  const closedFinal = await admin.raw("PUT", `/daily-plans/${planDate}`, { closed: true });
+  assert.ok(closedFinal.data.shutdownAt);
+
+  const range = await admin.get(`/daily-plans?from=${planDate}&to=2031-06-04`);
+  assert.equal(range.status, 200, range.text);
+  assert.equal(range.data.items.length, 2);
+  assert.equal((await admin.get("/daily-plans?from=2031-06-10&to=2031-06-01")).status, 400);
+  assert.equal((await admin.get("/daily-plans?from=2030-01-01&to=2031-06-01")).status, 400);
+
+  // 今日规划随 bootstrap 返回
+  const todayPlan = await admin.raw("PUT", `/daily-plans/${today}`, {
+    focusTaskIds: [t1.id],
+    planNote: "今日规划",
+  });
+  assert.equal(todayPlan.status, 200, todayPlan.text);
+  const boot2 = await bootstrap(admin);
+  assert.ok(boot2.dailyPlans.some((p: any) => p.date === today && p.planNote === "今日规划"));
+
+  // 用户隔离：不能把别人的任务设为今日重点，也看不到别人的规划
+  assert.equal((await alice.get(`/daily-plans/${planDate}`)).data.plan, null);
+  const crossTask = await alice.raw("PUT", `/daily-plans/${planDate}`, {
+    focusTaskIds: [t1.id],
+  });
+  assert.equal(crossTask.status, 400, crossTask.text);
+  const alicePlan = await alice.raw("PUT", `/daily-plans/${planDate}`, { planNote: "alice 规划" });
+  assert.equal(alicePlan.status, 200, alicePlan.text);
+  const aliceList = await alice.get(`/daily-plans?from=${planDate}&to=${planDate}`);
+  assert.equal(aliceList.data.items.length, 1);
+  assert.equal(aliceList.data.items[0].planNote, "alice 规划");
+
+  // 专注记录按任务汇总
+  const start1 = zonedToUtc(today, "10:00", tz);
+  const end1 = zonedToUtc(today, "10:05", tz);
+  const start2 = zonedToUtc(today, "11:00", tz);
+  const end2 = zonedToUtc(today, "11:02", tz);
+  const fs1 = await admin.post("/focus/sessions", {
+    taskId: t1.id,
+    mode: "pomodoro",
+    targetMinutes: 25,
+    startedAt: start1,
+    endedAt: end1,
+    durationSeconds: 300,
+  });
+  assert.equal(fs1.status, 201, fs1.text);
+  const fs2 = await admin.post("/focus/sessions", {
+    taskId: t1.id,
+    mode: "stopwatch",
+    targetMinutes: null,
+    startedAt: start2,
+    endedAt: end2,
+    durationSeconds: 120,
+  });
+  assert.equal(fs2.status, 201, fs2.text);
+  const free = await admin.post("/focus/sessions", {
+    mode: "stopwatch",
+    targetMinutes: null,
+    startedAt: start2,
+    endedAt: end2,
+    durationSeconds: 30,
+  });
+  assert.equal(free.status, 201, free.text);
+  const focusRange = await admin.get(`/focus/sessions?from=${today}&to=${today}`);
+  assert.equal(focusRange.status, 200, focusRange.text);
+  const bucket = focusRange.data.byTask.find((x: any) => x.taskId === t1.id);
+  assert.ok(bucket);
+  assert.equal(bucket.title, "规划重点一");
+  assert.equal(bucket.seconds, 420);
+  assert.equal(bucket.sessions, 2);
+  assert.equal(focusRange.data.byTask.some((x: any) => x.taskId === null), false);
+
+  // 导出包含每日规划；合并导入按旧任务 ID 映射重点并跳过已有日期
+  const exp = await admin.get("/export.json");
+  assert.equal(exp.data.schemaVersion, 4);
+  assert.ok(exp.data.dailyPlans.some((p: any) => p.date === planDate));
+  const imp = await admin.post("/import", {
+    mode: "merge",
+    confirm: "",
+    data: {
+      projects: [],
+      tasks: [
+        {
+          id: 991001,
+          title: "导入规划任务",
+          startDate: "2031-06-02",
+          kind: "once",
+        },
+      ],
+      instances: [],
+      dailyPlans: [
+        {
+          date: "2031-06-03",
+          focusTaskIds: [991001, 999999],
+          planNote: "导入规划",
+          plannedAt: "2031-06-03T00:00:00.000Z",
+          shutdownAt: "2031-06-03T12:00:00.000Z",
+          shutdownNote: "导入收尾",
+        },
+        { date: planDate, planNote: "重复日期应跳过" },
+      ],
+    },
+  });
+  assert.equal(imp.status, 200, imp.text);
+  assert.equal(imp.data.imported.dailyPlans, 1);
+  const importedTask = (await admin.get("/tasks?status=active")).data.find(
+    (t: any) => t.title === "导入规划任务",
+  );
+  assert.ok(importedTask);
+  const importedPlan = await admin.get("/daily-plans/2031-06-03");
+  assert.equal(importedPlan.data.plan.planNote, "导入规划");
+  assert.equal(importedPlan.data.plan.shutdownNote, "导入收尾");
+  assert.ok(importedPlan.data.plan.shutdownAt);
+  assert.deepEqual(importedPlan.data.plan.focusTaskIds, [importedTask.id]);
+  assert.notEqual((await admin.get(`/daily-plans/${planDate}`)).data.plan.planNote, "重复日期应跳过");
 });

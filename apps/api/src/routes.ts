@@ -51,7 +51,7 @@ import {
   revokeAll,
   startSession,
 } from "./session.ts";
-import { ApiError, bad, icsEscape, str, intIn, dateStr, timeStr, isPlainObject, boolField, validTimezone, tagsField, checklistField, offsetsField, estimateMinutesField, optionalDateField, positiveIntArrayField, DEFAULT_SETTINGS, normalizeSettingsPatch, normalizeSavedViewFilters, DEFAULT_SAVED_VIEW_FILTERS, savedViewOut, getSettings, putSettings, projectOut, goalOut, blockOut, focusSessionOut, deviceOut, snoozeMinutesFor, repeatLabel, taskOut, instanceOut, instanceById, type JoinedInstance } from "./domain.ts";
+import { ApiError, bad, icsEscape, str, intIn, dateStr, timeStr, isPlainObject, boolField, validTimezone, tagsField, checklistField, offsetsField, estimateMinutesField, optionalDateField, positiveIntArrayField, DEFAULT_SETTINGS, normalizeSettingsPatch, normalizeSavedViewFilters, DEFAULT_SAVED_VIEW_FILTERS, savedViewOut, dailyPlanOut, getSettings, putSettings, projectOut, goalOut, blockOut, focusSessionOut, deviceOut, snoozeMinutesFor, repeatLabel, taskOut, instanceOut, instanceById, type JoinedInstance } from "./domain.ts";
 
 export async function registerRoutes(app: FastifyInstance) {
   app.setErrorHandler((err, req, reply) => {
@@ -521,6 +521,11 @@ export async function registerRoutes(app: FastifyInstance) {
     const savedViews = db
       .prepare("SELECT * FROM saved_view WHERE user_id = ? ORDER BY id")
       .all(user.id) as unknown as Record<string, unknown>[];
+    const dailyPlans = db
+      .prepare(
+        "SELECT * FROM daily_plan WHERE user_id = ? AND date BETWEEN ? AND ? ORDER BY date DESC",
+      )
+      .all(user.id, addDays(today, -30), addDays(today, 1)) as unknown as Record<string, unknown>[];
 
     const trashTotal =
       (db.prepare("SELECT COUNT(*) AS n FROM task WHERE user_id = ? AND status = 'archived'").get(user.id) as { n: number }).n +
@@ -549,6 +554,7 @@ export async function registerRoutes(app: FastifyInstance) {
       inbox: inbox.map(inboxItemOut),
       goals: goals.map(goalOut),
       savedViews: savedViews.map(savedViewOut),
+      dailyPlans: dailyPlans.map(dailyPlanOut),
       trashCount: trashTotal,
     };
   });
@@ -1425,6 +1431,123 @@ export async function registerRoutes(app: FastifyInstance) {
     }
     bumpPlan(user.id);
     return { ok: true };
+  });
+
+  // ---------- 每日规划 / 日终收尾 ----------
+  function dailyPlanRow(userId: number, date: string): Record<string, unknown> | undefined {
+    return db
+      .prepare("SELECT * FROM daily_plan WHERE user_id = ? AND date = ?")
+      .get(userId, date) as unknown as Record<string, unknown> | undefined;
+  }
+
+  function focusTaskIdsField(v: unknown): number[] {
+    if (!Array.isArray(v)) throw bad("今日重点格式不对", "focusTaskIds");
+    if (v.length > 3) throw bad("今日重点最多选 3 件", "focusTaskIds");
+    const ids: number[] = [];
+    for (const raw of v) {
+      if (typeof raw !== "number" || !Number.isInteger(raw) || raw <= 0) {
+        throw bad("重点任务不合法", "focusTaskIds");
+      }
+      if (!ids.includes(raw)) ids.push(raw);
+    }
+    return ids;
+  }
+
+  function planNoteField(v: unknown, field: string, max: number): string {
+    if (v === null || v === undefined) return "";
+    if (typeof v !== "string") throw bad("文字内容格式不对", field);
+    const s = v.trim();
+    if (s.length > max) throw bad(`最多 ${max} 个字`, field);
+    return s;
+  }
+
+  app.get("/api/v1/daily-plans", async (req) => {
+    const user = requireUser(req);
+    const q = (req.query ?? {}) as Record<string, string | undefined>;
+    const today = localDate(user.timezone);
+    const from = q.from ? dateStr(q.from, "from") : addDays(today, -29);
+    const to = q.to ? dateStr(q.to, "to") : addDays(today, 1);
+    const span = diffDays(from, to);
+    if (span < 0 || span > 366) throw bad("规划查询范围要在 0–366 天内", "from");
+    const rows = db
+      .prepare(
+        "SELECT * FROM daily_plan WHERE user_id = ? AND date BETWEEN ? AND ? ORDER BY date DESC",
+      )
+      .all(user.id, from, to) as unknown as Record<string, unknown>[];
+    return { from, to, today, items: rows.map(dailyPlanOut) };
+  });
+
+  app.get("/api/v1/daily-plans/:date", async (req) => {
+    const user = requireUser(req);
+    const date = dateStr((req.params as { date: string }).date, "date");
+    const row = dailyPlanRow(user.id, date);
+    return { date, plan: row ? dailyPlanOut(row) : null };
+  });
+
+  app.put("/api/v1/daily-plans/:date", async (req) => {
+    const user = requireUser(req);
+    const date = dateStr((req.params as { date: string }).date, "date");
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const existingRow = dailyPlanRow(user.id, date);
+    const existing = existingRow ? dailyPlanOut(existingRow) : null;
+    const now = nowIso();
+
+    let focusTaskIds = existing?.focusTaskIds ?? [];
+    let planNote = existing?.planNote ?? "";
+    let plannedAt = existing?.plannedAt ?? null;
+    let shutdownAt = existing?.shutdownAt ?? null;
+    let shutdownNote = existing?.shutdownNote ?? "";
+    let touchesPlan = false;
+
+    if (body.focusTaskIds !== undefined) {
+      focusTaskIds = focusTaskIdsField(body.focusTaskIds);
+      for (const id of focusTaskIds) {
+        const owned = db
+          .prepare(
+            "SELECT id FROM task WHERE id = ? AND user_id = ? AND status <> 'archived' AND deleted_at IS NULL",
+          )
+          .get(id, user.id);
+        if (!owned) throw bad("重点任务不存在或已归档", "focusTaskIds");
+      }
+      touchesPlan = true;
+    }
+    if (body.planNote !== undefined) {
+      planNote = planNoteField(body.planNote, "planNote", 500);
+      touchesPlan = true;
+    }
+    if (body.shutdownNote !== undefined) {
+      shutdownNote = planNoteField(body.shutdownNote, "shutdownNote", 1000);
+    }
+    if (body.closed !== undefined) {
+      if (typeof body.closed !== "boolean") throw bad("closed 必须是 true 或 false", "closed");
+      if (body.closed) shutdownAt = shutdownAt ?? now;
+      else shutdownAt = null;
+    }
+    if (touchesPlan && !plannedAt) plannedAt = now;
+
+    db.prepare(
+      `INSERT INTO daily_plan(user_id, date, focus_task_ids, plan_note, planned_at, shutdown_at, shutdown_note, created_at, updated_at)
+       VALUES(?,?,?,?,?,?,?,?,?)
+       ON CONFLICT(user_id, date) DO UPDATE SET
+         focus_task_ids = excluded.focus_task_ids,
+         plan_note = excluded.plan_note,
+         planned_at = excluded.planned_at,
+         shutdown_at = excluded.shutdown_at,
+         shutdown_note = excluded.shutdown_note,
+         updated_at = excluded.updated_at`,
+    ).run(
+      user.id,
+      date,
+      JSON.stringify(focusTaskIds),
+      planNote,
+      plannedAt,
+      shutdownAt,
+      shutdownNote,
+      existingRow ? (existingRow.created_at as string) : now,
+      now,
+    );
+    bumpPlan(user.id);
+    return dailyPlanOut(dailyPlanRow(user.id, date)!);
   });
 
   // ---------- 任务 ----------
@@ -2922,13 +3045,28 @@ export async function registerRoutes(app: FastifyInstance) {
           LIMIT 500`,
       )
       .all(user.id, startUtc, endUtc) as unknown as Record<string, unknown>[];
+    const sessions = rows.map(focusSessionOut);
+    const byTaskMap = new Map<number, { taskId: number; title: string; seconds: number; sessions: number }>();
+    for (const s of sessions) {
+      if (s.taskId === null) continue;
+      const cur = byTaskMap.get(s.taskId) ?? {
+        taskId: s.taskId,
+        title: s.title,
+        seconds: 0,
+        sessions: 0,
+      };
+      cur.seconds += s.durationSeconds;
+      cur.sessions += 1;
+      byTaskMap.set(s.taskId, cur);
+    }
     return {
       from,
       to,
       today,
       totalSeconds: Number(totals.seconds ?? 0),
       totalSessions: Number(totals.n ?? 0),
-      sessions: rows.map(focusSessionOut),
+      sessions,
+      byTask: [...byTaskMap.values()].sort((a, b) => b.seconds - a.seconds),
     };
   });
 
@@ -3378,9 +3516,12 @@ export async function registerRoutes(app: FastifyInstance) {
     const savedViews = db
       .prepare("SELECT * FROM saved_view WHERE user_id = ? ORDER BY id")
       .all(user.id) as unknown as Record<string, unknown>[];
+    const dailyPlans = db
+      .prepare("SELECT * FROM daily_plan WHERE user_id = ? ORDER BY date")
+      .all(user.id) as unknown as Record<string, unknown>[];
     reply.header("Content-Disposition", 'attachment; filename="etoe-export.json"');
     return {
-      schemaVersion: 3,
+      schemaVersion: 4,
       exportedAt: nowIso(),
       user: { username: user.username, timezone: user.timezone },
       projects,
@@ -3391,6 +3532,7 @@ export async function registerRoutes(app: FastifyInstance) {
       focusSessions: focusRows.map(focusSessionOut),
       timeBlocks: blockRows.map(blockOut),
       savedViews: savedViews.map(savedViewOut),
+      dailyPlans: dailyPlans.map(dailyPlanOut),
       settings: getSettings(user.id),
       serverTime: localTime(user.timezone),
     };
@@ -3421,6 +3563,7 @@ export async function registerRoutes(app: FastifyInstance) {
     const rawFocus = Array.isArray(data.focusSessions) ? data.focusSessions : [];
     const rawBlocks = Array.isArray(data.timeBlocks) ? data.timeBlocks : [];
     const rawSavedViews = Array.isArray(data.savedViews) ? data.savedViews : [];
+    const rawDailyPlans = Array.isArray(data.dailyPlans) ? data.dailyPlans : [];
     if (
       rawProjects.length > 500 ||
       rawTasks.length > 5000 ||
@@ -3429,7 +3572,8 @@ export async function registerRoutes(app: FastifyInstance) {
       rawGoals.length > 1000 ||
       rawFocus.length > 50000 ||
       rawBlocks.length > 20000 ||
-      rawSavedViews.length > 100
+      rawSavedViews.length > 100 ||
+      rawDailyPlans.length > 5000
     ) {
       throw bad("导入数据量过大", "data");
     }
@@ -3447,12 +3591,14 @@ export async function registerRoutes(app: FastifyInstance) {
       focusSessions: 0,
       timeBlocks: 0,
       savedViews: 0,
+      dailyPlans: 0,
     };
     const merge = mode === "merge";
     let importedTz: string | null = null;
     db.exec("BEGIN");
     try {
       if (!merge) {
+        db.prepare("DELETE FROM daily_plan WHERE user_id = ?").run(user.id);
         db.prepare("DELETE FROM saved_view WHERE user_id = ?").run(user.id);
         db.prepare("DELETE FROM time_block WHERE user_id = ?").run(user.id);
         db.prepare("DELETE FROM focus_session WHERE user_id = ?").run(user.id);
@@ -3773,6 +3919,54 @@ export async function registerRoutes(app: FastifyInstance) {
         counts.savedViews++;
       }
 
+      const existingPlanDates = new Set<string>();
+      if (merge) {
+        const rows = db
+          .prepare("SELECT date FROM daily_plan WHERE user_id = ?")
+          .all(user.id) as unknown as { date: string }[];
+        for (const r of rows) existingPlanDates.add(r.date);
+      }
+      const insertDailyPlan = db.prepare(
+        `INSERT INTO daily_plan(user_id, date, focus_task_ids, plan_note, planned_at, shutdown_at, shutdown_note, created_at, updated_at)
+         VALUES(?,?,?,?,?,?,?,?,?)`,
+      );
+      for (const raw of rawDailyPlans) {
+        if (!isPlainObject(raw)) throw bad("每日规划数据格式不对", "dailyPlans");
+        const date = dateStr(raw.date, "dailyPlans.date");
+        if (merge && existingPlanDates.has(date)) continue;
+        const rawIds = Array.isArray(raw.focusTaskIds) ? raw.focusTaskIds : [];
+        const ids: number[] = [];
+        for (const old of rawIds) {
+          if (typeof old !== "number") continue;
+          const mapped = taskMap.get(old);
+          if (typeof mapped === "number" && !ids.includes(mapped)) ids.push(mapped);
+        }
+        if (ids.length > 3) throw bad("每日规划重点任务最多 3 件", "dailyPlans.focusTaskIds");
+        const planNote = planNoteField(raw.planNote ?? raw.plan_note, "dailyPlans.planNote", 500);
+        const shutdownNote = planNoteField(
+          raw.shutdownNote ?? raw.shutdown_note,
+          "dailyPlans.shutdownNote",
+          1000,
+        );
+        const plannedAt = isoOrNull(raw.plannedAt ?? raw.planned_at);
+        const shutdownAt = isoOrNull(raw.shutdownAt ?? raw.shutdown_at);
+        const createdAt = ts(raw.createdAt ?? raw.created_at, now);
+        const updatedAt = ts(raw.updatedAt ?? raw.updated_at, createdAt);
+        insertDailyPlan.run(
+          user.id,
+          date,
+          JSON.stringify(ids),
+          planNote,
+          plannedAt,
+          shutdownAt,
+          shutdownNote,
+          createdAt,
+          updatedAt,
+        );
+        existingPlanDates.add(date);
+        counts.dailyPlans++;
+      }
+
       if (!merge && data.settings !== undefined && isPlainObject(data.settings)) {
         const normalized = normalizeSettingsPatch(data.settings, DEFAULT_SETTINGS);
         db.prepare("DELETE FROM setting WHERE user_id = ?").run(user.id);
@@ -3911,6 +4105,7 @@ export async function registerRoutes(app: FastifyInstance) {
         db.prepare("DELETE FROM task WHERE user_id = ?").run(user.id);
         db.prepare("DELETE FROM project WHERE user_id = ?").run(user.id);
         db.prepare("DELETE FROM saved_view WHERE user_id = ?").run(user.id);
+        db.prepare("DELETE FROM daily_plan WHERE user_id = ?").run(user.id);
       }
       db.exec("COMMIT");
     } catch (err) {
@@ -4036,6 +4231,7 @@ export async function registerRoutes(app: FastifyInstance) {
     try {
       db.prepare("DELETE FROM setting WHERE user_id = ?").run(id);
       db.prepare("DELETE FROM saved_view WHERE user_id = ?").run(id);
+      db.prepare("DELETE FROM daily_plan WHERE user_id = ?").run(id);
       db.prepare("DELETE FROM calendar_subscription WHERE user_id = ?").run(id);
       db.prepare("DELETE FROM webhook_endpoint WHERE user_id = ?").run(id);
       db.prepare("DELETE FROM api_token WHERE user_id = ?").run(id);

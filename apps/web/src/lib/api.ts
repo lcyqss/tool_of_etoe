@@ -1,4 +1,4 @@
-import type { Goal, GoalInput, Instance, Project, Repeat, SavedView, SavedViewFilters, Settings, Task, TimeBlock, TimeBlockInput } from "../types";
+import type { DailyPlan, DailyPlanPatch, Goal, GoalInput, Instance, Project, Repeat, SavedView, SavedViewFilters, Settings, Task, TimeBlock, TimeBlockInput } from "../types";
 
 export class ApiError extends Error {
   status: number;
@@ -215,6 +215,13 @@ export interface ApiFocusSession {
   createdAt: string;
 }
 
+export interface ApiFocusTaskBucket {
+  taskId: number;
+  title: string;
+  seconds: number;
+  sessions: number;
+}
+
 export interface ApiFocusRange {
   from: string;
   to: string;
@@ -222,6 +229,7 @@ export interface ApiFocusRange {
   totalSeconds: number;
   totalSessions: number;
   sessions: ApiFocusSession[];
+  byTask?: ApiFocusTaskBucket[];
 }
 
 export interface ApiDevice {
@@ -593,8 +601,19 @@ export const api = {
       inbox?: ApiInboxItem[];
       goals?: Goal[];
       savedViews?: SavedView[];
+      dailyPlans?: DailyPlan[];
       trashCount?: number;
     }>("/bootstrap"),
+
+  dailyPlans: (from: string, to: string) =>
+    request<{ from: string; to: string; today: string; items: DailyPlan[] }>(
+      `/daily-plans?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
+    ),
+  savedDailyPlan: (date: string, patch: DailyPlanPatch) =>
+    request<DailyPlan>(`/daily-plans/${encodeURIComponent(date)}`, {
+      method: "PUT",
+      body: JSON.stringify(patch),
+    }),
 
   savedViews: () => request<{ items: SavedView[] }>("/saved-views"),
   createSavedView: (payload: { name: string; icon?: string | null; filters: Partial<SavedViewFilters> }) =>
@@ -824,6 +843,7 @@ export const api = {
         focusSessions: number;
         timeBlocks: number;
         savedViews?: number;
+        dailyPlans?: number;
       };
     }>("/import", {
       method: "POST",

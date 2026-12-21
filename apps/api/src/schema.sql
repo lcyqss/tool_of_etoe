@@ -136,6 +136,19 @@ CREATE TABLE IF NOT EXISTS saved_view (
   updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS daily_plan (
+  user_id       INTEGER NOT NULL REFERENCES user(id),
+  date          TEXT NOT NULL,
+  focus_task_ids TEXT NOT NULL DEFAULT '[]',
+  plan_note     TEXT NOT NULL DEFAULT '',
+  planned_at    TEXT,
+  shutdown_at   TEXT,
+  shutdown_note TEXT NOT NULL DEFAULT '',
+  created_at    TEXT NOT NULL,
+  updated_at    TEXT NOT NULL,
+  PRIMARY KEY (user_id, date)
+);
+
 CREATE TABLE IF NOT EXISTS goal (
   id            INTEGER PRIMARY KEY,
   user_id       INTEGER NOT NULL,

@@ -101,6 +101,23 @@ export interface SavedView {
   updatedAt: string;
 }
 
+export interface DailyPlan {
+  date: string;
+  focusTaskIds: number[];
+  planNote: string;
+  plannedAt: string | null;
+  shutdownAt: string | null;
+  shutdownNote: string;
+  updatedAt: string;
+}
+
+export interface DailyPlanPatch {
+  focusTaskIds?: number[];
+  planNote?: string;
+  shutdownNote?: string;
+  closed?: boolean;
+}
+
 export interface Device {
   id: string;
   name: string;
@@ -178,6 +195,7 @@ export interface AppState {
   inbox: InboxItem[];
   goals: Goal[];
   savedViews: SavedView[];
+  dailyPlans: DailyPlan[];
   settings: Settings;
   devices: Device[];
   planVersion: number;

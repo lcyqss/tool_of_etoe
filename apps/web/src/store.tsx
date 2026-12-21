@@ -8,7 +8,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import type { AppState, GoalInput, Instance, Row, SavedView, SavedViewFilters, Settings, Task } from "./types";
+import type { AppState, DailyPlan, DailyPlanPatch, GoalInput, Instance, Row, SavedView, SavedViewFilters, Settings, Task } from "./types";
 import { addDays, deviceTimezone, todayKey, todayKeyInZone } from "./lib/date";
 import { toRows } from "./lib/recurrence";
 import {
@@ -43,6 +43,7 @@ const EMPTY_STATE: AppState = {
   inbox: [],
   goals: [],
   savedViews: [],
+  dailyPlans: [],
   settings: {
     quietHours: { enabled: true, from: "23:00", to: "07:30" },
     digestMorning: { enabled: true, time: "07:30" },
@@ -133,6 +134,8 @@ interface StoreValue {
     patch: { name?: string; icon?: string | null; filters?: Partial<SavedViewFilters> },
   ) => Promise<SavedView>;
   removeSavedView: (id: number) => Promise<void>;
+  /** 每日规划 / 日终收尾（PUT 幂等保存并更新本地状态） */
+  saveDailyPlan: (date: string, patch: DailyPlanPatch) => Promise<DailyPlan>;
 }
 
 const Ctx = createContext<StoreValue | null>(null);
@@ -163,6 +166,7 @@ function loadSnapshot(): Snapshot | null {
     if (!Array.isArray(o.state.inbox)) o.state.inbox = [];
     if (!Array.isArray(o.state.goals)) o.state.goals = [];
     if (!Array.isArray(o.state.savedViews)) o.state.savedViews = [];
+    if (!Array.isArray(o.state.dailyPlans)) o.state.dailyPlans = [];
     o.state.tasks = o.state.tasks.map((t) => ({ ...t, dueDate: t.dueDate ?? null }));
     if (Array.isArray(o.state.devices)) {
       o.state.devices = o.state.devices.map((d) => ({ ...d, isPrimary: !!d.isPrimary }));
@@ -511,6 +515,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       })),
       goals: boot.goals ?? [],
       savedViews: boot.savedViews ?? [],
+      dailyPlans: boot.dailyPlans ?? [],
       settings: {
         ...me.settings,
         mobileTabs: Array.isArray(me.settings.mobileTabs)
@@ -1615,6 +1620,27 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [loadAll, notify],
   );
 
+  const saveDailyPlan = useCallback(
+    async (date: string, patch: DailyPlanPatch) => {
+      try {
+        const saved = await api.savedDailyPlan(date, patch);
+        setState((s) => {
+          const exists = s.dailyPlans.some((p) => p.date === saved.date);
+          const dailyPlans = exists
+            ? s.dailyPlans.map((p) => (p.date === saved.date ? saved : p))
+            : [saved, ...s.dailyPlans];
+          dailyPlans.sort((a, b) => b.date.localeCompare(a.date));
+          return { ...s, dailyPlans };
+        });
+        return saved;
+      } catch (err) {
+        notify(err instanceof Error ? err.message : "保存每日规划失败");
+        throw err;
+      }
+    },
+    [notify],
+  );
+
   const rows = useMemo(() => toRows(state.instances, state.tasks, state.projects), [state]);
 
   const value: StoreValue = {
@@ -1665,6 +1691,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     createSavedView,
     updateSavedView,
     removeSavedView,
+    saveDailyPlan,
   };
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

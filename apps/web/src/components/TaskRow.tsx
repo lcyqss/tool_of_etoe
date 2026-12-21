@@ -5,6 +5,7 @@ import { isOverdue, repeatLabel } from "../lib/recurrence";
 import { clockOf, dateLabel, diffDays, minutesLabel, nowMinutes, relativeDay, toMinutes } from "../lib/date";
 import { durationLabel } from "../lib/duration";
 import { dueDateBadge } from "../lib/deadline";
+import { openFocusTimer } from "../lib/focusBus";
 import { Bell, Check, Dots } from "./Icons";
 
 function overdueText(row: Row, today: string): string {
@@ -179,6 +180,17 @@ export function TaskRow({
               >
                 编辑任务
               </button>
+              {task.id > 0 && task.status !== "archived" && (
+                <button
+                  role="menuitem"
+                  onClick={() => {
+                    closeMenu();
+                    openFocusTimer({ taskId: task.id, autoStart: true });
+                  }}
+                >
+                  开始专注
+                </button>
+              )}
               <button
                 role="menuitem"
                 onClick={() => {

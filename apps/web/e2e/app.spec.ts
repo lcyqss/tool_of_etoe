@@ -240,6 +240,80 @@ test("核心日常流程：初始化 → 快记 → 单次改期 → 完成 → 
   await page.locator(".palette-input input").press("Escape");
   await expect(page.locator(".palette")).toBeHidden();
 
+  // 5.6 每日规划 / 日终收尾 + 专注联动：选重点 → 自动开番茄钟并完成任务 → 移到明天 → 完成收尾/重开
+  await page.locator(".sidebar .nav", { hasText: "今日" }).click();
+  const ritualBanner = page.locator(".ritual-banner");
+  await expect(ritualBanner).toBeVisible();
+  await ritualBanner.getByRole("button", { name: "早间规划" }).click();
+  const ritual = page.locator(".ritual-modal");
+  await expect(ritual).toBeVisible();
+  await expect(ritual.locator(".ritual-tabs button", { hasText: "早间规划" })).toHaveClass(/on/);
+  await ritual.locator(".ritual-candidate", { hasText: "截止视图任务" }).click();
+  await ritual.locator(".ritual-candidate", { hasText: "普通任务" }).click();
+  await expect(ritual.locator(".ritual-focus-item")).toHaveCount(2);
+  await expect(ritual.locator(".ritual-focus-item", { hasText: "截止视图任务" })).toContainText("预计");
+  await expect(ritual.locator(".ritual-stat", { hasText: "今日重点" })).toContainText("2/3");
+  await ritual.locator('textarea[aria-label="今日规划备注"]').fill("先完成高优截止任务，再处理普通任务");
+  await ritual.getByRole("button", { name: "保存规划" }).click();
+  await expect(ritual).toContainText("今日已规划");
+  await page.locator('.ritual-modal button[aria-label="关闭规划"]').click();
+  await expect(ritual).toBeHidden();
+  await expect(ritualBanner).toContainText("今日已规划");
+  await expect(ritualBanner).toContainText("截止视图任务");
+  await expect(ritualBanner).toContainText("普通任务");
+
+  await ritualBanner.getByRole("button", { name: "查看规划" }).click();
+  await expect(ritual).toBeVisible();
+  await ritual
+    .locator(".ritual-focus-item", { hasText: "截止视图任务" })
+    .getByRole("button", { name: "专注" })
+    .click();
+  await expect(ritual).toBeHidden();
+  const focusModal = page.locator(".focus-modal");
+  await expect(focusModal).toBeVisible();
+  await expect(focusModal.locator(".focus-stage")).toContainText("番茄钟 · 25 分钟");
+  await expect(focusModal.locator(".focus-stage")).toContainText("截止视图任务");
+  await focusModal.getByRole("button", { name: "完成任务" }).click();
+  await expect(focusModal.locator(".focus-complete-task")).toHaveCount(0);
+  await page.waitForTimeout(1200);
+  await page.getByRole("button", { name: "结束并记录" }).click();
+  await expect(focusModal.locator(".focus-today")).toContainText("1 次", { timeout: 10_000 });
+  await expect(focusModal.locator(".focus-today")).toContainText("截止视图任务");
+  await focusModal.locator('button[aria-label="关闭专注"]').click();
+  await expect(focusModal).toBeHidden();
+
+  await ritualBanner.getByRole("button", { name: "日终收尾" }).click();
+  await expect(ritual).toBeVisible();
+  await ritual.locator(".ritual-tabs button", { hasText: "日终收尾" }).click();
+  await expect(ritual.locator(".ritual-closed-banner")).toHaveCount(0);
+  await expect(ritual.locator(".ritual-stat", { hasText: "今日已完成" })).not.toContainText("0");
+  await expect(ritual.locator(".ritual-unfinished-row", { hasText: "截止视图任务" })).toHaveCount(0);
+  const normalUnfinished = ritual.locator(".ritual-unfinished-row", { hasText: "普通任务" });
+  await expect(normalUnfinished).toBeVisible();
+  await normalUnfinished.getByRole("button", { name: "移到明天" }).click();
+  await expect(normalUnfinished).toHaveCount(0, { timeout: 10_000 });
+  await ritual
+    .locator('textarea[aria-label="日终收尾备注"]')
+    .fill("今天完成高优截止任务，普通任务移到明天");
+  await ritual.getByRole("button", { name: "完成今日收尾" }).click();
+  await expect(ritual.locator(".ritual-closed-banner")).toBeVisible();
+  await expect(ritual).toContainText("今天的收尾已完成");
+  await ritual
+    .locator('textarea[aria-label="日终收尾备注"]')
+    .fill("今天完成高优截止任务，普通任务移到明天，晚上复盘完毕");
+  await ritual.getByRole("button", { name: "保存备注" }).click();
+  await expect(ritual.locator(".ritual-closed-banner")).toBeVisible();
+  await ritual.getByRole("button", { name: "重新打开今日" }).click();
+  await expect(ritual.locator(".ritual-closed-banner")).toHaveCount(0);
+  await ritual.getByRole("button", { name: "完成今日收尾" }).click();
+  await expect(ritual.locator(".ritual-closed-banner")).toBeVisible();
+  await page.locator('.ritual-modal button[aria-label="关闭规划"]').click();
+  await expect(ritual).toBeHidden();
+  await expect(ritualBanner).toContainText("今日已收尾");
+  await page.locator(".page-tabs button", { hasText: "接下来 7 天" }).click();
+  await expect(page.locator('.row:has-text("普通任务")')).toBeVisible();
+  await page.locator(".page-tabs button", { hasText: "今天" }).click();
+
   // 6. 全局搜索命令面板（Ctrl+P）
   await page.keyboard.press("Control+P");
   await expect(page.locator(".palette")).toBeVisible();
@@ -286,7 +360,7 @@ test("核心日常流程：初始化 → 快记 → 单次改期 → 完成 → 
   await goalCard.locator('button[aria-label="进度加一"]').click();
   await expect(goalCard).toContainText("1 / 12 本");
 
-  // 7.8 专注计时：正计时开始 → 结束并记录 → 今日汇总出现 1 次
+  // 7.8 专注计时：正计时开始 → 结束并记录 → 今日汇总累计 2 次（含 5.6 的计划专注）
   await page.locator(".focus-btn").click();
   await expect(page.locator(".focus-modal")).toBeVisible();
   await page.locator(".focus-mode button", { hasText: "正计时" }).click();
@@ -294,7 +368,7 @@ test("核心日常流程：初始化 → 快记 → 单次改期 → 完成 → 
   await expect(page.locator(".focus-time")).toBeVisible();
   await page.waitForTimeout(1200);
   await page.getByRole("button", { name: "结束并记录" }).click();
-  await expect(page.locator(".focus-today")).toContainText("1 次", { timeout: 10_000 });
+  await expect(page.locator(".focus-today")).toContainText("2 次", { timeout: 10_000 });
   await page.locator('.focus-modal button[aria-label="关闭专注"]').click();
   await expect(page.locator(".focus-modal")).toBeHidden();
 
@@ -593,7 +667,7 @@ test("核心日常流程：初始化 → 快记 → 单次改期 → 完成 → 
   await expect(page.locator(".inbox-item", { hasText: "离线速记甲-改" })).toHaveCount(0);
   await expect(page.locator(".inbox-item", { hasText: "离线速记乙" })).toHaveCount(0);
   await page.locator(".focus-btn").click();
-  await expect(page.locator(".focus-today")).toContainText("2 次", { timeout: 10_000 });
+  await expect(page.locator(".focus-today")).toContainText("3 次", { timeout: 10_000 });
   await page.locator('.focus-modal button[aria-label="关闭专注"]').click();
 
   // 11. 移动端布局：底部导航替代侧栏抽屉 + 悬浮快记 + 更多底部面板

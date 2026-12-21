@@ -300,6 +300,29 @@ export function savedViewOut(v: Record<string, unknown>) {
   };
 }
 
+export function dailyPlanOut(p: Record<string, unknown>) {
+  let ids: number[] = [];
+  try {
+    const parsed = JSON.parse(String(p.focus_task_ids ?? "[]"));
+    if (Array.isArray(parsed)) {
+      ids = parsed
+        .filter((x): x is number => typeof x === "number" && Number.isInteger(x) && x > 0)
+        .slice(0, 3);
+    }
+  } catch {
+    ids = [];
+  }
+  return {
+    date: p.date as string,
+    focusTaskIds: ids,
+    planNote: String(p.plan_note ?? ""),
+    plannedAt: (p.planned_at as string | null) ?? null,
+    shutdownAt: (p.shutdown_at as string | null) ?? null,
+    shutdownNote: String(p.shutdown_note ?? ""),
+    updatedAt: p.updated_at as string,
+  };
+}
+
 export function focusSessionOut(f: Record<string, unknown>) {
   return {
     id: f.id as number,

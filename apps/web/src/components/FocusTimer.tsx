@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useStore } from "../store";
 import { ApiError, api, type ApiFocusRange, type ApiFocusSession } from "../lib/api";
-import { Clock as ClockIcon, X } from "./Icons";
+import { FOCUS_OPEN_EVENT, notifyFocusRecorded, type FocusOpenDetail } from "../lib/focusBus";
+import { Check, Clock as ClockIcon, X } from "./Icons";
 
 const RUN_KEY = "etoe.focus.run.v1";
 
@@ -76,7 +77,7 @@ function formatMinutes(seconds: number): string {
 
 /** 顶栏专注计时器：番茄钟倒计时 / 正计时，刷新或关掉弹窗都不中断，完成自动记录耗时 */
 export function FocusTimer() {
-  const { state, today, notify, queueOffline, pendingOps } = useStore();
+  const { state, today, notify, queueOffline, pendingOps, rows, toggle } = useStore();
   const [run, setRun] = useState<FocusRun | null>(() => loadRun());
   const [now, setNow] = useState(() => Date.now());
   const [open, setOpen] = useState(false);
@@ -101,6 +102,46 @@ export function FocusTimer() {
   useEffect(() => {
     if (open) void refreshToday();
   }, [open, refreshToday, pendingOps]);
+
+  // 任务行 / 任务抽屉 / 每日规划通过事件打开专注计时器，可立即开始 25 分钟番茄钟
+  useEffect(() => {
+    const onOpenFocus = (e: Event) => {
+      const detail = ((e as CustomEvent<FocusOpenDetail>).detail ?? {}) as FocusOpenDetail;
+      const wanted = typeof detail.taskId === "number" ? detail.taskId : null;
+      if (wanted !== null) setTaskId(String(wanted));
+      if (detail.mode === "pomodoro" || detail.mode === "stopwatch") setMode(detail.mode);
+      setError("");
+      setOpen(true);
+      if (!detail.autoStart || run) return;
+      const task =
+        wanted !== null
+          ? state.tasks.find((t) => t.id === wanted && t.status !== "archived") ?? null
+          : null;
+      if (wanted !== null && !task) return;
+      const focusMode = detail.mode === "stopwatch" ? "stopwatch" : "pomodoro";
+      const targetMinutes =
+        focusMode === "pomodoro"
+          ? Math.min(180, Math.max(1, Math.floor(detail.targetMinutes ?? 25)))
+          : 0;
+      const startedAt = Date.now();
+      const next: FocusRun = {
+        startedAt,
+        accumulatedMs: 0,
+        activeSince: startedAt,
+        mode: focusMode,
+        targetMinutes,
+        taskId: task ? task.id : null,
+        taskTitle: task ? task.title : "自由专注",
+      };
+      completingRef.current = false;
+      writeRun(next);
+      setRun(next);
+      setNow(startedAt);
+      if (task) notify(`开始专注「${task.title}」`);
+    };
+    window.addEventListener(FOCUS_OPEN_EVENT, onOpenFocus);
+    return () => window.removeEventListener(FOCUS_OPEN_EVENT, onOpenFocus);
+  }, [run, state.tasks, notify]);
 
   useEffect(() => {
     if (!run || run.activeSince === null) return;
@@ -133,6 +174,7 @@ export function FocusTimer() {
         writeRun(null);
         setRun(null);
         completingRef.current = false;
+        notifyFocusRecorded();
         notify(
           auto
             ? `专注完成，已记录 ${formatMinutes(durationSeconds)}`
@@ -173,6 +215,7 @@ export function FocusTimer() {
               totalSessions: base.totalSessions + 1,
             };
           });
+          notifyFocusRecorded();
           notify(
             auto
               ? `专注完成，已离线记录 ${formatMinutes(durationSeconds)}，联网后自动同步`
@@ -269,6 +312,13 @@ export function FocusTimer() {
     setSaving(false);
   }
 
+  const linkedPending = run?.taskId
+    ? rows.find((r) => r.inst.taskId === run.taskId && r.inst.status === "pending")
+    : undefined;
+  const linkedFocus = run?.taskId
+    ? todayFocus?.byTask?.find((b) => b.taskId === run.taskId)
+    : undefined;
+
   const remainingSeconds = run
     ? run.mode === "pomodoro"
       ? Math.max(0, Math.ceil((targetMs - elapsedMs) / 1000))
@@ -330,6 +380,24 @@ export function FocusTimer() {
                       ? "专注中…"
                       : "已暂停"}
                 </div>
+                {linkedFocus && linkedFocus.seconds > 0 && (
+                  <div className="hint focus-linked-time">
+                    本任务今日已专注 {formatMinutes(linkedFocus.seconds)}（{linkedFocus.sessions} 次）
+                  </div>
+                )}
+                {linkedPending && (
+                  <button
+                    type="button"
+                    className="ghost sm focus-complete-task"
+                    onClick={() => {
+                      toggle(linkedPending.inst.id);
+                      notify(`已完成「${run.taskTitle}」`);
+                    }}
+                  >
+                    <Check size={13} />
+                    完成任务
+                  </button>
+                )}
                 {error && <div className="field-error">{error}</div>}
                 <div className="focus-actions">
                   {completed ? (

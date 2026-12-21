@@ -26,6 +26,7 @@ import { ReminderDiagnosticsPanel } from "./components/ReminderDiagnosticsPanel"
 import { TrashView } from "./components/TrashView";
 import { ProjectDialog } from "./components/ProjectDialog";
 import { SavedViewDialog, SavedViewPage } from "./components/SavedViews";
+import { DailyRitual, RitualBanner } from "./components/DailyRitual";
 import { isNative } from "./native";
 import { bucketToday, nextOccurrence, remindLabel, repeatLabel } from "./lib/recurrence";
 import { api, getBase, instanceFromApi } from "./lib/api";
@@ -87,7 +88,7 @@ function Gate() {
 }
 
 function Shell() {
-  const { state, rows, offline, pendingOps, removeSavedView } = useStore();
+  const { state, rows, offline, pendingOps, removeSavedView, today } = useStore();
   const [view, setView] = useState<View>({ kind: "today" });
   const [editing, setEditing] = useState<Task | null>(null);
   const [editingInst, setEditingInst] = useState<Row | null>(null);
@@ -100,6 +101,7 @@ function Shell() {
   const [todayTab, setTodayTab] = useState<"today" | "upcoming">("today");
   const [projectDialog, setProjectDialog] = useState<Project | "new" | null>(null);
   const [viewDialog, setViewDialog] = useState<SavedView | "new" | null>(null);
+  const [ritual, setRitual] = useState<{ tab: "plan" | "shutdown" } | null>(null);
 
   // 手机端「更多」面板：切换视图后自动收起
   useEffect(() => {
@@ -121,6 +123,10 @@ function Shell() {
     }
     if (moreOpen) {
       setMoreOpen(false);
+      return true;
+    }
+    if (ritual) {
+      setRitual(null);
       return true;
     }
     if (quick) {
@@ -178,6 +184,7 @@ function Shell() {
         setQuick(false);
         setNotifyOpen(false);
         setPaletteOpen(false);
+        setRitual(null);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -264,6 +271,22 @@ function Shell() {
             </button>
             <FocusTimer />
             <button
+              className="ghost ritual-btn"
+              onClick={() =>
+                setRitual({
+                  tab:
+                    state.dailyPlans.find((p) => p.date === today)?.shutdownAt
+                      ? "shutdown"
+                      : "plan",
+                })
+              }
+              title="每日规划与日终收尾"
+              aria-label="每日规划"
+            >
+              <Target size={15} />
+              <span>每日规划</span>
+            </button>
+            <button
               className="ghost new-task-btn"
               onClick={() => setEditing(emptyTask(state.settings.allDayRemindAt))}
               title="新建任务（N）"
@@ -298,6 +321,7 @@ function Shell() {
               onTabChange={setTodayTab}
               onOpen={setEditing}
               onOpenInstance={setEditingInst}
+              onOpenRitual={(tab) => setRitual({ tab })}
             />
           )}
           {view.kind === "calendar" && (
@@ -470,6 +494,7 @@ function Shell() {
           }}
         />
       )}
+      {ritual && <DailyRitual initialTab={ritual.tab} onClose={() => setRitual(null)} />}
       {quick && <QuickAdd onClose={() => setQuick(false)} initial={quickSeed} />}
       {notifyOpen && <NotifyPreview onClose={() => setNotifyOpen(false)} />}
       {phoneOpen && (
@@ -746,11 +771,13 @@ function TodayPage({
   onTabChange,
   onOpen,
   onOpenInstance,
+  onOpenRitual,
 }: {
   tab: "today" | "upcoming";
   onTabChange: (tab: "today" | "upcoming") => void;
   onOpen: (t: Task) => void;
   onOpenInstance: (r: Row) => void;
+  onOpenRitual: (tab: "plan" | "shutdown") => void;
 }) {
   return (
     <div className="today-page">
@@ -772,6 +799,7 @@ function TodayPage({
           接下来 7 天
         </button>
       </div>
+      {tab === "today" && <RitualBanner onOpen={onOpenRitual} />}
       {tab === "today" ? (
         <TodayView onOpen={onOpen} onOpenInstance={onOpenInstance} query="" />
       ) : (
@@ -3010,7 +3038,7 @@ function ImportDialog({ file, onClose }: { file: unknown; onClose: () => void })
     try {
       const r = await api.importData(mode, mode === "replace" ? typed.trim() : "", file);
       notify(
-        `${mode === "merge" ? "已合并" : "已导入"} ${r.imported.projects} 个项目、${r.imported.tasks} 个任务、${r.imported.instances} 条记录${r.imported.inbox ? `、${r.imported.inbox} 条速记` : ""}${r.imported.goals ? `、${r.imported.goals} 个目标` : ""}${r.imported.focusSessions ? `、${r.imported.focusSessions} 条专注记录` : ""}${r.imported.timeBlocks ? `、${r.imported.timeBlocks} 个时间块` : ""}${r.imported.savedViews ? `、${r.imported.savedViews} 个保存视图` : ""}`,
+        `${mode === "merge" ? "已合并" : "已导入"} ${r.imported.projects} 个项目、${r.imported.tasks} 个任务、${r.imported.instances} 条记录${r.imported.inbox ? `、${r.imported.inbox} 条速记` : ""}${r.imported.goals ? `、${r.imported.goals} 个目标` : ""}${r.imported.focusSessions ? `、${r.imported.focusSessions} 条专注记录` : ""}${r.imported.timeBlocks ? `、${r.imported.timeBlocks} 个时间块` : ""}${r.imported.savedViews ? `、${r.imported.savedViews} 个保存视图` : ""}${r.imported.dailyPlans ? `、${r.imported.dailyPlans} 条每日规划` : ""}`,
       );
       await reload();
       onClose();

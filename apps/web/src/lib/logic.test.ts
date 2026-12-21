@@ -4,6 +4,7 @@ import { parseQuickAdd } from "./quickparse";
 import { nextOccurrence, occursOn, remindLabel, repeatLabel } from "./recurrence";
 import { syncLocalInstances } from "./offlineTask";
 import { dueDateBadge } from "./deadline";
+import { durationLabel, durationSecondsLabel } from "./duration";
 import {
   DEFAULT_SAVED_VIEW_FILTERS,
   filterTasksForSavedView,
@@ -335,5 +336,10 @@ describe("保存的筛选视图与截止日期", () => {
     expect(dueDateBadge("2026-12-21", TODAY)).toMatchObject({ text: "明天截止", tone: "soon" });
     expect(dueDateBadge("2026-12-20", TODAY, false)?.tone).toBe("muted");
     expect(dueDateBadge(null, TODAY)).toBeNull();
+    expect(durationLabel(90)).toBe("1 小时 30 分钟");
+    expect(durationSecondsLabel(0)).toBe("0 分钟");
+    expect(durationSecondsLabel(45)).toBe("45 秒");
+    expect(durationSecondsLabel(90)).toBe("2 分钟");
+    expect(durationSecondsLabel(5400)).toBe("1 小时 30 分钟");
   });
 });

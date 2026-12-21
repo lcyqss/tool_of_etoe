@@ -4,8 +4,9 @@ import { useStore } from "../store";
 import { nextOccurrence, remindLabel, repeatLabel } from "../lib/recurrence";
 import { WEEK_CN, addDays, clockOf, dateLabel, nowTimeLabel, relativeDay, todayKey } from "../lib/date";
 import { durationLabel } from "../lib/duration";
+import { openFocusTimer } from "../lib/focusBus";
 import { api, toRepeat, type ApiTaskRevision } from "../lib/api";
-import { Plus, Trash, X } from "./Icons";
+import { Clock as ClockIcon, Plus, Trash, X } from "./Icons";
 import { Inbox } from "./Icons";
 import { isNative } from "../native";
 type RepeatType = "once" | "daily" | "interval" | "weekly" | "monthly";
@@ -832,6 +833,19 @@ export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void 
             {task.status === "paused" && <span className="badge">已暂停</span>}
           </div>
           <div className="foot-actions">
+            {isEdit && task.id > 0 && task.status !== "archived" && (
+              <button
+                className="ghost"
+                title="开始专注这条任务（25 分钟番茄钟）"
+                onClick={() => {
+                  openFocusTimer({ taskId: task.id, autoStart: true });
+                  onClose();
+                }}
+              >
+                <ClockIcon size={14} />
+                专注
+              </button>
+            )}
             {isEdit && task.status !== "archived" && (
               <button className="ghost" disabled={pauseBusy} onClick={() => void togglePause()}>
                 {task.status === "paused" ? "恢复任务" : "暂停"}

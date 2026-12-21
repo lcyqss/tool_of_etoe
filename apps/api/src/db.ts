@@ -310,6 +310,23 @@ function initTaskDueDateAndSavedViews(): void {
   `);
 }
 
+function initDailyPlan(): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS daily_plan (
+      user_id        INTEGER NOT NULL REFERENCES user(id),
+      date           TEXT NOT NULL,
+      focus_task_ids TEXT NOT NULL DEFAULT '[]',
+      plan_note      TEXT NOT NULL DEFAULT '',
+      planned_at     TEXT,
+      shutdown_at    TEXT,
+      shutdown_note  TEXT NOT NULL DEFAULT '',
+      created_at     TEXT NOT NULL,
+      updated_at     TEXT NOT NULL,
+      PRIMARY KEY (user_id, date)
+    );
+  `);
+}
+
 function initWebhookHeaders(): void {
   const cols = db.prepare("PRAGMA table_info(webhook_endpoint)").all() as unknown as { name: string }[];
   if (!cols.some((c) => c.name === "headers")) {
@@ -407,6 +424,7 @@ function runMigrations(): void {
     { version: 15, name: "webhook-custom-headers", up: initWebhookHeaders },
     { version: 16, name: "task-estimate-block-task-link", up: initTaskEstimateAndBlockLink },
     { version: 17, name: "task-due-date-saved-views", up: initTaskDueDateAndSavedViews },
+    { version: 18, name: "daily-plan-ritual", up: initDailyPlan },
   ];
   for (const m of migrations) {
     if (applied.has(m.version)) continue;
