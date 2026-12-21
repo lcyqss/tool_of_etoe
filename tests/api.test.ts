@@ -685,6 +685,47 @@ test("时间块日程：CRUD、时间冲突校验、日历聚合与用户隔离"
   assert.equal((await new Client().get(`/blocks?from=${today}&to=${today}`)).status, 401);
   assert.equal((await c.get(`/blocks?from=${today}&to=${addDays(today, 367)}`)).status, 400);
 
+  // 跨午夜时间块：结束早于开始表示次日结束；与次日/前一天跨夜块冲突都要拦截
+  const d3 = addDays(today, 3);
+  const d4 = addDays(today, 4);
+  const d5 = addDays(today, 5);
+  const night = await c.post("/blocks", { title: "夜间发布", date: d3, startTime: "23:00", endTime: "01:00" });
+  assert.equal(night.status, 201, night.text);
+  assert.equal(night.data.date, d3);
+  assert.equal(night.data.startTime, "23:00");
+  assert.equal(night.data.endTime, "01:00");
+  const clashNext = await c.post("/blocks", { title: "次日冲突", date: d4, startTime: "00:30", endTime: "02:00" });
+  assert.equal(clashNext.status, 409);
+  assert.equal(clashNext.data.error.code, "BLOCK_CONFLICT");
+  assert.match(clashNext.data.error.message, /夜间发布/);
+  assert.match(clashNext.data.error.message, /次日/);
+  const afterNight = await c.post("/blocks", { title: "次日早会", date: d4, startTime: "01:00", endTime: "02:00" });
+  assert.equal(afterNight.status, 201, afterNight.text);
+  const night2 = await c.post("/blocks", { title: "跨夜D", date: d4, startTime: "23:30", endTime: "00:30" });
+  assert.equal(night2.status, 201, night2.text);
+  const clashPrev = await c.post("/blocks", { title: "前一天冲突", date: d5, startTime: "00:00", endTime: "01:00" });
+  assert.equal(clashPrev.status, 409);
+  assert.match(clashPrev.data.error.message, /跨夜D/);
+
+  // 区间首日应带上前一天跨午夜延续进来的时间块
+  const nextDayList = await c.get(`/blocks?from=${d4}&to=${d4}`);
+  assert.equal(nextDayList.status, 200, nextDayList.text);
+  const d4Titles = nextDayList.data.blocks.map((b: any) => b.title);
+  for (const title of ["夜间发布", "次日早会", "跨夜D"]) assert.ok(d4Titles.includes(title), `d4 应包含 ${title}`);
+  const d4Cal = await c.get(`/calendar?from=${d4}&to=${d4}`);
+  assert.equal(d4Cal.status, 200, d4Cal.text);
+  assert.ok(d4Cal.data.blocks.some((b: any) => b.title === "夜间发布"));
+
+  // PATCH 跨午夜块：改结束时间撞到次日块要 409；缩短到次日 00:30 成功
+  const nightId = night.data.id as number;
+  assert.equal((await c.patch(`/blocks/${nightId}`, { endTime: "01:30" })).status, 409);
+  const patchedNight = await c.patch(`/blocks/${nightId}`, { startTime: "22:30", endTime: "00:30" });
+  assert.equal(patchedNight.status, 200, patchedNight.text);
+  assert.equal(patchedNight.data.endTime, "00:30");
+  const ics = await c.get("/export.ics");
+  assert.equal(ics.status, 200);
+  assert.match(String(ics.data), /SUMMARY:夜间发布/);
+
   // PATCH 冲突与成功；跨用户不可改
   const b1Id = b1.data.id as number;
   assert.equal((await c.patch(`/blocks/${b1Id}`, { endTime: "11:00" })).status, 409);
@@ -699,6 +740,9 @@ test("时间块日程：CRUD、时间冲突校验、日历聚合与用户隔离"
   assert.equal((await c.delete(`/blocks/${b1Id}`)).status, 200);
   assert.equal((await c.delete(`/blocks/${b1Id}`)).status, 404);
   assert.equal((await c.get(`/blocks?from=${today}&to=${today}`)).data.blocks.length, 1);
+  for (const bid of [nightId, afterNight.data.id as number, night2.data.id as number]) {
+    assert.equal((await c.delete(`/blocks/${bid}`)).status, 200);
+  }
 });
 
 test("API 令牌与 Webhook 收集：生成、鉴权、撤销与隔离", async () => {

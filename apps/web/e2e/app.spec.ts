@@ -107,6 +107,34 @@ test("核心日常流程：初始化 → 快记 → 单次改期 → 完成 → 
   await expect(page.locator(".block-dialog")).toBeHidden();
   await expect(page.locator('.cal-item.cal-block:has-text("团队周会")')).toBeVisible();
 
+  // 5.3 时间块增强：跨午夜 23:00–01:00 拆到两天显示；拖拽时间块整体移动到另一天
+  await page.getByRole("button", { name: "新建时间块" }).click();
+  await expect(page.locator(".block-dialog")).toBeVisible();
+  await page.locator(".block-dialog input").nth(0).fill("跨夜发布");
+  await page.locator('.block-dialog input[aria-label="开始时间"]').fill("23:00");
+  await page.locator('.block-dialog input[aria-label="结束时间"]').fill("01:00");
+  await expect(page.locator(".block-dialog")).toContainText("次日 01:00");
+  await page.getByRole("button", { name: "创建时间块" }).click();
+  await expect(page.locator(".block-dialog")).toBeHidden();
+  await expect(page.locator('.cal-item.cal-block:has-text("跨夜发布")')).toHaveCount(2);
+  await expect(
+    page.locator(`.cal-cell[data-date="${dateKeys.today}"] .cal-item.cal-block`, { hasText: "跨夜发布" }),
+  ).toContainText("23:00–24:00");
+  await expect(
+    page.locator(`.cal-cell[data-date="${dateKeys.tomorrow}"] .cal-item.cal-block`, { hasText: "跨夜发布" }),
+  ).toContainText("00:00–01:00");
+  const teamBlock = page.locator(`.cal-cell[data-date="${dateKeys.today}"] .cal-item.cal-block`, {
+    hasText: "团队周会",
+  });
+  await expect(teamBlock).toBeVisible();
+  await teamBlock.dragTo(page.locator(`.cal-cell[data-date="${dateKeys.tomorrow}"]`));
+  await expect(
+    page.locator(`.cal-cell[data-date="${dateKeys.tomorrow}"] .cal-item.cal-block`, { hasText: "团队周会" }),
+  ).toBeVisible();
+  await expect(
+    page.locator(`.cal-cell[data-date="${dateKeys.today}"] .cal-item.cal-block`, { hasText: "团队周会" }),
+  ).toHaveCount(0);
+
   // 6. 全局搜索命令面板（Ctrl+P）
   await page.keyboard.press("Control+P");
   await expect(page.locator(".palette")).toBeVisible();

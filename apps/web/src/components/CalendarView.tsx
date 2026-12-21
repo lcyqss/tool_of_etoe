@@ -21,9 +21,53 @@ interface DayItem {
   virtual: boolean;
 }
 
+interface BlockSegment {
+  date: string;
+  start: string;
+  end: string;
+  continuesPrev: boolean;
+  continuesNext: boolean;
+}
+
+/** 把时间块拆成按天显示的段：结束早于开始视为跨到次日 */
+function blockSegments(block: TimeBlock): BlockSegment[] {
+  if (block.endTime > block.startTime) {
+    return [
+      {
+        date: block.date,
+        start: block.startTime,
+        end: block.endTime,
+        continuesPrev: false,
+        continuesNext: false,
+      },
+    ];
+  }
+  if (block.endTime === block.startTime) return [];
+  return [
+    {
+      date: block.date,
+      start: block.startTime,
+      end: "24:00",
+      continuesPrev: false,
+      continuesNext: true,
+    },
+    {
+      date: addDays(block.date, 1),
+      start: "00:00",
+      end: block.endTime,
+      continuesPrev: true,
+      continuesNext: false,
+    },
+  ];
+}
+
 type CalEntry =
-  | { kind: "block"; block: TimeBlock; sort: string }
+  | { kind: "block"; block: TimeBlock; segment: BlockSegment; sort: string }
   | { kind: "task"; row: Row; virtual: boolean; sort: string };
+
+type DragState =
+  | { kind: "instance"; id: number; from: string }
+  | { kind: "block"; id: number; from: string };
 
 function buildRange(mode: Mode, anchor: string): CalRange {
   if (mode === "week") {
@@ -80,7 +124,7 @@ export function CalendarView({
   onOpen: (t: Task) => void;
   onOpenInstance?: (r: Row) => void;
 }) {
-  const { state, today, offline, reschedule } = useStore();
+  const { state, today, offline, reschedule, notify } = useStore();
   const [mode, setMode] = useState<Mode>("month");
   const [anchor, setAnchor] = useState(today);
   const range = useMemo(() => buildRange(mode, anchor), [mode, anchor]);
@@ -91,7 +135,7 @@ export function CalendarView({
   const [blockDialog, setBlockDialog] = useState<TimeBlock | "new" | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const [dragging, setDragging] = useState<{ id: number; from: string } | null>(null);
+  const [dragging, setDragging] = useState<DragState | null>(null);
   const [dragOver, setDragOver] = useState<string | null>(null);
 
   useEffect(() => {
@@ -190,7 +234,15 @@ export function CalendarView({
     !virtual && row.inst.id > 0 && row.inst.status === "pending";
 
   function startDrag(e: DragEvent<HTMLDivElement>, row: Row) {
-    const payload = { id: row.inst.id, from: row.inst.dueDate };
+    const payload: DragState = { kind: "instance", id: row.inst.id, from: row.inst.dueDate };
+    setDragging(payload);
+    setDragOver(null);
+    e.dataTransfer.effectAllowed = "move";
+    e.dataTransfer.setData("text/plain", JSON.stringify(payload));
+  }
+
+  function startBlockDrag(e: DragEvent<HTMLDivElement>, block: TimeBlock, fromDate: string) {
+    const payload: DragState = { kind: "block", id: block.id, from: fromDate };
     setDragging(payload);
     setDragOver(null);
     e.dataTransfer.effectAllowed = "move";
@@ -200,6 +252,22 @@ export function CalendarView({
   function endDrag() {
     setDragging(null);
     setDragOver(null);
+  }
+
+  async function moveBlockToDate(id: number, date: string, fromDate: string) {
+    if (date === fromDate) return;
+    const previous = blocks;
+    setBlocks((cur) => cur.map((b) => (b.id === id ? { ...b, date } : b)));
+    try {
+      await api.updateBlock(id, { date });
+      notify("已移动时间块");
+      setBlocksVersion((v) => v + 1);
+    } catch (e) {
+      setBlocks(previous);
+      const msg = e instanceof Error ? e.message : "移动时间块失败";
+      setError(msg);
+      notify(msg);
+    }
   }
 
   function overCell(e: DragEvent<HTMLDivElement>, date: string) {
@@ -212,24 +280,45 @@ export function CalendarView({
   function dropCell(e: DragEvent<HTMLDivElement>, date: string) {
     if (!dragging) return;
     e.preventDefault();
+    let kind: DragState["kind"] = dragging.kind;
     let id = dragging.id;
     let from = dragging.from;
     try {
       const raw = e.dataTransfer.getData("text/plain");
       if (raw) {
-        const parsed = JSON.parse(raw) as { id?: unknown; from?: unknown };
+        const parsed = JSON.parse(raw) as { kind?: unknown; id?: unknown; from?: unknown };
+        if (parsed.kind === "instance" || parsed.kind === "block") kind = parsed.kind;
         if (typeof parsed.id === "number") id = parsed.id;
         if (typeof parsed.from === "string") from = parsed.from;
       }
     } catch {
       /* 用 state 里的拖拽信息兜底 */
     }
-    if (id > 0 && date !== from) reschedule(id, date);
+    if (kind === "instance") {
+      if (id > 0 && date !== from) reschedule(id, date);
+    } else if (date !== from) {
+      void moveBlockToDate(id, date, from);
+    }
     endDrag();
   }
 
   const title = rangeTitle(mode, anchor, range);
-  const blockCount = blocks.filter((b) => b.date >= range.from && b.date <= range.to).length;
+  const segmentsByDay = useMemo(() => {
+    const map = new Map<string, { block: TimeBlock; segment: BlockSegment }[]>();
+    for (const block of blocks) {
+      for (const segment of blockSegments(block)) {
+        if (segment.date < range.from || segment.date > range.to) continue;
+        const list = map.get(segment.date) ?? [];
+        list.push({ block, segment });
+        map.set(segment.date, list);
+      }
+    }
+    for (const list of map.values()) list.sort((a, b) => a.segment.start.localeCompare(b.segment.start));
+    return map;
+  }, [blocks, range.from, range.to]);
+  const visibleBlockIds = new Set<string>();
+  for (const list of segmentsByDay.values()) for (const { block } of list) visibleBlockIds.add(`${block.id}`);
+  const blockCount = visibleBlockIds.size;
   const totalCount = range.days.reduce((n, d) => n + (byDay.get(d)?.length ?? 0), 0) + blockCount;
 
   return (
@@ -290,9 +379,14 @@ export function CalendarView({
           ))}
           {range.days.map((date) => {
             const dayItems = byDay.get(date) ?? [];
-            const dayBlocks = blocks.filter((b) => b.date === date);
+            const dayBlocks = segmentsByDay.get(date) ?? [];
             const entries: CalEntry[] = [
-              ...dayBlocks.map((block) => ({ kind: "block" as const, block, sort: block.startTime })),
+              ...dayBlocks.map(({ block, segment }) => ({
+                kind: "block" as const,
+                block,
+                segment,
+                sort: segment.start,
+              })),
               ...dayItems.map(({ row, virtual }) => ({
                 kind: "task" as const,
                 row,
@@ -324,22 +418,35 @@ export function CalendarView({
                 <div className="cal-items">
                   {shownEntries.map((entry) => {
                     if (entry.kind === "block") {
-                      const { block } = entry;
+                      const { block, segment } = entry;
                       const project = block.projectId
                         ? state.projects.find((p) => p.id === block.projectId) ?? null
                         : null;
+                      const cross = block.endTime < block.startTime;
+                      const blockDrag = dragging?.kind === "block" && dragging.id === block.id;
+                      const timeText = cross
+                        ? segment.continuesPrev
+                          ? `00:00–${segment.end}`
+                          : `${segment.start}–24:00`
+                        : `${block.startTime}–${block.endTime}`;
                       return (
                         <div
-                          key={`block-${block.id}`}
-                          className="cal-item cal-block"
-                          title={`${block.startTime}–${block.endTime} ${block.title}${
+                          key={`block-${block.id}-${segment.date}`}
+                          className={`cal-item cal-block${cross ? " cal-block-cross" : ""}${
+                            segment.continuesPrev ? " is-cont" : ""
+                          }${blockDrag ? " is-dragging" : ""}`}
+                          draggable
+                          onDragStart={(e) => startBlockDrag(e, block, segment.date)}
+                          onDragEnd={endDrag}
+                          title={`${block.startTime}–${cross ? "次日 " : ""}${block.endTime} ${block.title}${
                             project ? ` · ${project.name}` : ""
-                          }${block.notes ? ` · ${block.notes}` : ""}`}
+                          }${block.notes ? ` · ${block.notes}` : ""} · 拖到另一天移动时间块`}
                         >
                           <button className="cal-item-main" onClick={() => setBlockDialog(block)}>
                             {project && <i className="cal-dot" style={{ background: project.color }} />}
                             <span className="cal-time">
-                              {block.startTime}–{block.endTime}
+                              {segment.continuesPrev ? "↳ " : ""}
+                              {timeText}
                             </span>
                             <span className="cal-item-title">{block.title}</span>
                           </button>
@@ -409,7 +516,7 @@ export function CalendarView({
       </div>
 
       <div className="hint cal-foot">
-        提示：拖拽待办色块到另一天可只改这一次；点待办打开任务，点「⋯」精确改期或跳过这次；点时间块可编辑或删除。超出服务器生成窗口的未来安排按循环规则推算显示。
+        提示：拖拽待办色块到另一天可只改这一次，拖拽时间块到另一天可整体移动；点待办打开任务，点「⋯」精确改期或跳过这次；点时间块可编辑或删除。超出服务器生成窗口的未来安排按循环规则推算显示。
       </div>
 
       {blockDialog && (
@@ -460,8 +567,8 @@ function BlockDialog({
       setError("请选择开始和结束时间");
       return;
     }
-    if (endTime <= startTime) {
-      setError("结束时间要晚于开始时间");
+    if (endTime === startTime) {
+      setError("开始和结束时间不能相同（跨午夜请让结束时间早于开始时间）");
       return;
     }
     const payload: TimeBlockInput = {
@@ -575,6 +682,11 @@ function BlockDialog({
             }}
           />
         </div>
+        {endTime < startTime && (
+          <div className="hint mt6">
+            结束时间早于开始时间：按跨到次日 {endTime} 结束处理（例如 23:00–01:00 表示到次日 01:00）。
+          </div>
+        )}
 
         <label className="auth-label">备注（可选）</label>
         <textarea
@@ -608,7 +720,7 @@ function BlockDialog({
             </button>
           </div>
         </div>
-        <p className="hint mt8">时间块只做日程规划，不额外发送提醒；同一天内不能与其它时间块重叠。</p>
+        <p className="hint mt8">时间块只做日程规划，不额外发送提醒；允许跨午夜（结束时间早于开始时间表示次日结束），不同时间块之间不能重叠。</p>
       </div>
     </div>
   );

@@ -2906,6 +2906,9 @@ textarea.control {
   white-space: nowrap;
 }
 
+.cal-block.is-cont {
+  opacity: 0.9;
+}
 .cal-block {
   background: #e8f0fb;
 }

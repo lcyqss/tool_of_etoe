@@ -1139,6 +1139,22 @@ export async function registerRoutes(app: FastifyInstance) {
   });
 
   // ---------- 时间块（日程规划） ----------
+  function clockMinutes(t: string): number {
+    const [h, m] = t.split(":").map(Number);
+    return h * 60 + m;
+  }
+
+  /** 时间块的绝对墙钟分钟区间：结束早于开始表示跨到次日；开始等于结束无效返回 null */
+  function blockSpan(date: string, startTime: string, endTime: string): { start: number; end: number } | null {
+    const s = clockMinutes(startTime);
+    const e = clockMinutes(endTime);
+    if (s === e) return null;
+    const [y, m, d] = date.split("-").map(Number);
+    const day = Math.floor(Date.UTC(y, m - 1, d) / 86_400_000) * 1440;
+    const duration = e > s ? e - s : 1440 - s + e;
+    return { start: day + s, end: day + s + duration };
+  }
+
   function assertBlockSlot(
     userId: number,
     date: string,
@@ -1146,35 +1162,48 @@ export async function registerRoutes(app: FastifyInstance) {
     endTime: string,
     excludeId = 0,
   ): void {
-    if (endTime <= startTime) throw bad("结束时间要晚于开始时间", "endTime");
-    const clash = db
+    if (startTime === endTime) {
+      throw bad("开始时间和结束时间不能相同（跨午夜请让结束时间早于开始时间）", "endTime");
+    }
+    const candidate = blockSpan(date, startTime, endTime);
+    if (!candidate) throw bad("时间不合法", "endTime");
+    const rows = db
       .prepare(
-        `SELECT id, title, start_time, end_time FROM time_block
-          WHERE user_id = ? AND deleted_at IS NULL AND date = ? AND id <> ?
-            AND start_time < ? AND end_time > ?
-          LIMIT 1`,
+        `SELECT id, title, date, start_time, end_time FROM time_block
+          WHERE user_id = ? AND deleted_at IS NULL AND date BETWEEN ? AND ? AND id <> ?`,
       )
-      .get(userId, date, excludeId, endTime, startTime) as
-      | { id: number; title: string; start_time: string; end_time: string }
-      | undefined;
-    if (clash) {
-      throw new ApiError(
-        409,
-        "BLOCK_CONFLICT",
-        `与「${clash.title}」（${clash.start_time}–${clash.end_time}）时间冲突`,
-        "startTime",
-      );
+      .all(userId, addDays(date, -1), addDays(date, 1), excludeId) as unknown as {
+      id: number;
+      title: string;
+      date: string;
+      start_time: string;
+      end_time: string;
+    }[];
+    for (const row of rows) {
+      const span = blockSpan(row.date, row.start_time, row.end_time);
+      if (!span) continue;
+      if (candidate.start < span.end && candidate.end > span.start) {
+        const nextDay = row.end_time < row.start_time ? " 次日" : "";
+        throw new ApiError(
+          409,
+          "BLOCK_CONFLICT",
+          `与「${row.title}」（${row.date} ${row.start_time}–${row.end_time}${nextDay}）时间冲突`,
+          "startTime",
+        );
+      }
     }
   }
 
   function blocksInRange(userId: number, from: string, to: string): Record<string, unknown>[] {
+    // 同时带上 from 前一天跨午夜延续到 from 的时间块，日历可在首日显示续接段
     return db
       .prepare(
         `SELECT * FROM time_block
-          WHERE user_id = ? AND deleted_at IS NULL AND date BETWEEN ? AND ?
-          ORDER BY date, start_time, id`,
+         WHERE user_id = ? AND deleted_at IS NULL
+           AND ((date BETWEEN ? AND ?) OR (date = ? AND end_time < start_time))
+         ORDER BY date, start_time, id`,
       )
-      .all(userId, from, to) as unknown as Record<string, unknown>[];
+      .all(userId, from, to, addDays(from, -1)) as unknown as Record<string, unknown>[];
   }
 
   app.get("/api/v1/blocks", async (req) => {
@@ -3076,7 +3105,8 @@ export async function registerRoutes(app: FastifyInstance) {
       lines.push(`UID:etoe-block-${b.id}@etoe`);
       lines.push(`DTSTAMP:${stamp}`);
       lines.push(`DTSTART:${icsUtc(zonedToUtc(b.date, b.start_time, user.timezone))}`);
-      lines.push(`DTEND:${icsUtc(zonedToUtc(b.date, b.end_time, user.timezone))}`);
+      const blockEndDate = b.end_time < b.start_time ? addDays(b.date, 1) : b.date;
+      lines.push(`DTEND:${icsUtc(zonedToUtc(blockEndDate, b.end_time, user.timezone))}`);
       lines.push(`SUMMARY:${icsEscape(b.title)}`);
       const desc = [b.notes?.trim(), b.project_name ? `#${b.project_name}` : ""].filter(Boolean).join(" ");
       if (desc) lines.push(`DESCRIPTION:${icsEscape(desc)}`);
@@ -3509,7 +3539,7 @@ export async function registerRoutes(app: FastifyInstance) {
         const date = dateStr(raw.date, "timeBlocks.date");
         const startTime = timeStr(raw.startTime ?? raw.start_time, "timeBlocks.startTime");
         const endTime = timeStr(raw.endTime ?? raw.end_time, "timeBlocks.endTime");
-        if (endTime <= startTime) throw bad("结束时间要晚于开始时间", "timeBlocks.endTime");
+        if (endTime === startTime) throw bad("开始时间和结束时间不能相同", "timeBlocks.endTime");
         const oldProject = raw.projectId ?? raw.project_id;
         const projectId = typeof oldProject === "number" ? projectMap.get(oldProject) ?? null : null;
         const createdAt = ts(raw.createdAt ?? raw.created_at, now);
