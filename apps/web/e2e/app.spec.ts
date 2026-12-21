@@ -350,9 +350,56 @@ test("核心日常流程：初始化 → 快记 → 单次改期 → 完成 → 
   await expect(offlineRow).toHaveClass(/is-done/);
   await expect(page.locator(".offline-banner")).toContainText("待同步");
 
+  // 10.1 离线收集箱：新增两条（本地临时 ID 标记待同步）、编辑与删除未同步条目
+  await page.locator(".sidebar .nav", { hasText: "收件箱" }).click();
+  await expect(page.locator(".inbox-capture")).toBeVisible();
+  await page.locator(".inbox-capture textarea").fill("离线速记甲");
+  await page.locator(".inbox-capture button", { hasText: "记下" }).click();
+  const offlineInboxA = page.locator(".inbox-item", { hasText: "离线速记甲" });
+  await expect(offlineInboxA).toBeVisible();
+  await expect(offlineInboxA).toContainText("待同步");
+  await page.locator(".inbox-capture textarea").fill("离线速记乙");
+  await page.locator(".inbox-capture button", { hasText: "记下" }).click();
+  const offlineInboxB = page.locator(".inbox-item", { hasText: "离线速记乙" });
+  await expect(offlineInboxB).toBeVisible();
+  await offlineInboxA.getByRole("button", { name: "编辑" }).click();
+  await page.locator(".inbox-edit").fill("离线速记甲-改");
+  await page.locator(".inbox-item.editing").getByRole("button", { name: "保存" }).click();
+  await expect(page.locator(".inbox-item", { hasText: "离线速记甲-改" })).toBeVisible();
+  // 离线新条目同步前不可转为任务
+  await expect(
+    page.locator(".inbox-item", { hasText: "离线速记甲-改" }).getByRole("button", { name: "转为任务" }),
+  ).toBeDisabled();
+  await offlineInboxB.getByRole("button", { name: "删除" }).click();
+  await expect(offlineInboxB).toBeHidden();
+
+  // 10.2 离线专注记录：先本地计入今日汇总，联网后补交
+  await page.locator(".focus-btn").click();
+  await expect(page.locator(".focus-modal")).toBeVisible();
+  await page.locator(".focus-mode button", { hasText: "正计时" }).click();
+  await page.getByRole("button", { name: "开始专注" }).click();
+  await page.waitForTimeout(1100);
+  await page.getByRole("button", { name: "结束并记录" }).click();
+  await expect(page.locator(".focus-today")).toContainText("1 次", { timeout: 10_000 });
+  await page.locator('.focus-modal button[aria-label="关闭专注"]').click();
+  await expect(page.locator(".focus-modal")).toBeHidden();
+
   await page.context().setOffline(false);
-  await expect(page.locator(".offline-banner")).toBeHidden({ timeout: 10_000 });
+  await expect(page.locator(".offline-banner")).toBeHidden({ timeout: 15_000 });
+  await expect(page.locator(".inbox-item", { hasText: "离线速记甲-改" })).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator(".inbox-item", { hasText: "离线速记甲-改" })).not.toContainText("待同步");
+  await expect(page.locator(".inbox-item", { hasText: "离线速记乙" })).toHaveCount(0);
+  await page.locator(".sidebar .nav", { hasText: "今日" }).click();
   await expect(page.locator('.row:has-text("测试任务")')).toHaveClass(/is-done/);
   await page.reload();
   await expect(page.locator('.row:has-text("测试任务")')).toHaveClass(/is-done/, { timeout: 10_000 });
+  // 刷新后服务端已有离线收集箱与离线专注记录
+  await page.locator(".sidebar .nav", { hasText: "收件箱" }).click();
+  const syncedInboxA = page.locator(".inbox-item", { hasText: "离线速记甲-改" });
+  await expect(syncedInboxA).toBeVisible({ timeout: 10_000 });
+  await expect(syncedInboxA).not.toContainText("待同步");
+  await expect(page.locator(".inbox-item", { hasText: "离线速记乙" })).toHaveCount(0);
+  await page.locator(".focus-btn").click();
+  await expect(page.locator(".focus-today")).toContainText("2 次", { timeout: 10_000 });
+  await page.locator('.focus-modal button[aria-label="关闭专注"]').click();
 });

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useStore } from "../store";
-import { api, type ApiFocusRange } from "../lib/api";
+import { ApiError, api, type ApiFocusRange, type ApiFocusSession } from "../lib/api";
 import { Clock as ClockIcon, X } from "./Icons";
 
 const RUN_KEY = "etoe.focus.run.v1";
@@ -76,7 +76,7 @@ function formatMinutes(seconds: number): string {
 
 /** 顶栏专注计时器：番茄钟倒计时 / 正计时，刷新或关掉弹窗都不中断，完成自动记录耗时 */
 export function FocusTimer() {
-  const { state, today, notify } = useStore();
+  const { state, today, notify, queueOffline, pendingOps } = useStore();
   const [run, setRun] = useState<FocusRun | null>(() => loadRun());
   const [now, setNow] = useState(() => Date.now());
   const [open, setOpen] = useState(false);
@@ -100,7 +100,7 @@ export function FocusTimer() {
 
   useEffect(() => {
     if (open) void refreshToday();
-  }, [open, refreshToday]);
+  }, [open, refreshToday, pendingOps]);
 
   useEffect(() => {
     if (!run || run.activeSince === null) return;
@@ -119,15 +119,17 @@ export function FocusTimer() {
       setSaving(true);
       setError("");
       const durationSeconds = Math.min(86400, Math.max(1, Math.round(ms / 1000)));
+      const endedAt = new Date().toISOString();
+      const payload = {
+        taskId: r.taskId,
+        mode: r.mode,
+        targetMinutes: r.mode === "pomodoro" ? r.targetMinutes : null,
+        startedAt: new Date(r.startedAt).toISOString(),
+        endedAt,
+        durationSeconds,
+      };
       try {
-        await api.createFocus({
-          taskId: r.taskId,
-          mode: r.mode,
-          targetMinutes: r.mode === "pomodoro" ? r.targetMinutes : null,
-          startedAt: new Date(r.startedAt).toISOString(),
-          endedAt: new Date().toISOString(),
-          durationSeconds,
-        });
+        await api.createFocus(payload);
         writeRun(null);
         setRun(null);
         completingRef.current = false;
@@ -138,6 +140,46 @@ export function FocusTimer() {
         );
         void refreshToday();
       } catch (e) {
+        if (e instanceof ApiError && e.status === 0) {
+          // 离线：进入统一离线队列，本地先计入今日汇总，联网后自动补交
+          queueOffline({ type: "focus-create", payload });
+          writeRun(null);
+          setRun(null);
+          completingRef.current = false;
+          const session: ApiFocusSession = {
+            id: -Date.now(),
+            taskId: r.taskId,
+            title: r.taskTitle,
+            mode: payload.mode,
+            targetMinutes: payload.targetMinutes,
+            startedAt: payload.startedAt,
+            endedAt: payload.endedAt,
+            durationSeconds: payload.durationSeconds,
+            createdAt: new Date().toISOString(),
+          };
+          setTodayFocus((prev) => {
+            const base: ApiFocusRange = prev ?? {
+              from: today,
+              to: today,
+              today,
+              totalSeconds: 0,
+              totalSessions: 0,
+              sessions: [],
+            };
+            return {
+              ...base,
+              sessions: [session, ...base.sessions],
+              totalSeconds: base.totalSeconds + durationSeconds,
+              totalSessions: base.totalSessions + 1,
+            };
+          });
+          notify(
+            auto
+              ? `专注完成，已离线记录 ${formatMinutes(durationSeconds)}，联网后自动同步`
+              : `已离线记录 ${formatMinutes(durationSeconds)} 专注，联网后自动同步`,
+          );
+          return;
+        }
         completingRef.current = false;
         setError(e instanceof Error ? e.message : "保存失败");
         // 保留暂停后的状态，界面提供「重试保存」
@@ -145,7 +187,7 @@ export function FocusTimer() {
         setSaving(false);
       }
     },
-    [notify, refreshToday],
+    [notify, refreshToday, queueOffline, today],
   );
 
   // 番茄钟到点：自动停在目标时长并保存；保存失败时保留界面让用户重试

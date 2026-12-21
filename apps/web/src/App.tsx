@@ -1112,7 +1112,10 @@ function InboxView({ onOpen }: { onOpen: (t: Task) => void }) {
               ) : (
                 <>
                   <div className="inbox-item-main">
-                    <div className="inbox-item-text">{item.content}</div>
+                    <div className="inbox-item-text">
+                      {item.content}
+                      {item.id < 0 && <em className="badge">待同步</em>}
+                    </div>
                     <div className="hint">
                       {new Date(item.createdAt).toLocaleString("zh-CN", {
                         month: "numeric",
@@ -1126,7 +1129,8 @@ function InboxView({ onOpen }: { onOpen: (t: Task) => void }) {
                   <div className="inbox-item-actions">
                     <button
                       className="ghost sm"
-                      disabled={convertingId === item.id}
+                      disabled={convertingId === item.id || item.id < 0}
+                      title={item.id < 0 ? "离线速记同步后才能转为任务" : undefined}
                       onClick={() => void convert(item)}
                     >
                       {convertingId === item.id ? "转换中…" : "转为任务"}

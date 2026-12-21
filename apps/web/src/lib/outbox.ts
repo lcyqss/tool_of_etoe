@@ -25,12 +25,51 @@ export type OutboxOp =
       type: "bulk";
       ids: number[];
       action: "done" | "skip" | "postpone";
+    }
+  | {
+      id: string;
+      at: string;
+      type: "inbox-create";
+      tempId: number;
+      content: string;
+    }
+  | {
+      id: string;
+      at: string;
+      type: "inbox-update";
+      itemId: number;
+      content: string;
+    }
+  | {
+      id: string;
+      at: string;
+      type: "inbox-delete";
+      itemId: number;
+      hard?: boolean;
+    }
+  | {
+      id: string;
+      at: string;
+      type: "focus-create";
+      payload: {
+        taskId: number | null;
+        title?: string;
+        mode: "pomodoro" | "stopwatch";
+        targetMinutes: number | null;
+        startedAt: string;
+        endedAt: string;
+        durationSeconds: number;
+      };
     };
 
 export type NewOutboxOp =
   | Omit<Extract<OutboxOp, { type: "instance-action" }>, "id" | "at">
   | Omit<Extract<OutboxOp, { type: "patch-instance" }>, "id" | "at">
-  | Omit<Extract<OutboxOp, { type: "bulk" }>, "id" | "at">;
+  | Omit<Extract<OutboxOp, { type: "bulk" }>, "id" | "at">
+  | Omit<Extract<OutboxOp, { type: "inbox-create" }>, "id" | "at">
+  | Omit<Extract<OutboxOp, { type: "inbox-update" }>, "id" | "at">
+  | Omit<Extract<OutboxOp, { type: "inbox-delete" }>, "id" | "at">
+  | Omit<Extract<OutboxOp, { type: "focus-create" }>, "id" | "at">;
 
 const KEY = "etoe.outbox.v1";
 
@@ -55,6 +94,18 @@ function isOp(x: unknown): x is OutboxOp {
       o.ids.every((n) => typeof n === "number") &&
       ["done", "skip", "postpone"].includes(String(o.action))
     );
+  }
+  if (o.type === "inbox-create") {
+    return typeof o.tempId === "number" && typeof o.content === "string";
+  }
+  if (o.type === "inbox-update") {
+    return typeof o.itemId === "number" && typeof o.content === "string";
+  }
+  if (o.type === "inbox-delete") {
+    return typeof o.itemId === "number" && (o.hard === undefined || typeof o.hard === "boolean");
+  }
+  if (o.type === "focus-create") {
+    return !!o.payload && typeof o.payload === "object";
   }
   return false;
 }

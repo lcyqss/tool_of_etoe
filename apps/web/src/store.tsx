@@ -68,6 +68,8 @@ interface StoreValue {
   offline: boolean;
   /** 尚未同步到服务器的离线操作数量 */
   pendingOps: number;
+  /** 把一个离线操作入队（供专注计时器等组件在断网时复用统一队列） */
+  queueOffline: (op: NewOutboxOp) => void;
   /** 设置保存成功的时刻（毫秒），0 表示还没保存过 */
   settingsSavedAt: number;
   toast: ToastState | null;
@@ -161,6 +163,13 @@ function clearSnapshot(): void {
 
 function isNetworkError(err: unknown): boolean {
   return err instanceof ApiError && err.status === 0;
+}
+
+let localTempSeq = 0;
+/** 离线新建收集箱条目的本地临时负数 ID（真实 int 范围内且不会与已有负数冲突） */
+function newLocalTempId(): number {
+  localTempSeq = (localTempSeq + 1) % 1000;
+  return -(Date.now() * 1000 + localTempSeq);
 }
 
 /** 本地当天结束时刻，用来乐观更新「今天不再提醒」；联网后以服务器时区结果为准 */
@@ -257,15 +266,28 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         const ops = loadOutbox();
         if (ops.length === 0) break;
         const op = ops[0];
+        let tempMap: { tempId: number; realId: number } | null = null;
+        let obsolete = false;
         try {
           if (op.type === "instance-action") {
             await api.instanceAction(op.instanceId, op.action, op.body);
           } else if (op.type === "patch-instance") {
             await api.patchInstance(op.instanceId, op.body);
-          } else {
+          } else if (op.type === "bulk") {
             await api.bulkInstances(op.ids, op.action);
+          } else if (op.type === "inbox-create") {
+            const created = await api.createInbox(op.content);
+            tempMap = { tempId: op.tempId, realId: created.id };
+          } else if (op.type === "inbox-update") {
+            if (op.itemId < 0) obsolete = true;
+            else await api.updateInbox(op.itemId, op.content);
+          } else if (op.type === "inbox-delete") {
+            if (op.itemId < 0) obsolete = true;
+            else await api.deleteInbox(op.itemId, op.hard === true);
+          } else if (op.type === "focus-create") {
+            await api.createFocus(op.payload);
           }
-          success += 1;
+          if (!obsolete) success += 1;
         } catch (err) {
           if (err instanceof ApiError && (err.status === 0 || err.status === 401)) {
             blocked = true;
@@ -274,9 +296,19 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           failed += 1;
           if (!firstError) firstError = err instanceof Error ? err.message : "服务器拒绝了操作";
         }
-        // 成功或明确被拒绝的都出队
-        saveOutbox(loadOutbox().filter((x) => x.id !== op.id));
-        setPendingOps(loadOutbox().length);
+        // 成功或明确被拒绝的都出队；离线新建速记成功后把后续引用临时 ID 的更新/删除改写为真实 ID
+        let remaining = loadOutbox().filter((x) => x.id !== op.id);
+        const createdRef = tempMap as { tempId: number; realId: number } | null;
+        if (createdRef) {
+          remaining = remaining.map((x) => {
+            if ((x.type === "inbox-update" || x.type === "inbox-delete") && x.itemId === createdRef.tempId) {
+              return { ...x, itemId: createdRef.realId };
+            }
+            return x;
+          });
+        }
+        saveOutbox(remaining);
+        setPendingOps(remaining.length);
       }
     } finally {
       flushingRef.current = false;
@@ -969,43 +1001,107 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const addInboxItem = useCallback(
     async (content: string) => {
+      const text = content.trim();
+      if (!text) {
+        notify("先写点什么吧");
+        throw new Error("EMPTY_CONTENT");
+      }
       try {
-        await api.createInbox(content);
+        await api.createInbox(text);
         await loadAll();
         notify("已记到收集箱");
       } catch (err) {
+        if (isNetworkError(err)) {
+          const tempId = newLocalTempId();
+          const now = new Date().toISOString();
+          setState((s) => ({
+            ...s,
+            inbox: [
+              { id: tempId, content: text, createdAt: now, updatedAt: now, convertedAt: null },
+              ...s.inbox,
+            ],
+          }));
+          queueOp({ type: "inbox-create", tempId, content: text });
+          notify("已记到收集箱（离线，联网后自动同步）");
+          return;
+        }
         notify(err instanceof Error ? err.message : "保存失败");
         throw err;
       }
     },
-    [loadAll, notify],
+    [loadAll, notify, queueOp],
   );
 
   const updateInboxItem = useCallback(
     async (id: number, content: string) => {
+      const text = content.trim();
+      if (!text) {
+        notify("内容不能为空");
+        throw new Error("EMPTY_CONTENT");
+      }
+      const now = new Date().toISOString();
+      if (id < 0) {
+        setState((s) => ({
+          ...s,
+          inbox: s.inbox.map((i) => (i.id === id ? { ...i, content: text, updatedAt: now } : i)),
+        }));
+        queueOp({ type: "inbox-update", itemId: id, content: text });
+        notify("已保存（离线，联网后自动同步）");
+        return;
+      }
       try {
-        await api.updateInbox(id, content);
+        await api.updateInbox(id, text);
         await loadAll();
         notify("已保存");
       } catch (err) {
+        if (isNetworkError(err)) {
+          setState((s) => ({
+            ...s,
+            inbox: s.inbox.map((i) => (i.id === id ? { ...i, content: text, updatedAt: now } : i)),
+          }));
+          queueOp({ type: "inbox-update", itemId: id, content: text });
+          notify("已保存（离线，联网后自动同步）");
+          return;
+        }
         notify(err instanceof Error ? err.message : "保存失败");
         throw err;
       }
     },
-    [loadAll, notify],
+    [loadAll, notify, queueOp],
   );
 
   const deleteInboxItem = useCallback(
     async (id: number) => {
+      if (id < 0) {
+        setState((s) => ({ ...s, inbox: s.inbox.filter((i) => i.id !== id) }));
+        // 离线新建、还没同步过的条目：直接撤销它的入队操作，服务端不会留下再删掉的记录
+        const remaining = loadOutbox().filter(
+          (op) =>
+            !(
+              (op.type === "inbox-create" && op.tempId === id) ||
+              ((op.type === "inbox-update" || op.type === "inbox-delete") && op.itemId === id)
+            ),
+        );
+        saveOutbox(remaining);
+        setPendingOps(remaining.length);
+        notify("已删除速记");
+        return;
+      }
       try {
         await api.deleteInbox(id);
         await loadAll();
         notify("已删除速记");
       } catch (err) {
+        if (isNetworkError(err)) {
+          setState((s) => ({ ...s, inbox: s.inbox.filter((i) => i.id !== id) }));
+          queueOp({ type: "inbox-delete", itemId: id });
+          notify("已删除速记（离线，联网后自动同步）");
+          return;
+        }
         notify(err instanceof Error ? err.message : "删除失败");
       }
     },
-    [loadAll, notify],
+    [loadAll, notify, queueOp],
   );
 
   const convertInboxItem = useCallback(
@@ -1101,6 +1197,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     syncMinutes,
     offline,
     pendingOps,
+    queueOffline: queueOp,
     settingsSavedAt,
     toast,
     notify,
