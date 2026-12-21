@@ -20,7 +20,17 @@ import { addDays, diffDays, localDate, localTime, nowIso, zonedToUtc } from "./t
 import { addClient, addStream, clientCount, clientCounts } from "./realtime.ts";
 import { backupInfo } from "./backupInfo.ts";
 import { generateRecoveryCodes, generateTotpSecret, normalizeRecoveryCode, otpauthUri, verifyTotp } from "./totp.ts";
-import { dispatchWebhookEvent, deliverTestWebhook, webhookEndpointById, webhookEndpointOut, webhookSecret, WEBHOOK_EVENTS } from "./webhooks.ts";
+import {
+  dispatchWebhookEvent,
+  deliverTestWebhook,
+  listWebhookDeliveries,
+  retryWebhookDelivery,
+  webhookDeliveryOut,
+  webhookEndpointById,
+  webhookEndpointOut,
+  webhookSecret,
+  WEBHOOK_EVENTS,
+} from "./webhooks.ts";
 import { claimReminder, getReminderPolicy, logReminderEvent } from "./reminders.ts";
 import {
   assertEnabled,
@@ -817,7 +827,30 @@ export async function registerRoutes(app: FastifyInstance) {
       )
       .run(ts, ts, id, user.id);
     if (Number(info.changes) === 0) throw new ApiError(404, "NOT_FOUND", "Webhook 不存在");
+    db.prepare("DELETE FROM webhook_delivery WHERE endpoint_id = ? AND user_id = ?").run(id, user.id);
     return { ok: true };
+  });
+
+  app.get("/api/v1/webhooks/:id/deliveries", async (req) => {
+    const user = requireUser(req);
+    const id = Number((req.params as { id: string }).id);
+    const row = webhookEndpointById(user.id, id);
+    if (!row) throw new ApiError(404, "NOT_FOUND", "Webhook 不存在");
+    const q = (req.query ?? {}) as Record<string, string | undefined>;
+    const limit = Math.min(100, Math.max(1, Number(q.limit ?? 20) || 20));
+    return { endpointId: id, items: listWebhookDeliveries(user.id, id, limit).map(webhookDeliveryOut) };
+  });
+
+  app.post("/api/v1/webhooks/deliveries/:id/retry", async (req) => {
+    const user = requireUser(req);
+    const id = Number((req.params as { id: string }).id);
+    if (!Number.isInteger(id) || id <= 0) throw new ApiError(404, "NOT_FOUND", "投递记录不存在");
+    const result = await retryWebhookDelivery(user.id, id);
+    if (result.kind === "not_found") throw new ApiError(404, "NOT_FOUND", "投递记录不存在");
+    if (result.kind === "pending") {
+      throw new ApiError(409, "DELIVERY_PENDING", "这条投递正在重试队列中，请稍后再看");
+    }
+    return webhookDeliveryOut(result.delivery);
   });
 
   app.post("/api/v1/webhooks/:id/test", async (req) => {

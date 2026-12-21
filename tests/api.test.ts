@@ -136,6 +136,9 @@ before(async () => {
       PORT: String(port),
       HOST: "127.0.0.1",
       ETOE_TRUST_PROXY: "0",
+      // 测试里把 Webhook 重试退避与 worker 间隔缩短到毫秒级
+      ETOE_WEBHOOK_RETRY_BASE_MS: "20",
+      ETOE_WEBHOOK_WORKER_MS: "30",
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -907,6 +910,137 @@ test("出站 Webhook：事件投递、HMAC 签名、筛选、测试与失败记�
     if (server) {
       await new Promise<void>((resolve) => server!.close(() => resolve()));
     }
+  }
+});
+
+test("出站 Webhook 队列：失败自动退避重试、投递历史与手动重投", async () => {
+  const c = new Client();
+  assert.equal((await c.post("/auth/login", { username: "tzuser", password: "password123" })).status, 200);
+  const alice = new Client();
+  assert.equal((await alice.post("/auth/login", { username: "alice", password: "password123" })).status, 200);
+  const waitUntil = async (fn: () => boolean | Promise<boolean>, timeoutMs = 5000) => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (await fn()) return;
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    assert.fail("等待条件超时");
+  };
+
+  interface Hit {
+    path: string;
+    event: string;
+    delivery: string;
+    signature: string;
+    raw: string;
+  }
+  const hits: Hit[] = [];
+  let flakyCount = 0;
+  const server = createServer((req, res) => {
+    let body = "";
+    req.on("data", (chunk) => (body += chunk));
+    req.on("end", () => {
+      const path = req.url ?? "/";
+      hits.push({
+        path,
+        event: String(req.headers["x-etoe-event"] ?? ""),
+        delivery: String(req.headers["x-etoe-delivery"] ?? ""),
+        signature: String(req.headers["x-etoe-signature"] ?? ""),
+        raw: body,
+      });
+      if (path.startsWith("/flaky")) {
+        flakyCount++;
+        if (flakyCount <= 2) {
+          res.writeHead(500, { "Content-Type": "text/plain" });
+          res.end("fail");
+          return;
+        }
+      }
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end('{"ok":true}');
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const port = (server.address() as { port: number }).port;
+  const base = `http://127.0.0.1:${port}`;
+  try {
+    // 前两次 500、第三次 200：同一 deliveryId 重试 3 次，payload/签名保持一致
+    const ep = await c.post("/webhooks", { name: "重试接收端", url: `${base}/flaky`, events: ["task.completed"] });
+    assert.equal(ep.status, 201, ep.text);
+    const today = (await bootstrap(c)).today as string;
+    const task = await createTask(c, { title: "队列重试任务", startDate: today });
+    const inst = await findInstance(c, task.id);
+    assert.equal((await c.post(`/instances/${inst.id}/done`, { by: "web" })).status, 200);
+
+    await waitUntil(() => hits.filter((h) => h.path.startsWith("/flaky")).length >= 3, 5000);
+    const retryHits = hits.filter((h) => h.path.startsWith("/flaky"));
+    assert.equal(retryHits.length, 3);
+    assert.ok(retryHits.every((h) => h.event === "task.completed"));
+    assert.equal(new Set(retryHits.map((h) => h.delivery)).size, 1, "重试应复用同一个 X-eToe-Delivery");
+    assert.equal(new Set(retryHits.map((h) => h.raw)).size, 1, "重试应复用同一 payload");
+    assert.equal(new Set(retryHits.map((h) => h.signature)).size, 1);
+    const expectedSig = "sha256=" + createHmac("sha256", ep.data.secret).update(retryHits[0].raw).digest("hex");
+    assert.equal(retryHits[0].signature, expectedSig);
+
+    let history: any[] = [];
+    await waitUntil(async () => {
+      const r = await c.get(`/webhooks/${ep.data.id}/deliveries?limit=10`);
+      history = r.data.items;
+      return history.length === 1 && history[0].status === "success";
+    }, 5000);
+    assert.equal(history[0].attempts, 3);
+    assert.equal(history[0].maxAttempts, 5);
+    assert.equal(history[0].lastStatus, 200);
+    assert.equal(history[0].lastError, null);
+    assert.equal(history[0].event, "task.completed");
+    assert.equal(history[0].deliveryId, retryHits[0].delivery);
+    assert.ok(history[0].finishedAt);
+    const epRow = (await c.get("/webhooks")).data.items.find((x: any) => x.id === ep.data.id);
+    assert.equal(epRow.lastStatus, 200);
+    assert.equal(epRow.lastError, null);
+
+    // 用户隔离与未登录保护
+    assert.equal((await alice.get(`/webhooks/${ep.data.id}/deliveries`)).status, 404);
+    assert.equal((await alice.post(`/webhooks/deliveries/${history[0].id}/retry`, {})).status, 404);
+    assert.equal((await new Client().get(`/webhooks/${ep.data.id}/deliveries`)).status, 401);
+
+    // 测试 ping 失败也会留下历史；修好地址后手动重投成功（同一条记录 attempts 重置）
+    const deadPort = await getFreePort();
+    const ep2 = await c.post("/webhooks", {
+      name: "手动重投",
+      url: `http://127.0.0.1:${deadPort}/fail`,
+      events: ["task.skipped"],
+    });
+    assert.equal(ep2.status, 201, ep2.text);
+    const failPing = await c.post(`/webhooks/${ep2.data.id}/test`, {});
+    assert.equal(failPing.status, 200, failPing.text);
+    assert.equal(failPing.data.ok, false);
+    assert.ok(String(failPing.data.error).length > 0);
+    assert.match(String(failPing.data.deliveryId), /^[0-9a-f]{16}$/);
+    const h2 = (await c.get(`/webhooks/${ep2.data.id}/deliveries`)).data.items;
+    assert.equal(h2.length, 1);
+    assert.equal(h2[0].status, "failed");
+    assert.equal(h2[0].attempts, 1);
+    assert.equal(h2[0].event, "ping");
+    assert.ok(String(h2[0].lastError).length > 0);
+    assert.equal((await c.patch(`/webhooks/${ep2.data.id}`, { url: `${base}/ok` })).status, 200);
+    const retried = await c.post(`/webhooks/deliveries/${h2[0].id}/retry`, {});
+    assert.equal(retried.status, 200, retried.text);
+    assert.equal(retried.data.id, h2[0].id);
+    assert.equal(retried.data.status, "success");
+    assert.equal(retried.data.attempts, 1);
+    assert.equal(retried.data.lastStatus, 200);
+    await waitUntil(() => hits.some((h) => h.path.startsWith("/ok") && h.event === "ping"), 3000);
+    const h2b = (await c.get(`/webhooks/${ep2.data.id}/deliveries`)).data.items;
+    assert.equal(h2b.length, 1);
+    assert.equal(h2b[0].status, "success");
+
+    // 删除端点同步清理投递历史
+    assert.equal((await c.delete(`/webhooks/${ep2.data.id}`)).status, 200);
+    assert.equal((await c.get(`/webhooks/${ep2.data.id}/deliveries`)).status, 404);
+    assert.equal((await c.delete(`/webhooks/${ep.data.id}`)).status, 200);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
 

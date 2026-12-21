@@ -5,6 +5,7 @@ import websocket from "@fastify/websocket";
 import { db, setState, type UserRow } from "./db.ts";
 import { registerRoutes } from "./routes.ts";
 import { materialize } from "./materialize.ts";
+import { runDueWebhookDeliveries } from "./webhooks.ts";
 import { nowIso } from "./time.ts";
 
 // 线上 API 在 Caddy / web 容器反代后面：信任 X-Forwarded-* 才能拿到真实客户端 IP、
@@ -70,3 +71,12 @@ const host = process.env.HOST ?? "127.0.0.1";
 
 await app.listen({ port, host });
 app.log.info(`eToe API → http://${host}:${port}/api/v1/health`);
+
+// 出站 Webhook 重试 worker：默认每 5 秒扫一次到期投递；进程重启后也会继续未完成的退避重试
+const webhookWorkerRaw = Number(process.env.ETOE_WEBHOOK_WORKER_MS ?? 5000);
+const webhookWorkerMs = Number.isFinite(webhookWorkerRaw) && webhookWorkerRaw >= 20 ? webhookWorkerRaw : 5000;
+const webhookTimer = setInterval(() => {
+  void runDueWebhookDeliveries();
+}, webhookWorkerMs);
+webhookTimer.unref();
+void runDueWebhookDeliveries();

@@ -234,6 +234,29 @@ function initReminderReliability(): void {
   `);
 }
 
+function initWebhookDeliveryQueue(): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS webhook_delivery (
+      id              INTEGER PRIMARY KEY,
+      user_id         INTEGER NOT NULL REFERENCES user(id),
+      endpoint_id     INTEGER NOT NULL,
+      delivery_id     TEXT NOT NULL,
+      event           TEXT NOT NULL,
+      payload         TEXT NOT NULL,
+      status          TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','success','failed')),
+      attempts        INTEGER NOT NULL DEFAULT 0,
+      max_attempts    INTEGER NOT NULL DEFAULT 5,
+      last_status     INTEGER,
+      last_error      TEXT,
+      next_attempt_at TEXT NOT NULL,
+      finished_at     TEXT,
+      created_at      TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS ix_webhook_delivery_user ON webhook_delivery(user_id, id);
+    CREATE INDEX IF NOT EXISTS ix_webhook_delivery_due ON webhook_delivery(status, next_attempt_at);
+  `);
+}
+
 function runMigrations(): void {
   db.exec("CREATE TABLE IF NOT EXISTS schema_migration (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)");
   const appliedRows = db.prepare("SELECT version FROM schema_migration").all() as unknown as { version: number }[];
@@ -249,6 +272,7 @@ function runMigrations(): void {
     { version: 8, name: "webhooks", up: initWebhookTable },
     { version: 9, name: "calendar-subscriptions", up: initCalendarSubscriptionTable },
     { version: 10, name: "reminder-reliability", up: initReminderReliability },
+    { version: 11, name: "webhook-delivery-queue", up: initWebhookDeliveryQueue },
   ];
   for (const m of migrations) {
     if (applied.has(m.version)) continue;

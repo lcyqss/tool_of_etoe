@@ -151,9 +151,19 @@ test("核心日常流程：初始化 → 快记 → 单次改期 → 完成 → 
   // 8.2 出站 Webhook：添加一个地址（不会立即投递）
   await expect(page.locator(".settings")).toContainText("出站 Webhook");
   await page.locator(".webhook-name-input").fill("E2E 自动化");
-  await page.locator(".webhook-url-input").fill("https://example.com/hook");
+  await page.locator(".webhook-url-input").fill("http://127.0.0.1:4179/hook");
   await page.getByRole("button", { name: "添加 Webhook" }).click();
-  await expect(page.locator(".webhook-row", { hasText: "E2E 自动化" })).toBeVisible();
+  const webhookRow = page.locator(".webhook-row", { hasText: "E2E 自动化" });
+  await expect(webhookRow).toBeVisible();
+  // 测试投递会写入持久队列并出现在投递历史里
+  await webhookRow.getByRole("button", { name: "测试" }).click();
+  await expect(webhookRow).toContainText("最近投递 HTTP 200", { timeout: 10_000 });
+  await webhookRow.getByRole("button", { name: "投递记录" }).click();
+  const webhookHistory = page.locator(".webhook-history");
+  await expect(webhookHistory).toBeVisible();
+  await expect(webhookHistory).toContainText("测试 ping");
+  await expect(webhookHistory).toContainText("成功");
+  await expect(webhookHistory).toContainText("第 1/1 次");
   // 8.3 日历订阅：生成 ICS 订阅地址
   await expect(page.locator(".settings")).toContainText("日历订阅");
   await page.getByRole("button", { name: "生成订阅地址" }).click();

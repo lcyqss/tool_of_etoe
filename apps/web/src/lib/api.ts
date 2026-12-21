@@ -158,6 +158,21 @@ export interface ApiWebhookEndpoint {
   lastError: string | null;
 }
 
+export interface ApiWebhookDelivery {
+  id: number;
+  endpointId: number;
+  deliveryId: string;
+  event: string;
+  status: "pending" | "success" | "failed";
+  attempts: number;
+  maxAttempts: number;
+  lastStatus: number | null;
+  lastError: string | null;
+  nextAttemptAt: string;
+  finishedAt: string | null;
+  createdAt: string;
+}
+
 export interface ApiFocusSession {
   id: number;
   taskId: number | null;
@@ -594,10 +609,21 @@ export const api = {
     request<ApiWebhookEndpoint>(`/webhooks/${id}`, { method: "PATCH", body: JSON.stringify(patch) }),
   deleteWebhook: (id: number) => request<{ ok: true }>(`/webhooks/${id}`, { method: "DELETE" }),
   testWebhook: (id: number) =>
-    request<{ endpointId: number; ok: boolean; status: number | null; error: string }>(`/webhooks/${id}/test`, {
+    request<{
+      endpointId: number;
+      ok: boolean;
+      status: number | null;
+      error: string;
+      deliveryId?: string;
+      attempts?: number;
+    }>(`/webhooks/${id}/test`, {
       method: "POST",
       body: "{}",
     }),
+  webhookDeliveries: (id: number, limit = 20) =>
+    request<{ endpointId: number; items: ApiWebhookDelivery[] }>(`/webhooks/${id}/deliveries?limit=${limit}`),
+  retryWebhookDelivery: (id: number) =>
+    request<ApiWebhookDelivery>(`/webhooks/deliveries/${id}/retry`, { method: "POST", body: "{}" }),
 
   calendarSubscription: () =>
     request<{ url: string | null; createdAt: string | null; lastAccessedAt: string | null }>(

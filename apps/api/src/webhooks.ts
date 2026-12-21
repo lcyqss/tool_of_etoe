@@ -1,7 +1,9 @@
 /**
  * 出站 Webhook：用户配置 HTTP(S) 地址，eToe 在任务/收件箱事件发生时 POST JSON。
- * 尽力投递（5 秒超时，不重试），结果写回 endpoint 的 last_* 字段供设置页排查。
- * 请求头 X-eToe-Signature 为 HMAC-SHA256(secret, rawBody)，格式 "sha256=<hex>"。
+ * 事件先持久化到 webhook_delivery 队列（重试 5 次、指数退避、崩溃重启后可继续），
+ * 结果写回 delivery 历史与 endpoint 的 last_* 字段供设置页排查。
+ * 请求头 X-eToe-Signature 为 HMAC-SHA256(secret, rawBody)，格式 "sha256=<hex>"；
+ * X-eToe-Delivery 同一条投递的各次重试保持不变，便于接收端幂等去重。
  */
 import { createHmac, randomBytes } from "node:crypto";
 import { db } from "./db.ts";
@@ -23,6 +25,40 @@ export interface WebhookEndpointRow {
   last_status: number | null;
   last_error: string | null;
   deleted_at: string | null;
+}
+
+export interface WebhookDeliveryRow {
+  id: number;
+  user_id: number;
+  endpoint_id: number;
+  delivery_id: string;
+  event: string;
+  payload: string;
+  status: "pending" | "success" | "failed";
+  attempts: number;
+  max_attempts: number;
+  last_status: number | null;
+  last_error: string | null;
+  next_attempt_at: string;
+  finished_at: string | null;
+  created_at: string;
+}
+
+const MAX_DELIVERY_ATTEMPTS = 5;
+const DELIVERY_HISTORY_LIMIT = 200;
+const inFlight = new Set<number>();
+let workerRunning = false;
+let retryBaseOverride: number | null = null;
+
+function retryBaseMs(): number {
+  if (retryBaseOverride !== null) return retryBaseOverride;
+  const raw = Number(process.env.ETOE_WEBHOOK_RETRY_BASE_MS ?? 30_000);
+  return Number.isFinite(raw) && raw > 0 ? Math.max(20, raw) : 30_000;
+}
+
+/** 测试用：在同进程内临时缩短重试退避（API 测试是独立进程，直接读环境变量即可） */
+export function setWebhookRetryBaseMsForTest(ms: number | null): void {
+  retryBaseOverride = ms;
 }
 
 export function webhookSecret(): string {
@@ -54,6 +90,23 @@ export function webhookEndpointOut(e: Record<string, unknown>) {
   };
 }
 
+export function webhookDeliveryOut(d: WebhookDeliveryRow) {
+  return {
+    id: d.id,
+    endpointId: d.endpoint_id,
+    deliveryId: d.delivery_id,
+    event: d.event,
+    status: d.status,
+    attempts: d.attempts,
+    maxAttempts: d.max_attempts,
+    lastStatus: d.last_status,
+    lastError: d.last_error,
+    nextAttemptAt: d.next_attempt_at,
+    finishedAt: d.finished_at,
+    createdAt: d.created_at,
+  };
+}
+
 function signature(secret: string, body: string): string {
   return "sha256=" + createHmac("sha256", secret).update(body).digest("hex");
 }
@@ -64,52 +117,118 @@ export function webhookEndpointById(userId: number, id: number): WebhookEndpoint
     .get(id, userId) as unknown as WebhookEndpointRow | undefined;
 }
 
-async function deliver(
-  endpoint: WebhookEndpointRow,
-  event: string,
-  data: unknown,
-): Promise<{ ok: boolean; status: number | null; error: string }> {
-  const payload = JSON.stringify({ event, deliveredAt: nowIso(), data });
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 5000);
-  let status: number | null = null;
-  let error = "";
-  let ok = false;
-  try {
-    const res = await fetch(endpoint.url, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "User-Agent": "eToe-Webhook/1",
-        "X-eToe-Event": event,
-        "X-eToe-Delivery": randomBytes(8).toString("hex"),
-        "X-eToe-Signature": signature(endpoint.secret, payload),
-      },
-      body: payload,
-      signal: controller.signal,
-      redirect: "manual",
-    });
-    status = res.status;
-    ok = res.status >= 200 && res.status < 300;
-    if (!ok) error = `HTTP ${res.status}`;
-  } catch (e) {
-    error =
-      e instanceof Error
-        ? e.name === "AbortError"
-          ? "请求超时（5 秒）"
-          : e.message
-        : String(e);
-  } finally {
-    clearTimeout(timer);
-  }
+function pruneDeliveries(userId: number): void {
   try {
     db.prepare(
-      "UPDATE webhook_endpoint SET last_delivery_at = ?, last_status = ?, last_error = ? WHERE id = ?",
-    ).run(nowIso(), status, error ? error.slice(0, 300) : null, endpoint.id);
+      `DELETE FROM webhook_delivery
+        WHERE user_id = ? AND id NOT IN (
+          SELECT id FROM webhook_delivery WHERE user_id = ? ORDER BY id DESC LIMIT ?
+        )`,
+    ).run(userId, userId, DELIVERY_HISTORY_LIMIT);
   } catch {
-    /* 记录投递状态失败不影响主流程 */
+    /* 清理失败不影响投递 */
   }
-  return { ok, status, error };
+}
+
+function enqueueDelivery(
+  userId: number,
+  endpointId: number,
+  event: string,
+  payload: string,
+  maxAttempts: number,
+): number {
+  const ts = nowIso();
+  const deliveryId = randomBytes(8).toString("hex");
+  const info = db
+    .prepare(
+      `INSERT INTO webhook_delivery(user_id, endpoint_id, delivery_id, event, payload, status, attempts,
+                                    max_attempts, next_attempt_at, created_at)
+       VALUES(?,?,?,?,?, 'pending', 0, ?, ?, ?)`,
+    )
+    .run(userId, endpointId, deliveryId, event, payload, Math.max(1, maxAttempts), ts, ts);
+  pruneDeliveries(userId);
+  return Number(info.lastInsertRowid);
+}
+
+function retryDelayMs(attempts: number): number {
+  // 第一次失败等 base，之后 4x 递增：默认 30 秒 / 2 分钟 / 8 分钟 / 32 分钟
+  const multiplier = Math.pow(4, Math.max(0, attempts - 1));
+  return Math.min(6 * 3600_000, retryBaseMs() * multiplier);
+}
+
+async function processDelivery(id: number): Promise<void> {
+  if (inFlight.has(id)) return;
+  inFlight.add(id);
+  try {
+    const row = db.prepare("SELECT * FROM webhook_delivery WHERE id = ?").get(id) as unknown as
+      | WebhookDeliveryRow
+      | undefined;
+    if (!row || row.status !== "pending") return;
+    const endpoint = db
+      .prepare("SELECT * FROM webhook_endpoint WHERE id = ? AND user_id = ?")
+      .get(row.endpoint_id, row.user_id) as unknown as WebhookEndpointRow | undefined;
+    const ts = nowIso();
+    if (!endpoint || endpoint.deleted_at) {
+      db.prepare(
+        `UPDATE webhook_delivery
+            SET status = 'failed', attempts = attempts + 1, last_error = ?, finished_at = ?, next_attempt_at = ?
+          WHERE id = ?`,
+      ).run("Webhook 已删除", ts, ts, id);
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    let status: number | null = null;
+    let error = "";
+    let ok = false;
+    try {
+      const res = await fetch(endpoint.url, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "User-Agent": "eToe-Webhook/1",
+          "X-eToe-Event": row.event,
+          "X-eToe-Delivery": row.delivery_id,
+          "X-eToe-Signature": signature(endpoint.secret, row.payload),
+        },
+        body: row.payload,
+        signal: controller.signal,
+        redirect: "manual",
+      });
+      status = res.status;
+      ok = res.status >= 200 && res.status < 300;
+      if (!ok) error = `HTTP ${res.status}`;
+    } catch (e) {
+      error =
+        e instanceof Error
+          ? e.name === "AbortError"
+            ? "请求超时（5 秒）"
+            : e.message
+          : String(e);
+    } finally {
+      clearTimeout(timer);
+    }
+
+    const attempts = row.attempts + 1;
+    const finished = ok || attempts >= row.max_attempts;
+    const nextStatus = ok ? "success" : finished ? "failed" : "pending";
+    const nextAttempt = finished ? ts : new Date(Date.now() + retryDelayMs(attempts)).toISOString();
+    try {
+      db.prepare(
+        `UPDATE webhook_delivery
+            SET status = ?, attempts = ?, last_status = ?, last_error = ?, next_attempt_at = ?, finished_at = ?
+          WHERE id = ?`,
+      ).run(nextStatus, attempts, status, error ? error.slice(0, 300) : null, nextAttempt, finished ? ts : null, id);
+      db.prepare(
+        "UPDATE webhook_endpoint SET last_delivery_at = ?, last_status = ?, last_error = ? WHERE id = ?",
+      ).run(ts, status, error ? error.slice(0, 300) : null, endpoint.id);
+    } catch {
+      /* 记录投递状态失败不影响主流程 */
+    }
+  } finally {
+    inFlight.delete(id);
+  }
 }
 
 export function dispatchWebhookEvent(userId: number, event: WebhookEvent, data: unknown): void {
@@ -123,16 +242,89 @@ export function dispatchWebhookEvent(userId: number, event: WebhookEvent, data: 
   }
   for (const endpoint of rows) {
     if (!webhookEventList(endpoint.events).includes(event)) continue;
-    // 不阻塞业务响应；失败只记录 last_error
-    void deliver(endpoint, event, data).catch(() => undefined);
+    try {
+      const payload = JSON.stringify({ event, deliveredAt: nowIso(), data });
+      const deliveryId = enqueueDelivery(userId, endpoint.id, event, payload, MAX_DELIVERY_ATTEMPTS);
+      // 首次投递立刻尝试；失败由 worker 按 next_attempt_at 退避重试
+      void processDelivery(deliveryId).catch(() => undefined);
+    } catch {
+      /* 入队失败不影响业务响应 */
+    }
   }
 }
 
-export async function deliverTestWebhook(
-  endpoint: WebhookEndpointRow,
-): Promise<{ ok: boolean; status: number | null; error: string }> {
-  return deliver(endpoint, "ping", {
-    message: "eToe Webhook 测试",
-    endpoint: { id: endpoint.id, name: endpoint.name },
+export async function deliverTestWebhook(endpoint: WebhookEndpointRow): Promise<{
+  ok: boolean;
+  status: number | null;
+  error: string;
+  deliveryId: string;
+  attempts: number;
+}> {
+  const payload = JSON.stringify({
+    event: "ping",
+    deliveredAt: nowIso(),
+    data: { message: "eToe Webhook 测试", endpoint: { id: endpoint.id, name: endpoint.name } },
   });
+  const id = enqueueDelivery(endpoint.user_id, endpoint.id, "ping", payload, 1);
+  await processDelivery(id);
+  const row = db.prepare("SELECT * FROM webhook_delivery WHERE id = ?").get(id) as unknown as WebhookDeliveryRow;
+  return {
+    ok: row.status === "success",
+    status: row.last_status,
+    error: row.last_error ?? "",
+    deliveryId: row.delivery_id,
+    attempts: row.attempts,
+  };
+}
+
+export function listWebhookDeliveries(userId: number, endpointId: number, limit = 20): WebhookDeliveryRow[] {
+  const n = Math.min(100, Math.max(1, Math.floor(limit) || 20));
+  return db
+    .prepare("SELECT * FROM webhook_delivery WHERE user_id = ? AND endpoint_id = ? ORDER BY id DESC LIMIT ?")
+    .all(userId, endpointId, n) as unknown as WebhookDeliveryRow[];
+}
+
+/** 手动重试：只允许重试已结束的投递（pending 正在队列里重试中，返回 409） */
+export async function retryWebhookDelivery(
+  userId: number,
+  id: number,
+): Promise<{ kind: "not_found" } | { kind: "pending" } | { kind: "ok"; delivery: WebhookDeliveryRow }> {
+  const row = db
+    .prepare("SELECT * FROM webhook_delivery WHERE id = ? AND user_id = ?")
+    .get(id, userId) as unknown as WebhookDeliveryRow | undefined;
+  if (!row) return { kind: "not_found" };
+  const endpoint = webhookEndpointById(userId, row.endpoint_id);
+  if (!endpoint) return { kind: "not_found" };
+  if (row.status === "pending") return { kind: "pending" };
+  const ts = nowIso();
+  db.prepare(
+    `UPDATE webhook_delivery
+        SET status = 'pending', attempts = 0, last_status = NULL, last_error = NULL,
+            next_attempt_at = ?, finished_at = NULL
+      WHERE id = ? AND user_id = ?`,
+  ).run(ts, id, userId);
+  await processDelivery(id);
+  const next = db.prepare("SELECT * FROM webhook_delivery WHERE id = ?").get(id) as unknown as WebhookDeliveryRow;
+  return { kind: "ok", delivery: next };
+}
+
+/** 扫到期重试的投递；由 index.ts 定时调用（间隔可通过 ETOE_WEBHOOK_WORKER_MS 调整） */
+export async function runDueWebhookDeliveries(): Promise<number> {
+  if (workerRunning) return 0;
+  workerRunning = true;
+  try {
+    const rows = db
+      .prepare(
+        `SELECT id FROM webhook_delivery
+          WHERE status = 'pending' AND next_attempt_at <= ?
+          ORDER BY id LIMIT 20`,
+      )
+      .all(nowIso()) as unknown as { id: number }[];
+    await Promise.all(rows.map((r) => processDelivery(r.id).catch(() => undefined)));
+    return rows.length;
+  } catch {
+    return 0;
+  } finally {
+    workerRunning = false;
+  }
 }

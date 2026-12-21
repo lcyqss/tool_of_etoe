@@ -176,6 +176,23 @@ CREATE TABLE IF NOT EXISTS webhook_endpoint (
   deleted_at       TEXT
 );
 
+CREATE TABLE IF NOT EXISTS webhook_delivery (
+  id              INTEGER PRIMARY KEY,
+  user_id         INTEGER NOT NULL REFERENCES user(id),
+  endpoint_id     INTEGER NOT NULL,
+  delivery_id     TEXT NOT NULL,
+  event           TEXT NOT NULL,
+  payload         TEXT NOT NULL,
+  status          TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','success','failed')),
+  attempts        INTEGER NOT NULL DEFAULT 0,
+  max_attempts    INTEGER NOT NULL DEFAULT 5,
+  last_status     INTEGER,
+  last_error      TEXT,
+  next_attempt_at TEXT NOT NULL,
+  finished_at     TEXT,
+  created_at      TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS api_token (
   id           INTEGER PRIMARY KEY,
   user_id      INTEGER NOT NULL REFERENCES user(id),
@@ -237,4 +254,6 @@ CREATE INDEX IF NOT EXISTS ix_focus_user_time ON focus_session(user_id, started_
 CREATE INDEX IF NOT EXISTS ix_block_user_date ON time_block(user_id, deleted_at, date, start_time);
 CREATE INDEX IF NOT EXISTS ix_api_token_user ON api_token(user_id, revoked_at);
 CREATE INDEX IF NOT EXISTS ix_webhook_user ON webhook_endpoint(user_id, deleted_at);
+CREATE INDEX IF NOT EXISTS ix_webhook_delivery_user ON webhook_delivery(user_id, id);
+CREATE INDEX IF NOT EXISTS ix_webhook_delivery_due ON webhook_delivery(status, next_attempt_at);
 CREATE INDEX IF NOT EXISTS ix_reminder_event_user_time ON reminder_event(user_id, created_at);

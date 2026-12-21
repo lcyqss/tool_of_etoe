@@ -3054,16 +3054,61 @@ textarea.control {
   display: flex;
   flex-direction: column;
 }
+.webhook-item {
+  border-bottom: 1px solid #f6f4ef;
+}
+.webhook-item:last-child {
+  border-bottom: 0;
+}
 .webhook-row {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
   gap: 12px;
   padding: 12px 0;
-  border-bottom: 1px solid #f6f4ef;
 }
-.webhook-row:last-child {
-  border-bottom: 0;
+.webhook-history {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fcfbf8;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.webhook-history-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.webhook-delivery {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 0;
+  border-top: 1px solid #f1efe9;
+}
+.webhook-delivery-main {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.badge.wh-success {
+  background: #e9f1ee;
+  color: #1f6f5c;
+}
+.badge.wh-pending {
+  background: #fdf4e8;
+  color: #b45309;
+}
+.badge.wh-failed {
+  background: #fdecea;
+  color: #b42318;
 }
 .webhook-main {
   min-width: 0;
