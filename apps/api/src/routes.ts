@@ -54,6 +54,17 @@ import {
 import { fetchIcsText, parseFeedUrl, parseIcsEvents, expandExternalCalendarEvents, type ExternalEventDef } from "./externalCalendar.ts";
 import { ApiError, bad, icsEscape, str, intIn, dateStr, timeStr, isPlainObject, boolField, validTimezone, tagsField, checklistField, subtasksField, subtasksForTask, taskTemplateOut, externalCalendarOut, offsetsField, estimateMinutesField, optionalDateField, positiveIntArrayField, DEFAULT_SETTINGS, normalizeSettingsPatch, normalizeSavedViewFilters, DEFAULT_SAVED_VIEW_FILTERS, savedViewOut, dailyPlanOut, getSettings, putSettings, projectOut, goalOut, blockOut, focusSessionOut, deviceOut, snoozeMinutesFor, repeatLabel, taskOut, instanceOut, instanceById, type JoinedInstance } from "./domain.ts";
 
+function focusDurationText(seconds: number): string {
+  const s = Math.max(0, Math.round(seconds));
+  if (s <= 0) return "0 分钟";
+  if (s < 60) return `${s} 秒`;
+  const min = Math.round(s / 60);
+  if (min < 60) return `${min} 分钟`;
+  const h = Math.floor(min / 60);
+  const m = min % 60;
+  return m ? `${h} 小时 ${m} 分钟` : `${h} 小时`;
+}
+
 export async function registerRoutes(app: FastifyInstance) {
   app.setErrorHandler((err, req, reply) => {
     if (err instanceof ApiError) {
@@ -3493,17 +3504,68 @@ export async function registerRoutes(app: FastifyInstance) {
       .sort((a, b) => a[0].localeCompare(b[0]))
       .map(([hour, n]) => ({ hour, n }));
 
+    const focusStartUtc = zonedToUtc(from, "00:00", user.timezone);
+    const focusEndUtc = zonedToUtc(addDays(today, 1), "00:00", user.timezone);
     const focus = db
       .prepare(
         `SELECT COALESCE(SUM(duration_seconds), 0) AS seconds, COUNT(*) AS n
            FROM focus_session
           WHERE user_id = ? AND started_at >= ? AND started_at < ?`,
       )
-      .get(
-        user.id,
-        zonedToUtc(from, "00:00", user.timezone),
-        zonedToUtc(addDays(today, 1), "00:00", user.timezone),
-      ) as { seconds: number; n: number };
+      .get(user.id, focusStartUtc, focusEndUtc) as { seconds: number; n: number };
+    const focusRows = db
+      .prepare(
+        `SELECT started_at, duration_seconds FROM focus_session
+          WHERE user_id = ? AND started_at >= ? AND started_at < ?
+          LIMIT 20000`,
+      )
+      .all(user.id, focusStartUtc, focusEndUtc) as unknown as {
+      started_at: string;
+      duration_seconds: number;
+    }[];
+    const focusDayMap = new Map<string, { seconds: number; sessions: number }>();
+    for (const r of focusRows) {
+      const date = localDate(user.timezone, new Date(r.started_at));
+      const cur = focusDayMap.get(date) ?? { seconds: 0, sessions: 0 };
+      cur.seconds += Number(r.duration_seconds ?? 0);
+      cur.sessions += 1;
+      focusDayMap.set(date, cur);
+    }
+    const focusDaily = daily.map((d) => ({
+      date: d.date,
+      seconds: focusDayMap.get(d.date)?.seconds ?? 0,
+      sessions: focusDayMap.get(d.date)?.sessions ?? 0,
+    }));
+
+    // 每日规划 / 收尾统计
+    const planRows = db
+      .prepare(
+        "SELECT * FROM daily_plan WHERE user_id = ? AND date BETWEEN ? AND ? ORDER BY date",
+      )
+      .all(user.id, from, today) as unknown as Record<string, unknown>[];
+    const plans = planRows.map(dailyPlanOut);
+    const closedDays = new Set(plans.filter((p) => !!p.shutdownAt).map((p) => p.date));
+    let shutdownStreak = 0;
+    for (let i = 0; i < days; i++) {
+      const d = addDays(today, -i);
+      if (closedDays.has(d)) shutdownStreak++;
+      else if (i === 0) continue;
+      else break;
+    }
+    const doneInstances = db
+      .prepare(
+        "SELECT task_id, due_date FROM task_instance WHERE user_id = ? AND status = 'done' AND due_date BETWEEN ? AND ?",
+      )
+      .all(user.id, from, today) as unknown as { task_id: number; due_date: string }[];
+    const doneInstanceSet = new Set(doneInstances.map((r) => `${r.task_id}@${r.due_date}`));
+    let focusPlanTotal = 0;
+    let focusPlanDone = 0;
+    for (const p of plans) {
+      for (const id of p.focusTaskIds) {
+        focusPlanTotal += 1;
+        if (doneInstanceSet.has(`${id}@${p.date}`)) focusPlanDone += 1;
+      }
+    }
 
     return {
       days,
@@ -3518,6 +3580,15 @@ export async function registerRoutes(app: FastifyInstance) {
       byHour,
       focusSeconds: Number(focus.seconds ?? 0),
       focusSessions: Number(focus.n ?? 0),
+      focusDaily,
+      planStats: {
+        plannedDays: plans.filter((p) => !!p.plannedAt).length,
+        shutdownDays: plans.filter((p) => !!p.shutdownAt).length,
+        shutdownStreak,
+        focusPlanTotal,
+        focusPlanDone,
+        focusPlanRate: focusPlanTotal > 0 ? Math.round((focusPlanDone / focusPlanTotal) * 100) : 0,
+      },
       activeTasks: (
         db.prepare("SELECT COUNT(*) AS n FROM task WHERE user_id = ? AND status = 'active'").get(user.id) as { n: number }
       ).n,
@@ -3797,6 +3868,118 @@ export async function registerRoutes(app: FastifyInstance) {
     const onTimeRate = doneTotal > 0 ? Math.round((onTime / doneTotal) * 100) : 0;
     const activeDays = daily.filter((d) => d.done > 0).length;
 
+    // 复盘：专注投入（按日 / 项目 / 任务）
+    const focusStartUtc = zonedToUtc(from, "00:00", user.timezone);
+    const focusEndUtc = zonedToUtc(addDays(to, 1), "00:00", user.timezone);
+    const focusRows = db
+      .prepare(
+        `SELECT f.started_at, f.duration_seconds, f.task_id, f.title,
+                t.title AS current_task_title,
+                p.id AS project_id, p.name AS project_name, p.color AS project_color
+           FROM focus_session f
+           LEFT JOIN task t ON t.id = f.task_id
+           LEFT JOIN project p ON p.id = t.project_id
+          WHERE f.user_id = ? AND f.started_at >= ? AND f.started_at < ?
+          ORDER BY f.started_at`,
+      )
+      .all(user.id, focusStartUtc, focusEndUtc) as unknown as {
+      started_at: string;
+      duration_seconds: number;
+      task_id: number | null;
+      title: string;
+      current_task_title: string | null;
+      project_id: number | null;
+      project_name: string | null;
+      project_color: string | null;
+    }[];
+    const focusDayMap = new Map<string, { seconds: number; sessions: number }>();
+    const focusProjectMap = new Map<
+      string,
+      { projectId: number | null; name: string; color: string; seconds: number; sessions: number }
+    >();
+    const focusTaskMap = new Map<number, { taskId: number; title: string; seconds: number; sessions: number }>();
+    let focusTotalSeconds = 0;
+    for (const r of focusRows) {
+      const seconds = Number(r.duration_seconds ?? 0);
+      focusTotalSeconds += seconds;
+      const day = localDate(user.timezone, new Date(r.started_at));
+      const d = focusDayMap.get(day) ?? { seconds: 0, sessions: 0 };
+      d.seconds += seconds;
+      d.sessions += 1;
+      focusDayMap.set(day, d);
+      const pKey = r.project_id !== null ? `p:${r.project_id}` : `x:${r.task_id !== null ? "inbox" : "free"}`;
+      const pName =
+        r.project_id !== null ? (r.project_name ?? "项目") : r.task_id !== null ? "收件箱" : "自由专注";
+      const pColor = r.project_id !== null ? (r.project_color ?? "#94a3b8") : r.task_id !== null ? "#64748b" : "#94a3b8";
+      const pRec = focusProjectMap.get(pKey) ?? {
+        projectId: r.project_id,
+        name: pName,
+        color: pColor,
+        seconds: 0,
+        sessions: 0,
+      };
+      pRec.seconds += seconds;
+      pRec.sessions += 1;
+      focusProjectMap.set(pKey, pRec);
+      if (r.task_id !== null) {
+        const tRec = focusTaskMap.get(r.task_id) ?? {
+          taskId: r.task_id,
+          title: r.current_task_title ?? r.title,
+          seconds: 0,
+          sessions: 0,
+        };
+        tRec.seconds += seconds;
+        tRec.sessions += 1;
+        focusTaskMap.set(r.task_id, tRec);
+      }
+    }
+    const focus = {
+      totalSeconds: focusTotalSeconds,
+      sessions: focusRows.length,
+      byDay: daily.map((d) => ({
+        date: d.date,
+        seconds: focusDayMap.get(d.date)?.seconds ?? 0,
+        sessions: focusDayMap.get(d.date)?.sessions ?? 0,
+      })),
+      byProject: [...focusProjectMap.values()].sort((a, b) => b.seconds - a.seconds),
+      byTask: [...focusTaskMap.values()].sort((a, b) => b.seconds - a.seconds).slice(0, 20),
+    };
+
+    // 复盘：每日规划 / 收尾记录与重点任务完成情况
+    const planRows = db
+      .prepare(
+        "SELECT * FROM daily_plan WHERE user_id = ? AND date BETWEEN ? AND ? ORDER BY date",
+      )
+      .all(user.id, from, to) as unknown as Record<string, unknown>[];
+    const doneByDate = new Map<string, Set<number>>();
+    for (const r of rows) {
+      if (r.status !== "done") continue;
+      const set = doneByDate.get(r.due_date) ?? new Set<number>();
+      set.add(r.task_id);
+      doneByDate.set(r.due_date, set);
+    }
+    const planningItems = planRows.map(dailyPlanOut).map((p) => {
+      const doneSet = doneByDate.get(p.date) ?? new Set<number>();
+      const focusDone = p.focusTaskIds.filter((id) => doneSet.has(id)).length;
+      return {
+        ...p,
+        focusTotal: p.focusTaskIds.length,
+        focusDone,
+      };
+    });
+    const plannedDays = planningItems.filter((p) => !!p.plannedAt).length;
+    const shutdownDays = planningItems.filter((p) => !!p.shutdownAt).length;
+    const planFocusTotal = planningItems.reduce((n, p) => n + p.focusTotal, 0);
+    const planFocusDone = planningItems.reduce((n, p) => n + p.focusDone, 0);
+    const planning = {
+      plannedDays,
+      shutdownDays,
+      focusTotal: planFocusTotal,
+      focusDone: planFocusDone,
+      focusRate: planFocusTotal > 0 ? Math.round((planFocusDone / planFocusTotal) * 100) : 0,
+      items: planningItems,
+    };
+
     const clean = (s: string) => s.replace(/\s+/g, " ").trim();
     const cell = (s: string) => clean(s).replace(/\|/g, "\\|");
     const numLabel = (n: number) => (Number.isInteger(n) ? String(n) : String(Math.round(n * 100) / 100));
@@ -3817,6 +4000,12 @@ export async function registerRoutes(app: FastifyInstance) {
     md.push(`- 共安排 ${total} 条，完成 ${doneTotal} 条，跳过 ${skippedTotal} 条，未完成 ${total - doneTotal - skippedTotal} 条`);
     md.push(`- 按时完成率：${onTimeRate}%（${onTime}/${doneTotal}）`);
     md.push(`- 有完成记录的天数：${activeDays}/${days}，当前连续完成天数：${streak}`);
+    md.push(`- 专注投入：${focusDurationText(focus.totalSeconds)}（${focus.sessions} 次）`);
+    md.push(
+      `- 每日规划：规划 ${planning.plannedDays} 天，收尾 ${planning.shutdownDays} 天，重点任务完成 ${planning.focusDone}/${planning.focusTotal}${
+        planning.focusTotal > 0 ? `（${planning.focusRate}%）` : ""
+      }`,
+    );
     md.push("");
     md.push("## 每日记录");
     md.push("");
@@ -3824,6 +4013,42 @@ export async function registerRoutes(app: FastifyInstance) {
     md.push("|---|---|---|---|---|---|");
     for (const d of daily) {
       md.push(`| ${d.date} | ${weekdayOf(d.date)} | ${d.total} | ${d.done} | ${d.skipped} | ${d.pending} |`);
+    }
+    md.push("");
+    md.push("## 专注投入");
+    md.push("");
+    if (focus.sessions === 0) md.push("本区间没有专注记录。");
+    else {
+      md.push(`- 总专注：${focusDurationText(focus.totalSeconds)}（${focus.sessions} 次）`);
+      md.push("");
+      md.push("### 按项目");
+      md.push("");
+      for (const p of focus.byProject) {
+        md.push(`- ${clean(p.name)}：${focusDurationText(p.seconds)}（${p.sessions} 次）`);
+      }
+      if (focus.byTask.length > 0) {
+        md.push("");
+        md.push("### 重点任务");
+        md.push("");
+        for (const t of focus.byTask) {
+          md.push(`- ${clean(t.title)}：${focusDurationText(t.seconds)}（${t.sessions} 次）`);
+        }
+      }
+    }
+    md.push("");
+    md.push("## 每日规划与收尾");
+    md.push("");
+    if (planning.items.length === 0) md.push("本区间没有每日规划记录。");
+    else {
+      for (const p of planning.items) {
+        const status = p.plannedAt ? "已规划" : "未规划";
+        const shut = p.shutdownAt ? "已收尾" : "未收尾";
+        const note = p.planNote ? ` · 意图：${clean(p.planNote).slice(0, 80)}` : "";
+        const shutNote = p.shutdownNote ? ` · 收尾：${clean(p.shutdownNote).slice(0, 120)}` : "";
+        md.push(
+          `- ${p.date} · ${status} · ${shut} · 重点 ${p.focusDone}/${p.focusTotal}${note}${shutNote}`,
+        );
+      }
     }
     md.push("");
     md.push("## 项目分布");
@@ -3884,6 +4109,8 @@ export async function registerRoutes(app: FastifyInstance) {
       habits,
       goals,
       completions,
+      focus,
+      planning,
       markdown: md.join("\n") + "\n",
     };
   });

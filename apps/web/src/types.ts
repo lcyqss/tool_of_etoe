@@ -86,6 +86,8 @@ export interface Settings {
   reminderRouting: "all" | "primary";
   /** 移动端底部导航（1–4 个）：内置页或 view:<savedViewId>，末尾固定「更多」 */
   mobileTabs: string[];
+  /** 每日规划容量参考（分钟，60–1440，默认 480） */
+  dailyCapacityMinutes: number;
 }
 
 export interface SavedViewFilters {

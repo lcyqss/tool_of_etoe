@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type { Instance, Project, Row, Task } from "../types";
+import type { Instance, Project, Row, Task, TimeBlock } from "../types";
 import { useStore } from "../store";
 import { api, type ApiFocusRange } from "../lib/api";
 import { addDays, dateLabel, relativeDay } from "../lib/date";
@@ -101,6 +101,7 @@ export function DailyRitual({
   const [error, setError] = useState("");
   const [focusRange, setFocusRange] = useState<ApiFocusRange | null>(null);
   const [focusOffline, setFocusOffline] = useState(false);
+  const [todayBlocks, setTodayBlocks] = useState<TimeBlock[]>([]);
 
   const promptDays = state.settings.overduePromptDays ?? 7;
   const buckets = useMemo(
@@ -130,6 +131,19 @@ export function DailyRitual({
   useEffect(() => {
     void refreshFocus();
   }, [refreshFocus, pendingOps]);
+
+  const refreshBlocks = useCallback(async () => {
+    try {
+      const r = await api.blocks(today, today);
+      setTodayBlocks(r.blocks.filter((b) => b.date === today));
+    } catch {
+      /* 离线时保留旧值；容量提示仍可用 */
+    }
+  }, [today]);
+
+  useEffect(() => {
+    void refreshBlocks();
+  }, [refreshBlocks, pendingOps]);
 
   useEffect(() => {
     const onRecorded = () => void refreshFocus();
@@ -240,6 +254,26 @@ export function DailyRitual({
     }
   }
 
+  async function carryoverFocus() {
+    if (saving || unfinishedFocus.length === 0) return;
+    setSaving(true);
+    setError("");
+    try {
+      const existing = tomorrowPlan?.focusTaskIds ?? [];
+      const merged = [...existing, ...unfinishedFocus.map((t) => t.id)]
+        .filter((id, idx, arr) => arr.indexOf(id) === idx)
+        .slice(0, 3);
+      const derived = `明天先完成：${unfinishedFocus.map((t) => t.title).join("、")}`;
+      const nextNote = (tomorrowPlan?.planNote || derived).slice(0, 500);
+      await saveDailyPlan(tomorrow, { focusTaskIds: merged, planNote: nextNote });
+      notify(`已把 ${unfinishedFocus.length} 件未完成重点延续到明天`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "延续失败");
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function reopenToday() {
     if (saving) return;
     setSaving(true);
@@ -272,6 +306,36 @@ export function DailyRitual({
   const activeFocusTasks = focusIds
     .map((id) => state.tasks.find((t) => t.id === id && t.status !== "archived"))
     .filter((t): t is Task => !!t);
+  const tomorrow = addDays(today, 1);
+  const tomorrowPlan = state.dailyPlans.find((p) => p.date === tomorrow) ?? null;
+  const pendingAnywhere = new Set(
+    state.instances.filter((i) => i.status === "pending").map((i) => i.taskId),
+  );
+  const unfinishedFocus = activeFocusTasks.filter((t) => pendingAnywhere.has(t.id));
+  const fmtMinutes = (mins: number) => (mins > 0 ? durationLabel(mins) : "0 分钟");
+  const blockMinutes = todayBlocks.reduce((sum, b) => {
+    const [sh, sm] = b.startTime.split(":").map(Number);
+    const [eh, em] = b.endTime.split(":").map(Number);
+    const s = sh * 60 + sm;
+    const e = eh * 60 + em;
+    return sum + (e > s ? e - s : 1440 - s + e);
+  }, 0);
+  const linkedBlockTasks = new Set(
+    todayBlocks.map((b) => b.taskId).filter((x): x is number => typeof x === "number"),
+  );
+  const unlinkedPendingEstimate = pendingInstances.reduce(
+    (sum, r) =>
+      linkedBlockTasks.has(r.task.id) ? sum : sum + (r.task.estimateMinutes ?? 0),
+    0,
+  );
+  const capacityMinutes = state.settings.dailyCapacityMinutes || 480;
+  const capacityLoad = blockMinutes + unlinkedPendingEstimate;
+  const capacityPct = Math.min(100, Math.round((capacityLoad / capacityMinutes) * 100));
+  const capacityOver = capacityLoad > capacityMinutes;
+  const focusEstimateTotal = activeFocusTasks.reduce(
+    (sum, t) => sum + (t.estimateMinutes ?? 0),
+    0,
+  );
 
   return (
     <div className="modal-wrap" onMouseDown={onClose}>
@@ -344,6 +408,32 @@ export function DailyRitual({
         <div className="ritual-body">
           {tab === "plan" && (
             <>
+              <section className={`ritual-card ritual-capacity${capacityOver ? " is-over" : ""}`}>
+                <div className="ritual-card-head">
+                  <span className="setting-title">今日容量</span>
+                  <span className="hint">可用 {fmtMinutes(capacityMinutes)}</span>
+                </div>
+                <div className="ritual-capacity-row">
+                  <span>时间块已排 {fmtMinutes(blockMinutes)}</span>
+                  <span>待办预计 {fmtMinutes(unlinkedPendingEstimate)}</span>
+                  <span>
+                    其中重点 {activeFocusTasks.length ? fmtMinutes(focusEstimateTotal) : "未选择"}
+                  </span>
+                </div>
+                <div className="ritual-capacity-bar" aria-label="今日容量占用">
+                  <span style={{ width: `${capacityPct}%` }} />
+                </div>
+                <div className="hint ritual-capacity-hint">
+                  {capacityOver
+                    ? `预计占用 ${fmtMinutes(capacityLoad)}，已超过可用时长约 ${fmtMinutes(
+                        capacityLoad - capacityMinutes,
+                      )}；可以考虑顺延、精简重点或调整时间块。`
+                    : `预计占用 ${fmtMinutes(capacityLoad)}，还剩 ${fmtMinutes(
+                        capacityMinutes - capacityLoad,
+                      )} 弹性时间。`}
+                </div>
+              </section>
+
               <section className="ritual-card">
                 <div className="ritual-card-head">
                   <span className="setting-title">今日重点</span>
@@ -486,6 +576,33 @@ export function DailyRitual({
                     </div>
                   </div>
                 </div>
+              )}
+
+              {unfinishedFocus.length > 0 && (
+                <section className="ritual-card ritual-carryover">
+                  <div className="ritual-card-head">
+                    <span className="setting-title">明日规划草稿</span>
+                    <span className="hint">{unfinishedFocus.length} 件未完成重点</span>
+                  </div>
+                  <div className="ritual-carryover-list">
+                    {unfinishedFocus.map((t) => (
+                      <span className="chip sm" key={t.id}>
+                        {t.title}
+                      </span>
+                    ))}
+                  </div>
+                  <div className="inline mt8">
+                    <button
+                      type="button"
+                      className="ghost sm"
+                      disabled={saving}
+                      onClick={() => void carryoverFocus()}
+                    >
+                      延续到明日重点
+                    </button>
+                    <span className="hint">保留明日已选重点，最多 3 件；没有备注时生成明日草稿</span>
+                  </div>
+                </section>
               )}
 
               <section className="ritual-card">

@@ -56,6 +56,7 @@ const EMPTY_STATE: AppState = {
     overdueNudge: { enabled: true, offsets: [30, 90] },
     reminderRouting: "all",
     mobileTabs: ["today", "calendar", "inbox", "history"],
+    dailyCapacityMinutes: 480,
   },
   devices: [],
   planVersion: 0,
@@ -187,6 +188,9 @@ function loadSnapshot(): Snapshot | null {
     if (o.state.settings && !o.state.settings.reminderRouting) o.state.settings.reminderRouting = "all";
     if (o.state.settings && !Array.isArray(o.state.settings.mobileTabs)) {
       o.state.settings.mobileTabs = ["today", "calendar", "inbox", "history"];
+    }
+    if (o.state.settings && typeof o.state.settings.dailyCapacityMinutes !== "number") {
+      o.state.settings.dailyCapacityMinutes = 480;
     }
     if (typeof o.me.timezone !== "string" || !o.me.timezone) o.me.timezone = "Asia/Shanghai";
     return o;
@@ -399,6 +403,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               else taskId = mapped;
             }
             if (!obsolete) await api.deleteTask(taskId);
+          } else if (op.type === "daily-plan") {
+            await api.savedDailyPlan(op.date, op.patch);
           }
           if (!obsolete) success += 1;
         } catch (err) {
@@ -534,6 +540,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         mobileTabs: Array.isArray(me.settings.mobileTabs)
           ? me.settings.mobileTabs
           : ["today", "calendar", "inbox", "history"],
+        dailyCapacityMinutes:
+          typeof me.settings.dailyCapacityMinutes === "number"
+            ? me.settings.dailyCapacityMinutes
+            : 480,
       },
       devices: (devices ?? []).map((d) => ({
         id: String(d.id),
@@ -1635,8 +1645,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const saveDailyPlan = useCallback(
     async (date: string, patch: DailyPlanPatch) => {
-      try {
-        const saved = await api.savedDailyPlan(date, patch);
+      const applyLocal = (saved: DailyPlan) => {
         setState((s) => {
           const exists = s.dailyPlans.some((p) => p.date === saved.date);
           const dailyPlans = exists
@@ -1645,13 +1654,46 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           dailyPlans.sort((a, b) => b.date.localeCompare(a.date));
           return { ...s, dailyPlans };
         });
+      };
+      try {
+        const saved = await api.savedDailyPlan(date, patch);
+        applyLocal(saved);
         return saved;
       } catch (err) {
+        if (isNetworkError(err)) {
+          const now = new Date().toISOString();
+          const existing = stateRef.current.dailyPlans.find((p) => p.date === date);
+          const next: DailyPlan = {
+            date,
+            focusTaskIds: patch.focusTaskIds ? [...patch.focusTaskIds] : existing?.focusTaskIds ?? [],
+            planNote:
+              patch.planNote !== undefined ? patch.planNote.trim() : existing?.planNote ?? "",
+            plannedAt: existing?.plannedAt ?? null,
+            shutdownAt: existing?.shutdownAt ?? null,
+            shutdownNote:
+              patch.shutdownNote !== undefined
+                ? patch.shutdownNote.trim()
+                : existing?.shutdownNote ?? "",
+            updatedAt: now,
+          };
+          if (
+            (patch.focusTaskIds !== undefined || patch.planNote !== undefined) &&
+            !next.plannedAt
+          ) {
+            next.plannedAt = now;
+          }
+          if (patch.closed === true) next.shutdownAt = next.shutdownAt ?? now;
+          else if (patch.closed === false) next.shutdownAt = null;
+          applyLocal(next);
+          queueOp({ type: "daily-plan", date, patch });
+          notify("已离线保存规划，联网后自动同步");
+          return next;
+        }
         notify(err instanceof Error ? err.message : "保存每日规划失败");
         throw err;
       }
     },
-    [notify],
+    [notify, queueOp],
   );
 
   const duplicateTask = useCallback(

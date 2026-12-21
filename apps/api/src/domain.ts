@@ -148,6 +148,8 @@ export const DEFAULT_SETTINGS = {
   reminderRouting: "all" as "all" | "primary",
   // 移动端底部导航顺序（最多 4 个，末尾固定「更多」）：内置页或 view:<savedViewId>
   mobileTabs: ["today", "calendar", "inbox", "history"] as string[],
+  // 每日规划容量参考：60–1440 分钟，默认 8 小时
+  dailyCapacityMinutes: 480,
 };
 
 export type Settings = typeof DEFAULT_SETTINGS;
@@ -473,6 +475,7 @@ const SETTING_KEYS = [
   "overdueNudge",
   "reminderRouting",
   "mobileTabs",
+  "dailyCapacityMinutes",
 ] as const;
 
 const MOBILE_TAB_BUILTINS = ["today", "calendar", "inbox", "goals", "history", "trash"] as const;
@@ -549,6 +552,14 @@ export function normalizeSettingsPatch(input: unknown, current: Settings): Parti
       throw bad("多端提醒路由只能是 all 或 primary", "reminderRouting");
     }
     out.reminderRouting = input.reminderRouting;
+  }
+
+  if (input.dailyCapacityMinutes !== undefined) {
+    const n = input.dailyCapacityMinutes;
+    if (typeof n !== "number" || !Number.isInteger(n) || n < 60 || n > 1440) {
+      throw bad("每日可用时长要在 60–1440 分钟之间", "dailyCapacityMinutes");
+    }
+    out.dailyCapacityMinutes = n;
   }
 
   if (input.mobileTabs !== undefined) {

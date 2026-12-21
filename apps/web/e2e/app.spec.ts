@@ -249,6 +249,10 @@ test("核心日常流程：初始化 → 快记 → 单次改期 → 完成 → 
   const ritual = page.locator(".ritual-modal");
   await expect(ritual).toBeVisible();
   await expect(ritual.locator(".ritual-tabs button", { hasText: "早间规划" })).toHaveClass(/on/);
+  await expect(ritual.locator(".ritual-capacity")).toBeVisible();
+  await expect(ritual.locator(".ritual-capacity")).toContainText("今日容量");
+  await expect(ritual.locator(".ritual-capacity")).toContainText("可用 8 小时");
+  await expect(ritual.locator(".ritual-capacity")).toContainText("时间块已排");
   await ritual.locator(".ritual-candidate", { hasText: "截止视图任务" }).click();
   await ritual.locator(".ritual-candidate", { hasText: "普通任务" }).click();
   await expect(ritual.locator(".ritual-focus-item")).toHaveCount(2);
@@ -293,6 +297,11 @@ test("核心日常流程：初始化 → 快记 → 单次改期 → 完成 → 
   await expect(normalUnfinished).toBeVisible();
   await normalUnfinished.getByRole("button", { name: "移到明天" }).click();
   await expect(normalUnfinished).toHaveCount(0, { timeout: 10_000 });
+  const carryoverCard = ritual.locator(".ritual-carryover");
+  await expect(carryoverCard).toBeVisible();
+  await expect(carryoverCard).toContainText("普通任务");
+  await carryoverCard.getByRole("button", { name: "延续到明日重点" }).click();
+  await expect(page.getByRole("status")).toContainText("延续到明天", { timeout: 10_000 });
   await ritual
     .locator('textarea[aria-label="日终收尾备注"]')
     .fill("今天完成高优截止任务，普通任务移到明天");
@@ -368,6 +377,11 @@ test("核心日常流程：初始化 → 快记 → 单次改期 → 完成 → 
   await expect(page.locator(".review-modal")).toBeVisible();
   await expect(page.locator(".review-md")).toContainText("eToe 复盘报告");
   await expect(page.locator(".review-md")).toContainText("完成清单");
+  await expect(page.locator(".review-md")).toContainText("## 专注投入");
+  await expect(page.locator(".review-md")).toContainText("## 每日规划与收尾");
+  await expect(page.locator(".review-stats")).toContainText("专注投入");
+  await expect(page.locator(".review-stats")).toContainText("重点任务完成");
+  await expect(page.locator(".review-stats")).toContainText("规划 / 收尾");
   // 复盘范围切换：周报 / 双周报 / 月报 / 季度报
   await expect(page.locator(".review-range")).toBeVisible();
   await page.locator(".review-range .chip", { hasText: "30 天" }).click();
@@ -378,6 +392,9 @@ test("核心日常流程：初始化 → 快记 → 单次改期 → 完成 → 
   await expect(page.locator(".review-modal")).toBeHidden();
   await page.locator(".page-tabs button", { hasText: "数据统计" }).click();
   await expect(page.locator(".stats")).toBeVisible();
+  await expect(page.locator(".stats")).toContainText("重点任务完成率");
+  await expect(page.locator(".stats")).toContainText("连续日终收尾");
+  await expect(page.locator(".stats-focus")).toContainText("专注趋势");
   await page.locator(".page-tabs button", { hasText: "历史记录" }).click();
   await expect(page.locator(".day-date", { hasText: "历史记录" })).toBeVisible();
   await expect(page.locator(".row-title", { hasText: "今日任务" }).first()).toBeVisible();
@@ -415,6 +432,7 @@ test("核心日常流程：初始化 → 快记 → 单次改期 → 完成 → 
   await page.locator(".sidebar .nav", { hasText: "设置" }).click();
   await expect(page.locator(".settings-tabs")).toBeVisible();
   await expect(page.locator(".settings-tabs button", { hasText: "提醒与时间" })).toHaveClass(/on/);
+  await expect(page.locator(".settings")).toContainText("每日可用时长");
   const deviceTz = await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
   await expect(page.locator(".timezone-select")).toHaveValue(deviceTz);
   // 8.0 数据分组：导入恢复与自动备份状态
@@ -720,6 +738,20 @@ test("核心日常流程：初始化 → 快记 → 单次改期 → 完成 → 
   await expect(page.locator(".drawer")).toBeHidden();
   await expect(offlineDeleteRow).toHaveCount(0);
 
+  // 10.1.2 离线每日规划：本地保存并进入队列，联网后自动补交
+  await page.locator(".ritual-btn").click();
+  await expect(page.locator(".ritual-modal")).toBeVisible();
+  await page
+    .locator(".ritual-modal .ritual-tabs button", { hasText: "早间规划" })
+    .click();
+  await page
+    .locator('.ritual-modal textarea[aria-label="今日规划备注"]')
+    .fill("离线规划备注测试");
+  await page.locator(".ritual-modal").getByRole("button", { name: "保存规划" }).click();
+  await expect(page.getByRole("status")).toContainText("已保存今日规划");
+  await page.locator('.ritual-modal button[aria-label="关闭规划"]').click();
+  await expect(page.locator(".ritual-modal")).toBeHidden();
+
   // 10.2 离线专注记录：先本地计入今日汇总，联网后补交
   await page.locator(".focus-btn").click();
   await expect(page.locator(".focus-modal")).toBeVisible();
@@ -751,6 +783,18 @@ test("核心日常流程：初始化 → 快记 → 单次改期 → 完成 → 
   await page.locator(".focus-btn").click();
   await expect(page.locator(".focus-today")).toContainText("3 次", { timeout: 10_000 });
   await page.locator('.focus-modal button[aria-label="关闭专注"]').click();
+  // 离线保存的每日规划已补交到服务端
+  await page.locator(".sidebar .nav", { hasText: "今日" }).click();
+  await page.locator(".ritual-btn").click();
+  await expect(page.locator(".ritual-modal")).toBeVisible();
+  await page
+    .locator(".ritual-modal .ritual-tabs button", { hasText: "早间规划" })
+    .click();
+  await expect(page.locator('.ritual-modal textarea[aria-label="今日规划备注"]')).toHaveValue(
+    "离线规划备注测试",
+  );
+  await page.locator('.ritual-modal button[aria-label="关闭规划"]').click();
+  await expect(page.locator(".ritual-modal")).toBeHidden();
 
   // 11. 移动端布局：底部导航替代侧栏抽屉 + 悬浮快记 + 更多底部面板
   await page.setViewportSize({ width: 390, height: 844 });

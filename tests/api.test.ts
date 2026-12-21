@@ -3537,3 +3537,88 @@ test("外部 ICS 日历聚合：SSRF 校验、抓取解析、时区/循环展开
     await new Promise<void>((resolve) => feedServer.close(() => resolve()));
   }
 });
+
+test("复盘与统计洞察：专注按项目/任务汇总、每日规划/收尾摘要、Markdown 章节与每日容量设置", async () => {
+  const boot = await bootstrap(admin);
+  const today = boot.today as string;
+  const tz = boot.user.timezone as string;
+  const proj = await admin.post("/projects", { name: "洞察项目", color: "#336699" });
+  assert.equal(proj.status, 201, proj.text);
+  const task = await createTask(admin, {
+    title: "洞察重点任务",
+    startDate: today,
+    dueTime: "10:00",
+    projectId: proj.data.id,
+    estimateMinutes: 45,
+  });
+  const inst = await findInstance(admin, task.id);
+  assert.equal((await admin.post(`/instances/${inst.id}/done`, { by: "web" })).status, 200);
+
+  const startIso = zonedToUtc(today, "10:00", tz);
+  const endIso = zonedToUtc(today, "10:30", tz);
+  const focus = await admin.post("/focus/sessions", {
+    taskId: task.id,
+    mode: "pomodoro",
+    targetMinutes: 30,
+    startedAt: startIso,
+    endedAt: endIso,
+    durationSeconds: 1800,
+  });
+  assert.equal(focus.status, 201, focus.text);
+
+  const plan = await admin.raw("PUT", `/daily-plans/${today}`, {
+    focusTaskIds: [task.id],
+    planNote: "洞察规划意图",
+    shutdownNote: "洞察收尾记录",
+    closed: true,
+  });
+  assert.equal(plan.status, 200, plan.text);
+
+  const review = await admin.get(`/review?from=${today}&to=${today}`);
+  assert.equal(review.status, 200, review.text);
+  const focusTask = review.data.focus.byTask.find((x: any) => x.taskId === task.id);
+  assert.ok(focusTask);
+  assert.equal(focusTask.seconds, 1800);
+  assert.equal(focusTask.sessions, 1);
+  assert.ok(review.data.focus.totalSeconds >= 1800);
+  assert.ok(
+    review.data.focus.byProject.some(
+      (p: any) => p.projectId === proj.data.id && p.seconds >= 1800,
+    ),
+  );
+  assert.ok(review.data.focus.byDay.find((d: any) => d.date === today).seconds >= 1800);
+  assert.ok(review.data.planning.plannedDays >= 1);
+  assert.ok(review.data.planning.shutdownDays >= 1);
+  const planItem = review.data.planning.items.find((p: any) => p.date === today);
+  assert.ok(planItem);
+  assert.equal(planItem.focusDone, 1);
+  assert.equal(planItem.focusTotal, 1);
+  assert.ok(review.data.planning.focusDone >= 1);
+  assert.ok(review.data.planning.focusRate >= 0);
+  assert.match(review.data.markdown, /## 专注投入/);
+  assert.match(review.data.markdown, /## 每日规划与收尾/);
+  assert.match(review.data.markdown, /洞察重点任务/);
+  assert.match(review.data.markdown, /洞察规划意图/);
+  assert.match(review.data.markdown, /洞察收尾记录/);
+
+  const stats = await admin.get("/stats?days=14");
+  assert.equal(stats.status, 200, stats.text);
+  assert.equal(stats.data.focusDaily.length, 14);
+  const day = stats.data.focusDaily.find((d: any) => d.date === today);
+  assert.ok(day && day.seconds >= 1800);
+  assert.ok(stats.data.planStats.plannedDays >= 1);
+  assert.ok(stats.data.planStats.shutdownDays >= 1);
+  assert.ok(stats.data.planStats.shutdownStreak >= 1);
+  assert.ok(stats.data.planStats.focusPlanTotal >= 1);
+  assert.ok(stats.data.planStats.focusPlanDone >= 1);
+  assert.ok(stats.data.planStats.focusPlanRate >= 0);
+
+  const patch = await admin.patch("/settings", { dailyCapacityMinutes: 600 });
+  assert.equal(patch.status, 200, patch.text);
+  assert.equal(patch.data.dailyCapacityMinutes, 600);
+  for (const bad of [30, 1441, 480.5, "480"]) {
+    assert.equal((await admin.patch("/settings", { dailyCapacityMinutes: bad })).status, 400);
+  }
+  const reset = await admin.patch("/settings", { dailyCapacityMinutes: 480 });
+  assert.equal(reset.data.dailyCapacityMinutes, 480);
+});

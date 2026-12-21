@@ -1372,6 +1372,21 @@ textarea.control {
   color: #a09c92;
   margin-top: 5px;
 }
+.bar-focus {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  background: #7c5cd6;
+  border-radius: 3px 3px 0 0;
+}
+.dot-focus {
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  display: inline-block;
+  background: #7c5cd6;
+}
 .bar-legend {
   display: flex;
   gap: 14px;
@@ -4871,6 +4886,43 @@ textarea.control {
 .external-cal-actions {
   flex: none;
   align-items: center;
+}
+.ritual-capacity-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  font-size: 12px;
+  color: #57544c;
+  margin-bottom: 8px;
+}
+.ritual-capacity-bar {
+  height: 8px;
+  border-radius: 999px;
+  background: #eeece5;
+  overflow: hidden;
+  margin-bottom: 6px;
+}
+.ritual-capacity-bar span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 0.2s ease;
+}
+.ritual-capacity.is-over {
+  border-color: #e8c79b;
+  background: #fffbf2;
+}
+.ritual-capacity.is-over .ritual-capacity-bar span {
+  background: var(--warn);
+}
+.ritual-capacity-hint {
+  line-height: 1.55;
+}
+.ritual-carryover-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 @media (max-width: 880px) {
   .template-btn span {

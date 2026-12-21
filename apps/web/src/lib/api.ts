@@ -133,6 +133,15 @@ export interface ApiStats {
   byHour: { hour: string; n: number }[];
   focusSeconds?: number;
   focusSessions?: number;
+  focusDaily?: { date: string; seconds: number; sessions: number }[];
+  planStats?: {
+    plannedDays: number;
+    shutdownDays: number;
+    shutdownStreak: number;
+    focusPlanTotal: number;
+    focusPlanDone: number;
+    focusPlanRate: number;
+  };
   activeTasks: number;
   archived: number;
 }
@@ -358,6 +367,21 @@ export interface ApiReview {
     projectColor: string | null;
     repeatLabel: string;
   }[];
+  focus: {
+    totalSeconds: number;
+    sessions: number;
+    byDay: { date: string; seconds: number; sessions: number }[];
+    byProject: { projectId: number | null; name: string; color: string; seconds: number; sessions: number }[];
+    byTask: { taskId: number; title: string; seconds: number; sessions: number }[];
+  };
+  planning: {
+    plannedDays: number;
+    shutdownDays: number;
+    focusTotal: number;
+    focusDone: number;
+    focusRate: number;
+    items: (DailyPlan & { focusTotal: number; focusDone: number })[];
+  };
   markdown: string;
 }
 

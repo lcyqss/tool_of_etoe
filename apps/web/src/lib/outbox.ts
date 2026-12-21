@@ -1,3 +1,5 @@
+import type { DailyPlanPatch } from "../types";
+
 /**
  * Web 离线写操作队列（Outbox）。
  * 断网时把实例级操作持久化到 localStorage，界面先乐观更新；
@@ -86,6 +88,13 @@ export type OutboxOp =
       at: string;
       type: "task-delete";
       taskId: number;
+    }
+  | {
+      id: string;
+      at: string;
+      type: "daily-plan";
+      date: string;
+      patch: DailyPlanPatch;
     };
 
 export type NewOutboxOp =
@@ -98,7 +107,8 @@ export type NewOutboxOp =
   | Omit<Extract<OutboxOp, { type: "focus-create" }>, "id" | "at">
   | Omit<Extract<OutboxOp, { type: "task-create" }>, "id" | "at">
   | Omit<Extract<OutboxOp, { type: "task-update" }>, "id" | "at">
-  | Omit<Extract<OutboxOp, { type: "task-delete" }>, "id" | "at">;
+  | Omit<Extract<OutboxOp, { type: "task-delete" }>, "id" | "at">
+  | Omit<Extract<OutboxOp, { type: "daily-plan" }>, "id" | "at">;
 
 const KEY = "etoe.outbox.v1";
 
@@ -157,6 +167,9 @@ function isOp(x: unknown): x is OutboxOp {
   }
   if (o.type === "task-delete") {
     return typeof o.taskId === "number";
+  }
+  if (o.type === "daily-plan") {
+    return typeof o.date === "string" && !!o.patch && typeof o.patch === "object";
   }
   return false;
 }

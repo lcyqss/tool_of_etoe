@@ -2756,6 +2756,26 @@ function SettingsView() {
 
         <div className="setting-row">
           <div>
+            <div className="setting-title">每日可用时长</div>
+            <div className="hint">
+              每日规划按此时长估算今日容量（默认 8 小时），帮助判断时间块与待办是否排得过满
+            </div>
+          </div>
+          <div className="chips">
+            {[240, 360, 480, 600, 720].map((m) => (
+              <button
+                key={m}
+                className={`chip${(state.settings.dailyCapacityMinutes ?? 480) === m ? " on" : ""}`}
+                onClick={() => updateSettings({ dailyCapacityMinutes: m })}
+              >
+                {m / 60} 小时
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="setting-row">
+          <div>
             <div className="setting-title">时区</div>
             <div className="hint">
               任务日期与提醒时间按此时区解释（当前 {me?.timezone ?? "Asia/Shanghai"}，本机 {deviceTz}）。切换后未完成实例会按新的本地墙钟时间重排，已完成等历史记录保持不变；推荐使用本机时区。

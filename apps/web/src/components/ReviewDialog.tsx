@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, type ApiReview } from "../lib/api";
 import { addDays } from "../lib/date";
+import { durationSecondsLabel } from "../lib/duration";
 import { useStore } from "../store";
 
 /** 周 / 月复盘报告：预览 Markdown、复制与下载 JSON / Markdown */
@@ -117,6 +118,27 @@ export function ReviewDialog({
                 <strong>
                   {review.summary.activeDays}/{review.days}
                 </strong>
+              </div>
+              <div>
+                <span>专注投入</span>
+                <strong>{durationSecondsLabel(review.focus.totalSeconds)}</strong>
+              </div>
+              <div>
+                <span>重点任务完成</span>
+                <strong>
+                  {review.planning.focusDone}/{review.planning.focusTotal}
+                  {review.planning.focusTotal > 0 ? ` · ${review.planning.focusRate}%` : ""}
+                </strong>
+              </div>
+              <div>
+                <span>规划 / 收尾</span>
+                <strong>
+                  {review.planning.plannedDays} / {review.planning.shutdownDays} 天
+                </strong>
+              </div>
+              <div>
+                <span>专注次数</span>
+                <strong>{review.focus.sessions} 次</strong>
               </div>
             </div>
             <pre className="review-md">{review.markdown}</pre>

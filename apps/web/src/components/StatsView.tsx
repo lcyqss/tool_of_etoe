@@ -30,6 +30,16 @@ export function StatsView() {
 
   const max = Math.max(1, ...stats.daily.map((d) => d.total));
   const doneMax = Math.max(1, ...stats.byProject.map((p) => p.done));
+  const focusDaily = stats.focusDaily ?? [];
+  const focusMax = Math.max(1, ...focusDaily.map((d) => d.seconds));
+  const planStats = stats.planStats ?? {
+    plannedDays: 0,
+    shutdownDays: 0,
+    shutdownStreak: 0,
+    focusPlanTotal: 0,
+    focusPlanDone: 0,
+    focusPlanRate: 0,
+  };
 
   // 本周 / 上周对比（按最后 7 天 vs 之前 7 天）
   const last7 = stats.daily.slice(-7).reduce((s, d) => s + d.done, 0);
@@ -85,6 +95,26 @@ export function StatsView() {
             近 {stats.days} 天 · {stats.focusSessions ?? 0} 次专注
           </div>
         </div>
+        <div className="board-card">
+          <div className="board-label">重点任务完成率</div>
+          <div className="board-value">
+            {planStats.focusPlanRate}
+            <span className="board-unit">%</span>
+          </div>
+          <div className="board-sub">
+            {planStats.focusPlanDone}/{planStats.focusPlanTotal} 件每日重点完成
+          </div>
+        </div>
+        <div className="board-card">
+          <div className="board-label">连续日终收尾</div>
+          <div className="board-value">
+            {planStats.shutdownStreak}
+            <span className="board-unit">天</span>
+          </div>
+          <div className="board-sub">
+            近 {stats.days} 天规划 {planStats.plannedDays} 天 · 收尾 {planStats.shutdownDays} 天
+          </div>
+        </div>
       </section>
 
       <section className="stats-chart">
@@ -130,6 +160,41 @@ export function StatsView() {
           </span>
         </div>
       </section>
+
+      {focusDaily.some((d) => d.seconds > 0) && (
+        <section className="stats-chart stats-focus">
+          <div className="admin-head">
+            <h3>专注趋势</h3>
+            <span className="hint">
+              峰值 {Math.round(focusMax / 60)} 分钟/天 · 共 {stats.focusSessions ?? 0} 次
+            </span>
+          </div>
+          <div className="bars">
+            {focusDaily.map((d) => {
+              const h = d.seconds > 0 ? Math.max(3, Math.round((d.seconds / focusMax) * 100)) : 0;
+              const wd = WEEK[new Date(`${d.date}T00:00:00`).getDay()];
+              return (
+                <div
+                  className="bar-col"
+                  key={d.date}
+                  title={`${d.date} · 专注 ${Math.round(d.seconds / 60)} 分钟 · ${d.sessions} 次`}
+                >
+                  <div className="bar-track">
+                    <div className="bar-focus" style={{ height: `${h}%` }} />
+                  </div>
+                  {focusDaily.length <= 31 && <div className="bar-label">{wd}</div>}
+                </div>
+              );
+            })}
+          </div>
+          <div className="bar-legend">
+            <span>
+              <i className="dot-focus" />
+              每日专注时长
+            </span>
+          </div>
+        </section>
+      )}
 
       {stats.byProject.length > 0 && (
         <section className="stats-project">
