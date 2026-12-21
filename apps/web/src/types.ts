@@ -88,6 +88,8 @@ export interface Settings {
   mobileTabs: string[];
   /** 每日规划容量参考（分钟，60–1440，默认 480） */
   dailyCapacityMinutes: number;
+  /** 日历视图中隐藏的外部日历 id */
+  hiddenExternalCalendarIds: number[];
 }
 
 export interface SavedViewFilters {

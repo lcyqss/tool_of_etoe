@@ -3460,6 +3460,7 @@ test("外部 ICS 日历聚合：SSRF 校验、抓取解析、时区/循环展开
 
     const range = await admin.get("/calendar?from=2031-07-01&to=2031-07-12");
     assert.equal(range.status, 200, range.text);
+    assert.ok(range.data.externalCalendars.some((x: any) => x.id === cal.id && x.name === "外部工作历"));
     const evs = range.data.externalEvents as any[];
     assert.ok(evs.length > 0);
     const single = evs.find((e) => e.title === "外部单次会议");
@@ -3511,6 +3512,27 @@ test("外部 ICS 日历聚合：SSRF 校验、抓取解析、时区/循环展开
     assert.equal(disabledRange.data.externalEvents.length, 0);
     assert.equal((await admin.patch(`/external-calendars/${cal.id}`, { enabled: true })).status, 200);
 
+    // 全部刷新与自动刷新（刚抓取过不算陈旧；参数校验）
+    const allRefresh = await admin.post("/external-calendars/refresh-all", {});
+    assert.equal(allRefresh.status, 200, allRefresh.text);
+    assert.equal(allRefresh.data.refreshed, 1);
+    assert.equal(allRefresh.data.failed, 0);
+    assert.equal(allRefresh.data.items[0].id, cal.id);
+    const freshStale = await admin.post("/external-calendars/refresh-stale", { minutes: 30 });
+    assert.equal(freshStale.status, 200, freshStale.text);
+    assert.equal(freshStale.data.refreshed, 0);
+    assert.equal((await admin.post("/external-calendars/refresh-stale", { minutes: 1 })).status, 400);
+
+    // 日历视图隐藏的外部日历 id 设置校验与删除清理
+    const hidden = await admin.patch("/settings", {
+      hiddenExternalCalendarIds: [cal.id, cal.id],
+    });
+    assert.equal(hidden.status, 200, hidden.text);
+    assert.deepEqual(hidden.data.hiddenExternalCalendarIds, [cal.id]);
+    for (const bad of [[-1], ["x"], Array.from({ length: 101 }, (_, i) => i + 1)]) {
+      assert.equal((await admin.patch("/settings", { hiddenExternalCalendarIds: bad })).status, 400);
+    }
+
     // 刷新失败保留旧缓存并写 lastError；恢复后刷新成功
     feedState.fail = true;
     const failedRefresh = await admin.post(`/external-calendars/${cal.id}/refresh`, {});
@@ -3533,6 +3555,10 @@ test("外部 ICS 日历聚合：SSRF 校验、抓取解析、时区/循环展开
     assert.equal((await alice.delete(`/external-calendars/${cal.id}`)).status, 404);
     assert.equal((await admin.delete(`/external-calendars/${cal.id}`)).status, 200);
     assert.equal((await admin.get("/external-calendars")).data.items.some((x: any) => x.id === cal.id), false);
+    assert.equal(
+      (await admin.get("/settings")).data.hiddenExternalCalendarIds.includes(cal.id),
+      false,
+    );
   } finally {
     await new Promise<void>((resolve) => feedServer.close(() => resolve()));
   }

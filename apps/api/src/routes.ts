@@ -1678,25 +1678,88 @@ export async function registerRoutes(app: FastifyInstance) {
     return externalCalendarOut(externalCalendarRow(user.id, id)!);
   });
 
-  app.post("/api/v1/external-calendars/:id/refresh", async (req) => {
-    const user = requireUser(req);
-    const id = Number((req.params as { id: string }).id);
-    const row = externalCalendarRow(user.id, id);
-    if (!row) throw new ApiError(404, "NOT_FOUND", "外部日历不存在");
+  async function performExternalRefresh(
+    user: UserRow,
+    row: Record<string, unknown>,
+  ): Promise<{ ok: boolean; row: Record<string, unknown> }> {
+    const id = row.id as number;
     const ts = nowIso();
     try {
       const events = await fetchFeedEvents(row.url as string, user.timezone);
       db.prepare(
         "UPDATE external_calendar SET events = ?, last_fetched_at = ?, last_status = 200, last_error = NULL, updated_at = ? WHERE id = ? AND user_id = ?",
       ).run(JSON.stringify(events), ts, ts, id, user.id);
+      return { ok: true, row: externalCalendarRow(user.id, id)! };
     } catch (err) {
       const message = err instanceof Error ? err.message : "获取外部日历失败";
       db.prepare(
         "UPDATE external_calendar SET last_status = 0, last_error = ?, updated_at = ? WHERE id = ? AND user_id = ?",
       ).run(message, ts, id, user.id);
+      return { ok: false, row: externalCalendarRow(user.id, id)! };
     }
+  }
+
+  app.post("/api/v1/external-calendars/refresh-all", async (req) => {
+    const user = requireUser(req);
+    const rows = db
+      .prepare("SELECT * FROM external_calendar WHERE user_id = ? ORDER BY id")
+      .all(user.id) as unknown as Record<string, unknown>[];
+    let refreshed = 0;
+    let failed = 0;
+    const items: Record<string, unknown>[] = [];
+    for (const row of rows) {
+      const result = await performExternalRefresh(user, row);
+      if (result.ok) refreshed += 1;
+      else failed += 1;
+      items.push(result.row);
+    }
+    if (rows.length > 0) bumpPlan(user.id);
+    return { refreshed, failed, items: items.map(externalCalendarOut) };
+  });
+
+  app.post("/api/v1/external-calendars/refresh-stale", async (req) => {
+    const user = requireUser(req);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    let staleMinutes = 30;
+    if (body.minutes !== undefined) {
+      const n = Number(body.minutes);
+      if (!Number.isInteger(n) || n < 5 || n > 1440) {
+        throw bad("自动刷新间隔要在 5–1440 分钟之间", "minutes");
+      }
+      staleMinutes = n;
+    }
+    const rows = db
+      .prepare("SELECT * FROM external_calendar WHERE user_id = ? AND enabled = 1 ORDER BY id")
+      .all(user.id) as unknown as Record<string, unknown>[];
+    const now = Date.now();
+    const stale = rows.filter((row) => {
+      const fetched = row.last_fetched_at ? Date.parse(String(row.last_fetched_at)) : 0;
+      const updated = row.updated_at ? Date.parse(String(row.updated_at)) : 0;
+      const failedRecently =
+        (row.last_status as number | null) === 0 && updated > now - 10 * 60_000;
+      return (!fetched || now - fetched > staleMinutes * 60_000) && !failedRecently;
+    });
+    let refreshed = 0;
+    let failed = 0;
+    const items: Record<string, unknown>[] = [];
+    for (const row of stale) {
+      const result = await performExternalRefresh(user, row);
+      if (result.ok) refreshed += 1;
+      else failed += 1;
+      items.push(result.row);
+    }
+    if (stale.length > 0) bumpPlan(user.id);
+    return { refreshed, failed, items: items.map(externalCalendarOut) };
+  });
+
+  app.post("/api/v1/external-calendars/:id/refresh", async (req) => {
+    const user = requireUser(req);
+    const id = Number((req.params as { id: string }).id);
+    const row = externalCalendarRow(user.id, id);
+    if (!row) throw new ApiError(404, "NOT_FOUND", "外部日历不存在");
+    const result = await performExternalRefresh(user, row);
     bumpPlan(user.id);
-    return externalCalendarOut(externalCalendarRow(user.id, id)!);
+    return externalCalendarOut(result.row);
   });
 
   app.delete("/api/v1/external-calendars/:id", async (req) => {
@@ -1706,6 +1769,12 @@ export async function registerRoutes(app: FastifyInstance) {
       .prepare("DELETE FROM external_calendar WHERE id = ? AND user_id = ?")
       .run(id, user.id);
     if (Number(info.changes) === 0) throw new ApiError(404, "NOT_FOUND", "外部日历不存在");
+    const settings = getSettings(user.id);
+    if (Array.isArray(settings.hiddenExternalCalendarIds) && settings.hiddenExternalCalendarIds.includes(id)) {
+      putSettings(user.id, {
+        hiddenExternalCalendarIds: settings.hiddenExternalCalendarIds.filter((x) => x !== id),
+      });
+    }
     bumpPlan(user.id);
     return { ok: true };
   });
@@ -2802,6 +2871,7 @@ export async function registerRoutes(app: FastifyInstance) {
       items: rows.map(instanceOut),
       blocks: blocksInRange(user.id, from, to).map(blockOut),
       externalEvents: expandExternalCalendarEvents(externalFeeds, from, to, user.timezone),
+      externalCalendars: externalFeeds.map((f) => ({ id: f.id, name: f.name, color: f.color })),
     };
   });
 

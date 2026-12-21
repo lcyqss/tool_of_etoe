@@ -342,7 +342,19 @@ function Shell() {
             />
           )}
           {view.kind === "calendar" && (
-            <CalendarView onOpen={setEditing} onOpenInstance={setEditingInst} />
+            <CalendarView
+              onOpen={setEditing}
+              onOpenInstance={setEditingInst}
+              onCreateTask={(seed) =>
+                setEditing({
+                  ...emptyTask(state.settings.allDayRemindAt),
+                  title: seed.title.slice(0, 80),
+                  notes: seed.notes.slice(0, 2000),
+                  startDate: seed.startDate,
+                  dueTime: seed.dueTime,
+                })
+              }
+            />
           )}
           {view.kind === "inbox" && <InboxView onOpen={setEditing} />}
           {view.kind === "goals" && <GoalsView />}

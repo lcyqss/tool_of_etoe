@@ -14,6 +14,7 @@ export function ExternalCalendarPanel() {
   const [url, setUrl] = useState("");
   const [color, setColor] = useState(PALETTE[0]);
   const [busy, setBusy] = useState(false);
+  const [allBusy, setAllBusy] = useState(false);
   const [error, setError] = useState("");
   const [rowBusy, setRowBusy] = useState<number | null>(null);
   const [confirmId, setConfirmId] = useState<number | null>(null);
@@ -85,6 +86,21 @@ export function ExternalCalendarPanel() {
     }
   }
 
+  async function refreshAll() {
+    if (allBusy || items.length === 0) return;
+    setAllBusy(true);
+    try {
+      const result = await api.refreshAllExternalCalendars();
+      setItems(result.items);
+      if (result.failed > 0) notify(`已刷新 ${result.refreshed} 个，${result.failed} 个失败`);
+      else notify(`已刷新全部 ${result.refreshed} 个外部日历`);
+    } catch (e) {
+      notify(e instanceof Error ? e.message : "刷新失败");
+    } finally {
+      setAllBusy(false);
+    }
+  }
+
   async function remove(cal: ExternalCalendar) {
     if (rowBusy !== null) return;
     if (confirmId !== cal.id) {
@@ -115,7 +131,16 @@ export function ExternalCalendarPanel() {
             添加 Google / Apple / Outlook 等公开或带令牌的 ICS 订阅地址，事件会按颜色合并显示在日历视图；不会写回外部日历。出于安全考虑会拦截本机/内网地址，单文件上限 2MB、超时 8 秒；地址可能含私密令牌，不进入 JSON 导出备份。
           </div>
         </div>
-        <span className="hint">{items.length}/10</span>
+        <div className="inline external-cal-head-actions">
+          <button
+            className="ghost sm"
+            disabled={allBusy || items.length === 0}
+            onClick={() => void refreshAll()}
+          >
+            {allBusy ? "刷新中…" : "全部刷新"}
+          </button>
+          <span className="hint">{items.length}/10</span>
+        </div>
       </div>
 
       <div className="external-cal-form">

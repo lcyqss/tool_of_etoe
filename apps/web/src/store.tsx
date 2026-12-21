@@ -57,6 +57,7 @@ const EMPTY_STATE: AppState = {
     reminderRouting: "all",
     mobileTabs: ["today", "calendar", "inbox", "history"],
     dailyCapacityMinutes: 480,
+    hiddenExternalCalendarIds: [],
   },
   devices: [],
   planVersion: 0,
@@ -191,6 +192,9 @@ function loadSnapshot(): Snapshot | null {
     }
     if (o.state.settings && typeof o.state.settings.dailyCapacityMinutes !== "number") {
       o.state.settings.dailyCapacityMinutes = 480;
+    }
+    if (o.state.settings && !Array.isArray(o.state.settings.hiddenExternalCalendarIds)) {
+      o.state.settings.hiddenExternalCalendarIds = [];
     }
     if (typeof o.me.timezone !== "string" || !o.me.timezone) o.me.timezone = "Asia/Shanghai";
     return o;
@@ -544,6 +548,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           typeof me.settings.dailyCapacityMinutes === "number"
             ? me.settings.dailyCapacityMinutes
             : 480,
+        hiddenExternalCalendarIds: Array.isArray(me.settings.hiddenExternalCalendarIds)
+          ? me.settings.hiddenExternalCalendarIds
+          : [],
       },
       devices: (devices ?? []).map((d) => ({
         id: String(d.id),

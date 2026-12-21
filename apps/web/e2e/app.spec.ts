@@ -182,6 +182,37 @@ test("核心日常流程：初始化 → 快记 → 单次改期 → 完成 → 
   await expect(page.locator(".block-dialog")).toBeHidden();
   await page.locator(".cal-mode button", { hasText: "周" }).click();
 
+  // 5.4.1 触控排期：待安排任务点「安排」选时间；日视图点空白小时格新建时间块并快捷增减 30 分钟
+  await page.locator(".quick-btn").click();
+  await page.locator(".quick input").fill("今天 18点 触控排期任务");
+  await page.locator(".quick input").press("Enter");
+  await expect(page.locator(".quick")).toBeHidden();
+  await page.locator(".cal-mode button", { hasText: "日" }).click();
+  await expect(page.locator(".day-timeline")).toBeVisible();
+  const touchPlanItem = page.locator('.cal-plan-item:has-text("触控排期任务")');
+  await expect(touchPlanItem).toBeVisible();
+  await touchPlanItem.getByRole("button", { name: "安排" }).click();
+  const scheduleDialog = page.locator(".schedule-task-dialog");
+  await expect(scheduleDialog).toBeVisible();
+  await expect(scheduleDialog.locator('input[aria-label="安排开始时间"]')).toHaveValue("18:00");
+  await scheduleDialog.getByRole("button", { name: "安排到日历" }).click();
+  await expect(scheduleDialog).toBeHidden();
+  const touchBlock = page.locator(".tl-block", { hasText: "触控排期任务" });
+  await expect(touchBlock).toBeVisible({ timeout: 10_000 });
+  await expect(touchBlock).toContainText("18:00–19:00");
+  await expect(touchBlock).toContainText("任务");
+  await expect(page.locator('.cal-plan-item:has-text("触控排期任务")')).toHaveCount(0);
+  await page.locator('.tl-hour[data-hour="20"]').click();
+  await expect(page.locator(".block-dialog")).toBeVisible();
+  await expect(page.locator('.block-dialog input[aria-label="开始时间"]')).toHaveValue("20:00");
+  await expect(page.locator('.block-dialog input[aria-label="结束时间"]')).toHaveValue("21:00");
+  await page.locator(".block-dialog").getByRole("button", { name: "延长 30 分钟" }).click();
+  await expect(page.locator('.block-dialog input[aria-label="结束时间"]')).toHaveValue("21:30");
+  await page.locator(".block-dialog").getByRole("button", { name: "缩短 30 分钟" }).click();
+  await expect(page.locator('.block-dialog input[aria-label="结束时间"]')).toHaveValue("21:00");
+  await page.locator(".block-dialog").getByRole("button", { name: "取消" }).click();
+  await expect(page.locator(".block-dialog")).toBeHidden();
+
   // 5.5 截止日期与保存的筛选视图：任务抽屉设置截止日期/优先级，保存视图并展示匹配任务
   await page.locator(".quick-btn").click();
   await page.locator(".quick input").fill("今天 15点 截止视图任务");
@@ -525,6 +556,8 @@ test("核心日常流程：初始化 → 快记 → 单次改期 → 完成 → 
   await extRow.getByRole("button", { name: "刷新" }).click();
   await expect(page.getByRole("status")).toContainText("已刷新", { timeout: 10_000 });
   await expect(extRow).not.toContainText("刷新失败");
+  await page.getByRole("button", { name: "全部刷新" }).click();
+  await expect(page.getByRole("status")).toContainText("已刷新全部", { timeout: 10_000 });
   // 8.4 多端提醒路由（提醒与时间）与提醒排障（同步与设备）：切到主设备优先后策略面板同步更新
   await page.locator(".settings-tabs button", { hasText: "提醒与时间" }).click();
   await expect(page.locator(".settings")).toContainText("多端提醒路由");
@@ -537,12 +570,44 @@ test("核心日常流程：初始化 → 快记 → 单次改期 → 完成 → 
   await page.locator(".settings-tabs button", { hasText: "同步与设备" }).click();
   await expect(page.locator(".diag-routing")).toContainText("全部设备都会提醒", { timeout: 10_000 });
 
-  // 8.4.1 外部日历事件聚合到日历视图（只读）
+  // 8.4.1 外部日历事件聚合到日历视图（只读）、显隐筛选、详情与转任务/时间块
   await page.locator(".sidebar .nav", { hasText: "日历" }).click();
   await expect(page.locator(".cal-legend")).toContainText("外部日历");
+  const extFilter = page.locator(".cal-external-filters .chip", { hasText: "E2E 外部历" });
+  await expect(extFilter).toHaveClass(/on/);
   const extCalItem = page.locator(".cal-item.cal-external", { hasText: "外部日历事件E2E" }).first();
   await expect(extCalItem).toBeVisible({ timeout: 10_000 });
-  await expect(extCalItem).toHaveAttribute("title", /外部日历（只读）/);
+  await expect(extCalItem).toHaveAttribute("title", /外部日历（只读/);
+  // 隐藏 / 显示单个外部日历
+  await extFilter.click();
+  await expect(extFilter).not.toHaveClass(/on/);
+  await expect(page.locator(".cal-item.cal-external", { hasText: "外部日历事件E2E" })).toHaveCount(0);
+  await extFilter.click();
+  await expect(extFilter).toHaveClass(/on/);
+  await expect(page.locator(".cal-item.cal-external", { hasText: "外部日历事件E2E" }).first()).toBeVisible();
+  // 只读详情 → 新建任务
+  await page.locator(".cal-item.cal-external", { hasText: "外部日历事件E2E" }).first().click();
+  const extDetail = page.locator(".external-event-dialog");
+  await expect(extDetail).toBeVisible();
+  await expect(extDetail).toContainText("E2E 外部历");
+  await expect(extDetail).toContainText("线上会议室");
+  await extDetail.getByRole("button", { name: "新建任务" }).click();
+  await expect(extDetail).toBeHidden();
+  await expect(page.locator(".drawer")).toBeVisible();
+  await expect(page.locator(".drawer .title-input")).toHaveValue("外部日历事件E2E");
+  await expect(page.locator(".drawer .field-notes textarea")).toHaveValue(/来自外部日历「E2E 外部历」/);
+  await page.locator('.drawer-head button[aria-label="关闭"]').click();
+  await expect(page.locator(".drawer")).toBeHidden();
+  // 只读详情 → 新建时间块
+  await page.locator(".cal-item.cal-external", { hasText: "外部日历事件E2E" }).first().click();
+  await expect(extDetail).toBeVisible();
+  await extDetail.getByRole("button", { name: "新建时间块" }).click();
+  await expect(extDetail).toBeHidden();
+  await expect(page.locator(".block-dialog")).toBeVisible();
+  await expect(page.locator(".block-dialog input").nth(0)).toHaveValue("外部日历事件E2E");
+  await expect(page.locator('.block-dialog input[aria-label="开始时间"]')).toHaveValue("09:00");
+  await page.locator(".block-dialog").getByRole("button", { name: "取消" }).click();
+  await expect(page.locator(".block-dialog")).toBeHidden();
 
   // 8.5 回收站：任务/项目/目标/时间块/速记统一展示，恢复、彻底删除与清空
   await page.evaluate(async () => {

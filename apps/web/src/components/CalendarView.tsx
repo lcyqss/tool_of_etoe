@@ -155,11 +155,13 @@ function rangeTitle(mode: Mode, anchor: string, range: CalRange): string {
 export function CalendarView({
   onOpen,
   onOpenInstance,
+  onCreateTask,
 }: {
   onOpen: (t: Task) => void;
   onOpenInstance?: (r: Row) => void;
+  onCreateTask?: (seed: { title: string; notes: string; startDate: string; dueTime: string | null }) => void;
 }) {
-  const { state, today, offline, reschedule, notify } = useStore();
+  const { state, today, offline, reschedule, notify, updateSettings } = useStore();
   const [mode, setMode] = useState<Mode>("month");
   const [anchor, setAnchor] = useState(today);
   const range = useMemo(() => buildRange(mode, anchor), [mode, anchor]);
@@ -167,8 +169,21 @@ export function CalendarView({
   const [fetched, setFetched] = useState<Instance[]>([]);
   const [blocks, setBlocks] = useState<TimeBlock[]>([]);
   const [externalEvents, setExternalEvents] = useState<ExternalEventSegment[]>([]);
+  const [externalCalendars, setExternalCalendars] = useState<
+    { id: number; name: string; color: string }[]
+  >([]);
+  const [externalDetail, setExternalDetail] = useState<ExternalEventSegment | null>(null);
+  const [scheduleTask, setScheduleTask] = useState<Task | null>(null);
+  const [blockSeed, setBlockSeed] = useState<{
+    title?: string;
+    date?: string;
+    startTime?: string;
+    endTime?: string;
+  }>({});
+  const [externalNote, setExternalNote] = useState("");
   const [blocksVersion, setBlocksVersion] = useState(0);
   const [blockDialog, setBlockDialog] = useState<TimeBlock | "new" | null>(null);
+  const staleCheckedRef = useRef(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [dragging, setDragging] = useState<DragState | null>(null);
@@ -187,6 +202,7 @@ export function CalendarView({
           setFetched(r.items.map(instanceFromApi));
           setBlocks(r.blocks ?? []);
           setExternalEvents(r.externalEvents ?? []);
+          setExternalCalendars(r.externalCalendars ?? []);
         }
       })
       .catch((e) => {
@@ -199,6 +215,43 @@ export function CalendarView({
       cancelled = true;
     };
   }, [range.from, range.to, state.planVersion, blocksVersion]);
+
+  // 打开日历时自动刷新超过 30 分钟未更新的外部日历（失败时后端会退避 10 分钟，不阻塞页面）
+  useEffect(() => {
+    if (offline || staleCheckedRef.current) return;
+    staleCheckedRef.current = true;
+    let cancelled = false;
+    api
+      .refreshStaleExternalCalendars(30)
+      .then((r) => {
+        if (cancelled) return;
+        if (r.refreshed > 0) {
+          setExternalNote("");
+          setBlocksVersion((v) => v + 1);
+        }
+        if (r.failed > 0) {
+          setExternalNote(`部分外部日历自动刷新失败（${r.failed} 个），可在设置中手动刷新`);
+        }
+      })
+      .catch(() => {
+        /* 自动刷新失败不影响日历展示 */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [offline]);
+
+  const hiddenExternalIds = state.settings.hiddenExternalCalendarIds ?? [];
+  const visibleExternalEvents = useMemo(
+    () => externalEvents.filter((e) => !hiddenExternalIds.includes(e.calendarId)),
+    [externalEvents, hiddenExternalIds],
+  );
+
+  function toggleExternalCalendar(id: number) {
+    const cur = state.settings.hiddenExternalCalendarIds ?? [];
+    const next = cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id];
+    updateSettings({ hiddenExternalCalendarIds: next });
+  }
 
   const byDay = useMemo(() => {
     const instanceMap = new Map<number, Instance>();
@@ -460,7 +513,7 @@ export function CalendarView({
   }, [blocks, range.from, range.to]);
   const externalByDay = useMemo(() => {
     const map = new Map<string, ExternalEventSegment[]>();
-    for (const ev of externalEvents) {
+    for (const ev of visibleExternalEvents) {
       if (ev.date < range.from || ev.date > range.to) continue;
       const list = map.get(ev.date) ?? [];
       list.push(ev);
@@ -475,7 +528,7 @@ export function CalendarView({
       );
     }
     return map;
-  }, [externalEvents, range.from, range.to]);
+  }, [visibleExternalEvents, range.from, range.to]);
   const visibleBlockIds = new Set<string>();
   for (const list of segmentsByDay.values()) for (const { block } of list) visibleBlockIds.add(`${block.id}`);
   const blockCount = visibleBlockIds.size;
@@ -505,7 +558,13 @@ export function CalendarView({
           </div>
         </div>
         <div className="cal-controls">
-          <button className="ghost sm" onClick={() => setBlockDialog("new")}>
+          <button
+            className="ghost sm"
+            onClick={() => {
+              setBlockSeed({});
+              setBlockDialog("new");
+            }}
+          >
             新建时间块
           </button>
           <div className="seg small cal-mode">
@@ -552,8 +611,29 @@ export function CalendarView({
           <i className="cal-legend-swatch external" />
           外部日历（只读，在 设置 → 自动化与集成 添加）
         </span>
-        <span className="hint">从左侧「待安排任务」拖到日历或日视图时间轴即可排期</span>
+        <span className="hint">从左侧「待安排任务」拖到日历、点「安排」或点日视图空白小时格即可排期</span>
       </div>
+      {externalCalendars.length > 0 && (
+        <div className="cal-external-filters">
+          <span className="hint">外部日历显隐：</span>
+          {externalCalendars.map((cal) => {
+            const hidden = hiddenExternalIds.includes(cal.id);
+            return (
+              <button
+                key={cal.id}
+                type="button"
+                className={`chip sm external-filter-chip${hidden ? "" : " on"}`}
+                onClick={() => toggleExternalCalendar(cal.id)}
+                title={hidden ? "点击在日历中显示" : "点击在日历中隐藏"}
+              >
+                <i className="dot" style={{ background: cal.color }} />
+                {cal.name}
+                <span className="hint">{hidden ? "已隐藏" : "显示"}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {(error || offline) && (
         <div className="hint cal-note">
@@ -562,6 +642,7 @@ export function CalendarView({
             : `区间刷新失败，显示已缓存与按循环规则推算的安排（${error}）`}
         </div>
       )}
+      {externalNote && <div className="hint cal-note">{externalNote}</div>}
 
       <div className="cal-workspace">
         <aside className="cal-plan">
@@ -570,7 +651,7 @@ export function CalendarView({
             <span className="count">{unplannedTasks.length}</span>
           </div>
           <div className="hint cal-plan-hint">
-            {mode === "day" ? "拖到右侧时间轴小时格" : "拖到日历某一天"}即可创建关联时间块
+            {mode === "day" ? "拖到右侧时间轴小时格，或点「安排」选时间" : "拖到日历某一天，或点「安排」选日期和时间"}
           </div>
           <div className="cal-plan-list">
             {unplannedTasks.length === 0 ? (
@@ -598,6 +679,17 @@ export function CalendarView({
                     <span className="hint cal-plan-est">
                       {task.estimateMinutes ? durationLabel(task.estimateMinutes) : "1 小时"}
                     </span>
+                    <button
+                      type="button"
+                      className="ghost sm cal-plan-schedule"
+                      title="选择日期和开始时间安排到日历"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setScheduleTask(task);
+                      }}
+                    >
+                      安排
+                    </button>
                   </div>
                 );
               })
@@ -616,6 +708,16 @@ export function CalendarView({
               timelineOver={timelineOver}
               onOpen={onOpen}
               onOpenBlock={(b) => setBlockDialog(b)}
+              onOpenExternal={(ev) => setExternalDetail(ev)}
+              onPickHour={(hour) => {
+                const start = `${String(hour).padStart(2, "0")}:00`;
+                setBlockSeed({
+                  date: anchor,
+                  startTime: start,
+                  endTime: addMinutesToClock(start, 60),
+                });
+                setBlockDialog("new");
+              }}
               onBlockDragStart={(e, b) => startBlockDrag(e, b, anchor)}
               onBlockDragEnd={endDrag}
               onDragOverHour={(hour) => setTimelineOver(hour)}
@@ -685,23 +787,25 @@ export function CalendarView({
                           ? "全天"
                           : `${event.startTime}–${event.endTime ?? ""}`;
                       return (
-                        <div
+                        <button
+                          type="button"
                           key={event.key}
                           className="cal-item cal-external"
                           style={{
                             borderLeftColor: event.color,
                             background: `${event.color}1a`,
                           }}
+                          onClick={() => setExternalDetail(event)}
                           title={`${time} ${event.title} · ${event.calendarName}${
                             event.location ? ` · ${event.location}` : ""
-                          } · 外部日历（只读）`}
+                          } · 外部日历（只读，点击查看详情）`}
                         >
                           <span className="cal-item-main cal-external-main">
                             <i className="cal-dot" style={{ background: event.color }} />
                             <span className="cal-time">{time}</span>
                             <span className="cal-item-title">{event.title}</span>
                           </span>
-                        </div>
+                        </button>
                       );
                     }
                     if (entry.kind === "block") {
@@ -806,15 +910,75 @@ export function CalendarView({
       </div>
 
       <div className="hint cal-foot">
-        提示：把左侧任务拖到日历某天或日视图时间轴即可排入日程；拖拽待办色块到另一天只改这一次，拖拽时间块可改日期或时间轴开始时间；点任务打开抽屉，点「⋯」精确改期或跳过这次，点时间块可编辑或删除。
+        提示：把左侧任务拖到日历某天或点「安排」选择日期/时间即可排入日程；点日视图空白小时格可快速新建时间块；拖拽时间块可改日期或时间轴开始时间；点外部事件查看只读详情并可转为时间块或任务。
       </div>
 
       {blockDialog && (
         <BlockDialog
+          key={blockDialog === "new" ? "new" : `block-${blockDialog.id}`}
           block={blockDialog === "new" ? null : blockDialog}
-          defaultDate={anchor}
-          onClose={() => setBlockDialog(null)}
+          defaultDate={blockSeed.date ?? anchor}
+          defaultTitle={blockSeed.title}
+          defaultStartTime={blockSeed.startTime}
+          defaultEndTime={blockSeed.endTime}
+          onClose={() => {
+            setBlockDialog(null);
+            setBlockSeed({});
+          }}
           onSaved={() => setBlocksVersion((v) => v + 1)}
+        />
+      )}
+      {scheduleTask && (
+        <ScheduleTaskDialog
+          task={scheduleTask}
+          defaultDate={anchor}
+          onClose={() => setScheduleTask(null)}
+          onSaved={() => setBlocksVersion((v) => v + 1)}
+        />
+      )}
+      {externalDetail && (
+        <ExternalEventDialog
+          event={externalDetail}
+          onClose={() => setExternalDetail(null)}
+          onCreateBlock={() => {
+            const ev = externalDetail;
+            const startTime = ev.allDay ? "09:00" : ev.startTime ?? "09:00";
+            const endTime = ev.allDay
+              ? "10:00"
+              : ev.endTime === "24:00"
+                ? "23:59"
+                : ev.endTime ?? addMinutesToClock(startTime, 60);
+            setBlockSeed({
+              title: ev.title.slice(0, 60),
+              date: ev.date,
+              startTime,
+              endTime,
+            });
+            setExternalDetail(null);
+            setBlockDialog("new");
+          }}
+          onCreateTask={
+            onCreateTask
+              ? () => {
+                  const ev = externalDetail;
+                  const notes = [
+                    `来自外部日历「${ev.calendarName}」`,
+                    ev.location ? `地点：${ev.location}` : "",
+                    ev.description,
+                  ]
+                    .filter(Boolean)
+                    .join("\n")
+                    .slice(0, 2000);
+                  onCreateTask({
+                    title: ev.title.slice(0, 80),
+                    notes,
+                    startDate: ev.date,
+                    dueTime: ev.allDay ? null : ev.startTime,
+                  });
+                  setExternalDetail(null);
+                }
+              : undefined
+          }
         />
       )}
     </div>
@@ -832,6 +996,8 @@ function DayTimeline({
   timelineOver,
   onOpen,
   onOpenBlock,
+  onOpenExternal,
+  onPickHour,
   onBlockDragStart,
   onBlockDragEnd,
   onDragOverHour,
@@ -846,6 +1012,8 @@ function DayTimeline({
   timelineOver: number | null;
   onOpen: (t: Task) => void;
   onOpenBlock: (b: TimeBlock) => void;
+  onOpenExternal: (ev: ExternalEventSegment) => void;
+  onPickHour: (hour: number) => void;
   onBlockDragStart: (e: DragEvent<HTMLDivElement>, block: TimeBlock) => void;
   onBlockDragEnd: () => void;
   onDragOverHour: (hour: number | null) => void;
@@ -890,15 +1058,17 @@ function DayTimeline({
         <div className="tl-allday">
           <span className="hint">全天</span>
           {externalAllDay.map((ev) => (
-            <span
+            <button
+              type="button"
               key={ev.key}
               className="tl-allday-chip tl-external-chip"
               style={{ borderLeftColor: ev.color, background: `${ev.color}1a` }}
-              title={`${ev.title} · ${ev.calendarName} · 外部日历（只读）`}
+              onClick={() => onOpenExternal(ev)}
+              title={`${ev.title} · ${ev.calendarName} · 外部日历（只读，点击查看详情）`}
             >
               <i className="cal-dot" style={{ background: ev.color }} />
               <span>{ev.title}</span>
-            </span>
+            </button>
           ))}
           {allDayRows.map(({ row, virtual }) => {
             const { task, project, inst } = row;
@@ -945,8 +1115,10 @@ function DayTimeline({
           <div
             key={hour}
             data-hour={hour}
-            className={`tl-hour${timelineOver === hour ? " drag-over" : ""}`}
+            className={`tl-hour clickable${timelineOver === hour ? " drag-over" : ""}`}
             style={{ height: HOUR_H }}
+            onClick={() => onPickHour(hour)}
+            title="点击在此小时新建时间块"
           >
             <span className="tl-hour-label">{String(hour).padStart(2, "0")}:00</span>
           </div>
@@ -994,16 +1166,19 @@ function DayTimeline({
                 style={{ top: (startMin / 60) * HOUR_H, height }}
                 title={`${ev.startTime}–${ev.endTime} ${ev.title} · ${ev.calendarName} · 外部日历（只读）`}
               >
-                <div
+                <button
+                  type="button"
                   className="tl-block-main tl-external-main"
                   style={{ borderLeftColor: ev.color, background: `${ev.color}1a` }}
+                  onClick={() => onOpenExternal(ev)}
+                  title={`${ev.title} · ${ev.calendarName} · 外部日历（只读，点击查看详情）`}
                 >
                   <span className="tl-block-time">
                     {ev.startTime}–{ev.endTime}
                   </span>
                   <i className="cal-dot" style={{ background: ev.color }} />
                   <span className="tl-block-title">{ev.title}</span>
-                </div>
+                </button>
               </div>
             );
           })}
@@ -1038,20 +1213,26 @@ function DayTimeline({
 function BlockDialog({
   block,
   defaultDate,
+  defaultTitle,
+  defaultStartTime,
+  defaultEndTime,
   onClose,
   onSaved,
 }: {
   block: TimeBlock | null;
   defaultDate: string;
+  defaultTitle?: string;
+  defaultStartTime?: string;
+  defaultEndTime?: string;
   onClose: () => void;
   onSaved: () => void;
 }) {
   const { state, notify } = useStore();
-  const [title, setTitle] = useState(block?.title ?? "");
+  const [title, setTitle] = useState(block?.title ?? defaultTitle ?? "");
   const [notes, setNotes] = useState(block?.notes ?? "");
   const [date, setDate] = useState(block?.date ?? defaultDate);
-  const [startTime, setStartTime] = useState(block?.startTime ?? "09:00");
-  const [endTime, setEndTime] = useState(block?.endTime ?? "10:00");
+  const [startTime, setStartTime] = useState(block?.startTime ?? defaultStartTime ?? "09:00");
+  const [endTime, setEndTime] = useState(block?.endTime ?? defaultEndTime ?? "10:00");
   const [projectId, setProjectId] = useState(block?.projectId ? String(block.projectId) : "");
   const [taskId, setTaskId] = useState(block?.taskId ? String(block.taskId) : "");
   const [error, setError] = useState("");
@@ -1230,6 +1411,28 @@ function BlockDialog({
             ))}
           </div>
         </div>
+        <div className="chips block-adjust-row">
+          <button
+            type="button"
+            className="chip sm"
+            onClick={() => {
+              setEndTime(addMinutesToClock(endTime, 30));
+              setError("");
+            }}
+          >
+            延长 30 分钟
+          </button>
+          <button
+            type="button"
+            className="chip sm"
+            onClick={() => {
+              setEndTime(addMinutesToClock(endTime, -30));
+              setError("");
+            }}
+          >
+            缩短 30 分钟
+          </button>
+        </div>
         {endTime < startTime && (
           <div className="hint mt6">
             结束时间早于开始时间：按跨到次日 {endTime} 结束处理（例如 23:00–01:00 表示到次日 01:00）。
@@ -1269,6 +1472,226 @@ function BlockDialog({
           </div>
         </div>
         <p className="hint mt8">时间块只做日程规划，不额外发送提醒；允许跨午夜（结束时间早于开始时间表示次日结束），不同时间块之间不能重叠。</p>
+      </div>
+    </div>
+  );
+}
+
+/** 触控友好的排期弹窗：选择日期、开始时间与时长，创建关联任务的时间块 */
+function ScheduleTaskDialog({
+  task,
+  defaultDate,
+  onClose,
+  onSaved,
+}: {
+  task: Task;
+  defaultDate: string;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const { notify } = useStore();
+  const [date, setDate] = useState(defaultDate);
+  const [startTime, setStartTime] = useState(task.dueTime ?? "09:00");
+  const [duration, setDuration] = useState(String(task.estimateMinutes ?? 60));
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const mins = Number(duration);
+  const validMins = Number.isInteger(mins) && mins >= 5 && mins <= 1439;
+  const endTime = validMins ? addMinutesToClock(startTime, mins) : "";
+
+  async function save() {
+    if (!date) {
+      setError("请选择日期");
+      return;
+    }
+    if (!/^\d{2}:\d{2}$/.test(startTime)) {
+      setError("请选择开始时间");
+      return;
+    }
+    if (!validMins) {
+      setError("安排时长要在 5–1439 分钟之间");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      await api.createBlock({
+        title: task.title.slice(0, 60),
+        notes: (task.notes ?? "").slice(0, 1000),
+        date,
+        startTime,
+        endTime: addMinutesToClock(startTime, mins),
+        projectId: task.projectId,
+        taskId: task.id,
+      });
+      notify(`已安排「${task.title}」到 ${date} ${startTime}–${addMinutesToClock(startTime, mins)}`);
+      onSaved();
+      onClose();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "安排失败");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="modal-wrap" onMouseDown={onClose}>
+      <div
+        className="proj-card schedule-task-dialog"
+        role="dialog"
+        aria-label="安排任务到日历"
+        onMouseDown={(e) => e.stopPropagation()}
+      >
+        <h3>安排任务</h3>
+        <p className="hint schedule-task-title">
+          {task.title}
+          {task.estimateMinutes ? ` · 预计 ${durationLabel(task.estimateMinutes)}` : ""}
+        </p>
+        <div className="block-grid">
+          <div>
+            <label className="auth-label">日期</label>
+            <input
+              className="control"
+              type="date"
+              aria-label="安排日期"
+              value={date}
+              onChange={(e) => {
+                setDate(e.target.value || defaultDate);
+                setError("");
+              }}
+            />
+          </div>
+          <div>
+            <label className="auth-label">开始时间</label>
+            <input
+              className="control time"
+              type="time"
+              aria-label="安排开始时间"
+              value={startTime}
+              onChange={(e) => {
+                setStartTime(e.target.value || "09:00");
+                setError("");
+              }}
+            />
+          </div>
+        </div>
+        <label className="auth-label">时长</label>
+        <div className="chips block-duration-presets">
+          {[15, 30, 60, 90, 120].map((m) => (
+            <button
+              key={m}
+              type="button"
+              className={`chip sm${duration === String(m) ? " on" : ""}`}
+              onClick={() => {
+                setDuration(String(m));
+                setError("");
+              }}
+            >
+              {durationLabel(m)}
+            </button>
+          ))}
+          <input
+            className="control"
+            style={{ width: 96 }}
+            type="number"
+            min={5}
+            max={1439}
+            aria-label="安排时长（分钟）"
+            value={duration}
+            onChange={(e) => {
+              setDuration(e.target.value);
+              setError("");
+            }}
+          />
+          <span className="hint">分钟</span>
+        </div>
+        <div className="hint mt8">
+          {validMins ? `${startTime}–${endTime}（${durationLabel(mins)}）` : "请输入有效时长"}
+          ；会创建关联该任务的时间块。
+        </div>
+        {error && <div className="field-error">{error}</div>}
+        <div className="proj-foot">
+          <span />
+          <div className="inline">
+            <button className="ghost sm" onClick={onClose}>
+              取消
+            </button>
+            <button className="primary sm" disabled={busy} onClick={() => void save()}>
+              {busy ? "安排中…" : "安排到日历"}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** 外部日历事件只读详情：可一键转为时间块或任务 */
+function ExternalEventDialog({
+  event,
+  onClose,
+  onCreateBlock,
+  onCreateTask,
+}: {
+  event: ExternalEventSegment;
+  onClose: () => void;
+  onCreateBlock: () => void;
+  onCreateTask?: () => void;
+}) {
+  const timeText = event.allDay
+    ? `${event.date} 全天`
+    : `${event.date} ${event.startTime ?? ""}–${event.endTime ?? ""}`;
+  return (
+    <div className="modal-wrap" onMouseDown={onClose}>
+      <div
+        className="proj-card external-event-dialog"
+        role="dialog"
+        aria-label="外部日历事件详情"
+        onMouseDown={(e) => e.stopPropagation()}
+      >
+        <div className="external-event-head">
+          <div className="external-event-title">
+            <i className="dot" style={{ background: event.color }} />
+            <h3>{event.title}</h3>
+          </div>
+          <button className="icon-btn" onClick={onClose} aria-label="关闭事件详情">
+            ×
+          </button>
+        </div>
+        <div className="external-event-meta">
+          <div>
+            <span>日历</span>
+            <strong>{event.calendarName}</strong>
+          </div>
+          <div>
+            <span>时间</span>
+            <strong>{timeText}</strong>
+          </div>
+          {event.location && (
+            <div>
+              <span>地点</span>
+              <strong>{event.location}</strong>
+            </div>
+          )}
+        </div>
+        {event.description && <div className="external-event-desc">{event.description}</div>}
+        <p className="hint mt8">外部日历事件为只读同步，不会写回原日历；可以基于它创建时间块或任务。</p>
+        <div className="proj-foot">
+          <span />
+          <div className="inline">
+            <button className="ghost sm" onClick={onClose}>
+              关闭
+            </button>
+            {onCreateTask && (
+              <button className="ghost sm" onClick={onCreateTask}>
+                新建任务
+              </button>
+            )}
+            <button className="primary sm" onClick={onCreateBlock}>
+              新建时间块
+            </button>
+          </div>
+        </div>
       </div>
     </div>
   );

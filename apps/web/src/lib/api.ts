@@ -663,6 +663,16 @@ export const api = {
   ) => request<ExternalCalendar>(`/external-calendars/${id}`, { method: "PATCH", body: JSON.stringify(patch) }),
   refreshExternalCalendar: (id: number) =>
     request<ExternalCalendar>(`/external-calendars/${id}/refresh`, { method: "POST", body: "{}" }),
+  refreshAllExternalCalendars: () =>
+    request<{ refreshed: number; failed: number; items: ExternalCalendar[] }>("/external-calendars/refresh-all", {
+      method: "POST",
+      body: "{}",
+    }),
+  refreshStaleExternalCalendars: (minutes = 30) =>
+    request<{ refreshed: number; failed: number; items: ExternalCalendar[] }>("/external-calendars/refresh-stale", {
+      method: "POST",
+      body: JSON.stringify({ minutes }),
+    }),
   deleteExternalCalendar: (id: number) =>
     request<{ ok: true }>(`/external-calendars/${id}`, { method: "DELETE" }),
 
@@ -888,6 +898,7 @@ export const api = {
       items: ApiInstance[];
       blocks?: TimeBlock[];
       externalEvents?: ExternalEventSegment[];
+      externalCalendars?: { id: number; name: string; color: string }[];
     }>(`/calendar?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`),
   /** 服务端全量 JSON 导出（含窗口外的历史记录），带鉴权 */
   exportJson: () => request<unknown>("/export.json"),

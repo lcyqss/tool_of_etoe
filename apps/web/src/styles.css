@@ -4924,6 +4924,129 @@ textarea.control {
   flex-wrap: wrap;
   gap: 6px;
 }
+.cal-external {
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+.cal-external:hover {
+  filter: brightness(0.97);
+}
+.external-cal-head-actions {
+  align-items: center;
+  flex: none;
+}
+.external-cal-main .setting-title .dot,
+.cal-external-filters .chip .dot,
+.external-event-title .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+  flex: none;
+}
+.cal-external-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 2px 0 10px;
+}
+.cal-external-filters .chip {
+  gap: 4px;
+}
+.external-filter-chip:not(.on) {
+  opacity: 0.62;
+  text-decoration: line-through;
+}
+.external-filter-chip .hint {
+  font-size: 10.5px;
+  margin-left: 2px;
+}
+.cal-plan-schedule {
+  flex: none;
+  padding: 0 8px;
+  height: 26px;
+}
+.cal-plan-item {
+  gap: 5px;
+}
+.tl-hour.clickable {
+  cursor: pointer;
+}
+.tl-hour.clickable:hover {
+  background: #faf8f3;
+}
+.block-adjust-row {
+  margin-top: 6px;
+}
+.schedule-task-dialog {
+  width: 420px;
+}
+.schedule-task-title {
+  margin: 0 0 10px;
+  line-height: 1.5;
+  word-break: break-word;
+}
+.schedule-task-dialog .block-duration-presets {
+  align-items: center;
+}
+.external-event-dialog {
+  width: 440px;
+}
+.external-event-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.external-event-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.external-event-title h3 {
+  margin: 0;
+  word-break: break-word;
+}
+.external-event-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fbfaf7;
+  font-size: 12.5px;
+}
+.external-event-meta > div {
+  display: flex;
+  gap: 8px;
+}
+.external-event-meta span {
+  color: var(--muted);
+  width: 34px;
+  flex: none;
+}
+.external-event-meta strong {
+  font-weight: 500;
+  word-break: break-word;
+}
+.external-event-desc {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 12.5px;
+  line-height: 1.6;
+  max-height: 180px;
+  overflow: auto;
+}
 @media (max-width: 880px) {
   .template-btn span {
     display: none;

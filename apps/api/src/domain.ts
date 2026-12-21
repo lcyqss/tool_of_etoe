@@ -150,6 +150,8 @@ export const DEFAULT_SETTINGS = {
   mobileTabs: ["today", "calendar", "inbox", "history"] as string[],
   // 每日规划容量参考：60–1440 分钟，默认 8 小时
   dailyCapacityMinutes: 480,
+  // 日历视图中隐藏的外部日历 id（不影响订阅抓取与其它设备设置）
+  hiddenExternalCalendarIds: [] as number[],
 };
 
 export type Settings = typeof DEFAULT_SETTINGS;
@@ -476,6 +478,7 @@ const SETTING_KEYS = [
   "reminderRouting",
   "mobileTabs",
   "dailyCapacityMinutes",
+  "hiddenExternalCalendarIds",
 ] as const;
 
 const MOBILE_TAB_BUILTINS = ["today", "calendar", "inbox", "goals", "history", "trash"] as const;
@@ -560,6 +563,23 @@ export function normalizeSettingsPatch(input: unknown, current: Settings): Parti
       throw bad("每日可用时长要在 60–1440 分钟之间", "dailyCapacityMinutes");
     }
     out.dailyCapacityMinutes = n;
+  }
+
+  if (input.hiddenExternalCalendarIds !== undefined) {
+    if (!Array.isArray(input.hiddenExternalCalendarIds)) {
+      throw bad("隐藏的外部日历格式不对", "hiddenExternalCalendarIds");
+    }
+    if (input.hiddenExternalCalendarIds.length > 100) {
+      throw bad("隐藏的外部日历最多 100 个", "hiddenExternalCalendarIds");
+    }
+    const ids: number[] = [];
+    for (const raw of input.hiddenExternalCalendarIds) {
+      if (typeof raw !== "number" || !Number.isInteger(raw) || raw <= 0) {
+        throw bad("外部日历 id 不合法", "hiddenExternalCalendarIds");
+      }
+      if (!ids.includes(raw)) ids.push(raw);
+    }
+    out.hiddenExternalCalendarIds = ids;
   }
 
   if (input.mobileTabs !== undefined) {
