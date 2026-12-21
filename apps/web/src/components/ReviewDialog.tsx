@@ -14,7 +14,9 @@ export function ReviewDialog({
   onClose: () => void;
 }) {
   const { notify } = useStore();
-  const from = addDays(today, -(days - 1));
+  const [rangeDays, setRangeDays] = useState(days);
+  const presets = [...new Set([days, 7, 14, 30, 90])].sort((a, b) => a - b);
+  const from = addDays(today, -(rangeDays - 1));
   const to = today;
   const [review, setReview] = useState<ApiReview | null>(null);
   const [loading, setLoading] = useState(true);
@@ -59,7 +61,8 @@ export function ReviewDialog({
     }
   }
 
-  const label = days <= 7 ? "周报" : "月报";
+  const label =
+    rangeDays <= 7 ? "周报" : rangeDays <= 14 ? "双周报" : rangeDays <= 31 ? "月报" : rangeDays <= 92 ? "季度报" : "阶段报告";
 
   return (
     <div className="modal-wrap" onMouseDown={onClose}>
@@ -75,6 +78,17 @@ export function ReviewDialog({
                 {review.summary.streak} 天
               </div>
             )}
+            <div className="chips review-range" role="group" aria-label="复盘范围">
+              {presets.map((d) => (
+                <button
+                  key={d}
+                  className={`chip sm${rangeDays === d ? " on" : ""}`}
+                  onClick={() => setRangeDays(d)}
+                >
+                  {d} 天
+                </button>
+              ))}
+            </div>
           </div>
           <button className="icon-btn" onClick={onClose} aria-label="关闭" title="关闭">
             ×

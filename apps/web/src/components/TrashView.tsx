@@ -80,6 +80,7 @@ export function TrashView({ onOpenTask }: { onOpenTask: (t: Task) => void }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [filter, setFilter] = useState<TrashFilter>("all");
+  const [query, setQuery] = useState("");
   const [busy, setBusy] = useState("");
   const [confirming, setConfirming] = useState<string | null>(null);
   const [confirmEmpty, setConfirmEmpty] = useState(false);
@@ -258,7 +259,16 @@ export function TrashView({ onOpenTask }: { onOpenTask: (t: Task) => void }) {
     inbox: 0,
     total: 0,
   };
-  const visible = filter === "all" ? entries : entries.filter((e) => e.kind === filter);
+  const q = query.trim().toLowerCase();
+  const byFilter = filter === "all" ? entries : entries.filter((e) => e.kind === filter);
+  const visible = q
+    ? byFilter.filter(
+        (e) =>
+          e.title.toLowerCase().includes(q) ||
+          (e.notes ?? "").toLowerCase().includes(q) ||
+          e.meta.some((m) => m.toLowerCase().includes(q)),
+      )
+    : byFilter;
   const truncated =
     !!data &&
     ((data.items.tasks.length < counts.tasks) ||
@@ -294,16 +304,32 @@ export function TrashView({ onOpenTask }: { onOpenTask: (t: Task) => void }) {
         </div>
       </div>
 
-      <div className="chips trash-filter">
-        {FILTERS.map((f) => (
-          <button
-            key={f.key}
-            className={`chip${filter === f.key ? " on" : ""}`}
-            onClick={() => setFilter(f.key)}
-          >
-            {f.label} {counts[f.countKey]}
-          </button>
-        ))}
+      <div className="trash-tools">
+        <div className="chips trash-filter">
+          {FILTERS.map((f) => (
+            <button
+              key={f.key}
+              className={`chip${filter === f.key ? " on" : ""}`}
+              onClick={() => setFilter(f.key)}
+            >
+              {f.label} {counts[f.countKey]}
+            </button>
+          ))}
+        </div>
+        <div className="trash-search">
+          <input
+            className="control"
+            value={query}
+            placeholder="搜索标题、备注或信息"
+            aria-label="搜索回收站"
+            onChange={(e) => setQuery(e.target.value)}
+          />
+          {query && (
+            <button className="ghost sm trash-search-clear" onClick={() => setQuery("")}>
+              清除
+            </button>
+          )}
+        </div>
       </div>
 
       {confirmEmpty && (
@@ -323,7 +349,7 @@ export function TrashView({ onOpenTask }: { onOpenTask: (t: Task) => void }) {
       {truncated && <div className="hint trash-limit">每类最多显示最近 {data?.limit ?? 200} 条。</div>}
 
       {visible.length === 0 ? (
-        <div className="empty sm">这一类里没有内容。</div>
+        <div className="empty sm">{q ? "没有匹配的回收站条目。" : "这一类里没有内容。"}</div>
       ) : (
         visible.map((entry) => {
           const keyBusy = busy === `${entry.kind}:${entry.id}`;

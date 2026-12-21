@@ -88,6 +88,28 @@ function buildRange(mode: Mode, anchor: string): CalRange {
   return { from: start, to: end, days };
 }
 
+function clockMinutes(t: string): number {
+  const [h, m] = t.split(":").map(Number);
+  return h * 60 + m;
+}
+
+/** 时间块时长文案：结束早于开始表示跨到次日 */
+function blockDurationLabel(start: string, end: string): string {
+  const s = clockMinutes(start);
+  const e = clockMinutes(end);
+  if (!Number.isFinite(s) || !Number.isFinite(e) || s === e) return "";
+  const mins = e > s ? e - s : 1440 - s + e;
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  return [h ? `${h} 小时` : "", m ? `${m} 分钟` : ""].filter(Boolean).join(" ");
+}
+
+function addMinutesToClock(start: string, minutes: number): string {
+  const [h, m] = start.split(":").map(Number);
+  const total = (((h * 60 + m + minutes) % 1440) + 1440) % 1440;
+  return `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
+}
+
 function shiftAnchor(mode: Mode, anchor: string, delta: number): string {
   if (mode === "week") return addDays(anchor, delta * 7);
   const d = parseKey(anchor);
@@ -614,6 +636,8 @@ function BlockDialog({
     }
   }
 
+  const duration = blockDurationLabel(startTime, endTime);
+
   return (
     <div className="modal-wrap" onMouseDown={onClose}>
       <div className="proj-card block-dialog" onMouseDown={(e) => e.stopPropagation()}>
@@ -681,6 +705,27 @@ function BlockDialog({
               setError("");
             }}
           />
+        </div>
+        <div className="block-duration-row">
+          <span className="hint block-duration">
+            时长 {duration || "—"}
+            {duration && endTime < startTime ? "（跨到次日）" : ""}
+          </span>
+          <div className="chips block-duration-presets">
+            {[30, 60, 120].map((mins) => (
+              <button
+                key={mins}
+                type="button"
+                className="chip sm"
+                onClick={() => {
+                  setEndTime(addMinutesToClock(startTime, mins));
+                  setError("");
+                }}
+              >
+                {mins < 60 ? `${mins} 分钟` : `${mins / 60} 小时`}
+              </button>
+            ))}
+          </div>
         </div>
         {endTime < startTime && (
           <div className="hint mt6">

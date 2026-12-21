@@ -3250,6 +3250,39 @@ textarea.control {
   margin-top: 0;
 }
 
+.trash-tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.trash-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.trash-search input {
+  width: 220px;
+  max-width: 100%;
+}
+.block-duration-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+.block-duration {
+  font-variant-numeric: tabular-nums;
+}
+.block-duration-presets {
+  gap: 4px;
+}
+.review-range {
+  margin-top: 8px;
+}
+
 .calendar-sub-box {
   margin: 0 0 12px;
   padding: 12px 14px;

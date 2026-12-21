@@ -99,10 +99,14 @@ test("核心日常流程：初始化 → 快记 → 单次改期 → 完成 → 
   await page.getByRole("button", { name: "取消" }).click();
   await expect(page.getByRole("heading", { name: "仅改这一次" })).toBeHidden();
 
-  // 5.2 日历时间块：新建后显示在日历上
+  // 5.2 日历时间块：新建后显示在日历上；显示时长并可用快捷按钮设置结束时间
   await page.getByRole("button", { name: "新建时间块" }).click();
   await expect(page.locator(".block-dialog")).toBeVisible();
   await page.locator(".block-dialog input").nth(0).fill("团队周会");
+  await expect(page.locator(".block-dialog .block-duration")).toContainText("1 小时");
+  await page.locator(".block-dialog .block-duration-presets .chip", { hasText: "2 小时" }).click();
+  await expect(page.locator('.block-dialog input[aria-label="结束时间"]')).toHaveValue("11:00");
+  await expect(page.locator(".block-dialog .block-duration")).toContainText("2 小时");
   await page.getByRole("button", { name: "创建时间块" }).click();
   await expect(page.locator(".block-dialog")).toBeHidden();
   await expect(page.locator('.cal-item.cal-block:has-text("团队周会")')).toBeVisible();
@@ -151,6 +155,12 @@ test("核心日常流程：初始化 → 快记 → 单次改期 → 完成 → 
   await expect(page.locator(".review-modal")).toBeVisible();
   await expect(page.locator(".review-md")).toContainText("eToe 复盘报告");
   await expect(page.locator(".review-md")).toContainText("完成清单");
+  // 复盘范围切换：周报 / 双周报 / 月报 / 季度报
+  await expect(page.locator(".review-range")).toBeVisible();
+  await page.locator(".review-range .chip", { hasText: "30 天" }).click();
+  await expect(page.locator(".review-modal h3")).toContainText("月报");
+  await page.locator(".review-range .chip", { hasText: "14 天" }).click();
+  await expect(page.locator(".review-modal h3")).toContainText("双周报");
   await page.locator(".review-modal button[aria-label='关闭']").click();
   await expect(page.locator(".review-modal")).toBeHidden();
 
@@ -299,6 +309,15 @@ test("核心日常流程：初始化 → 快记 → 单次改期 → 完成 → 
   await expect(page.locator(".trash-row")).toHaveCount(1);
   await expect(page.locator(".trash-row", { hasText: "E2E回收目标" })).toBeVisible();
   await page.locator(".trash-filter .chip", { hasText: "全部" }).click();
+  await expect(page.locator(".trash-row")).toHaveCount(5);
+  // 关键词搜索（标题/备注/信息）与清除
+  await page.locator(".trash-search input").fill("时间块");
+  await expect(page.locator(".trash-row")).toHaveCount(1);
+  await expect(page.locator(".trash-row", { hasText: "E2E回收时间块" })).toBeVisible();
+  await page.locator(".trash-search input").fill("不存在的记录");
+  await expect(page.locator(".trash-row")).toHaveCount(0);
+  await expect(page.locator(".trash-view")).toContainText("没有匹配的回收站条目");
+  await page.locator(".trash-search-clear").click();
   await expect(page.locator(".trash-row")).toHaveCount(5);
 
   // 恢复目标、项目、任务后从回收站消失，计数同步减少
