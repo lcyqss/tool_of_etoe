@@ -237,7 +237,7 @@ public final class EtNative {
         JSONObject r = task.optJSONObject("rrule");
         if (r == null) return "循环";
         String type = r.optString("type", "");
-        String until = r.optString("until", "");
+        String until = str(r, "until", "");
         String suffix = until.isEmpty() ? "" : "（至 " + until + "）";
         if ("daily".equals(type)) {
             int n = r.optInt("interval", 1);

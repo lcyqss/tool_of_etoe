@@ -165,6 +165,35 @@ public final class EtNativeOutbox {
         } else if ("focus-session".equals(type)) {
             JSONObject body = a.optJSONObject("body");
             if (body != null) EtApi.post(c, "/focus/sessions", body.toString());
+        } else if ("block-create".equals(type)) {
+            JSONObject payload = a.optJSONObject("payload");
+            if (payload == null) return;
+            String date = payload.optString("date", "");
+            if (!date.isEmpty()) {
+                JSONObject existing = new JSONObject(EtApi.get(c, "/blocks?from=" + date + "&to=" + date));
+                JSONArray arr = existing.optJSONArray("blocks");
+                if (arr != null) {
+                    for (int i = 0; i < arr.length(); i++) {
+                        JSONObject b = arr.optJSONObject(i);
+                        if (b == null) continue;
+                        if (payload.optString("title", "").equals(b.optString("title", ""))
+                            && payload.optString("startTime", "").equals(b.optString("startTime", ""))
+                            && payload.optString("endTime", "").equals(b.optString("endTime", ""))
+                            && date.equals(b.optString("date", ""))) {
+                            // 上次服务端已创建成功但响应超时，避免重复创建
+                            return;
+                        }
+                    }
+                }
+            }
+            EtApi.post(c, "/blocks", payload.toString());
+        } else if ("block-patch".equals(type)) {
+            long blockId = a.optLong("blockId", 0);
+            JSONObject body = a.optJSONObject("body");
+            if (blockId > 0 && body != null) EtApi.patch(c, "/blocks/" + blockId, body.toString());
+        } else if ("block-delete".equals(type)) {
+            long blockId = a.optLong("blockId", 0);
+            if (blockId > 0) EtApi.delete(c, "/blocks/" + blockId);
         }
     }
 

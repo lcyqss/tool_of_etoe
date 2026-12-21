@@ -20,7 +20,7 @@ public final class EtNativeSync {
         JSONObject instances = boot.optJSONObject("instances");
         if (instances != null) EtStore.saveToday(c, instances.toString());
         String today = boot.optString("today", EtNative.todayKey(c));
-        String to = EtNative.addDays(today, 7);
+        String to = EtNative.addDays(today, 30);
         try {
             String blocks = EtApi.get(c, "/blocks?from=" + today + "&to=" + to);
             EtStore.saveBlocks(c, blocks);
