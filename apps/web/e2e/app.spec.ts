@@ -42,6 +42,27 @@ test("核心日常流程：初始化 → 快记 → 单次改期 → 完成 → 
   // 5. 今日页出现该任务，再快速添加一条今天的任务并勾选完成
   await page.locator(".sidebar .nav", { hasText: "今日" }).click();
   await expect(page.locator(".row-title", { hasText: "测试任务" })).toBeVisible();
+  // 5.0 任务版本历史：改标题后查看历史并恢复旧版本
+  await page.locator('.row:has-text("测试任务") .row-body').click();
+  await expect(page.locator(".drawer")).toBeVisible();
+  await page.locator(".drawer .title-input").fill("测试任务-版本改");
+  await page.locator(".drawer-foot button.primary").click();
+  await expect(page.locator(".drawer")).toBeHidden({ timeout: 10_000 });
+  await expect(page.locator(".row-title", { hasText: "测试任务-版本改" })).toBeVisible();
+  await page.locator('.row:has-text("测试任务-版本改") .row-body').click();
+  await expect(page.locator(".drawer")).toBeVisible();
+  await page.getByRole("button", { name: "查看历史版本" }).click();
+  await expect(page.locator(".task-history-list")).toBeVisible();
+  await expect(page.locator(".task-revision", { hasText: "修改：标题" })).toBeVisible();
+  // 找到非“当前”的初始版本并二次确认恢复
+  const initialRevision = page.locator(".task-revision").filter({ hasNotText: "当前" }).last();
+  await expect(initialRevision).toContainText("测试任务");
+  await initialRevision.getByRole("button", { name: "恢复" }).click();
+  await expect(initialRevision.getByRole("button", { name: "确认恢复？" })).toBeVisible();
+  await initialRevision.getByRole("button", { name: "确认恢复？" }).click();
+  await expect(page.locator(".drawer")).toBeHidden({ timeout: 10_000 });
+  await expect(page.locator(".row-title", { hasText: "测试任务" })).toBeVisible();
+  await expect(page.locator(".row-title", { hasText: "测试任务-版本改" })).toBeHidden();
   await page.keyboard.press("Control+K");
   await expect(page.locator(".quick")).toBeVisible();
   await page.locator(".quick input").fill("今天 10点 今日任务");

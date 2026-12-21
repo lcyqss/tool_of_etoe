@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { broadcastPlan } from "./realtime.ts";
+import { snapshotFromTaskRow } from "./revisionSnapshot.ts";
 
 const file = process.env.ETOE_DB ?? resolve(process.cwd(), "data/app.db");
 /** 数据库文件的绝对路径，备份脚本按它推导备份目录 */
@@ -278,6 +279,38 @@ function initTokenScopesExpiry(): void {
   `);
 }
 
+function initTaskRevisions(): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS task_revision (
+      id         INTEGER PRIMARY KEY,
+      user_id    INTEGER NOT NULL,
+      task_id    INTEGER NOT NULL,
+      version    INTEGER NOT NULL,
+      snapshot   TEXT NOT NULL,
+      summary    TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS ix_task_revision_task ON task_revision(task_id, id);
+  `);
+  // 已有任务回填一份当前版本作为起点（之后每次编辑/恢复再追加）
+  const tasks = db.prepare("SELECT * FROM task").all() as unknown as TaskRow[];
+  const insert = db.prepare(
+    "INSERT INTO task_revision(user_id, task_id, version, snapshot, summary, created_at) VALUES(?,?,?,?,?,?)",
+  );
+  const count = db.prepare("SELECT COUNT(*) AS n FROM task_revision WHERE task_id = ?");
+  for (const t of tasks) {
+    if ((count.get(t.id) as { n: number }).n > 0) continue;
+    insert.run(
+      t.user_id,
+      t.id,
+      t.version,
+      JSON.stringify(snapshotFromTaskRow(t)),
+      "初始版本",
+      t.updated_at || t.created_at || new Date().toISOString(),
+    );
+  }
+}
+
 function runMigrations(): void {
   db.exec("CREATE TABLE IF NOT EXISTS schema_migration (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)");
   const appliedRows = db.prepare("SELECT version FROM schema_migration").all() as unknown as { version: number }[];
@@ -295,6 +328,7 @@ function runMigrations(): void {
     { version: 10, name: "reminder-reliability", up: initReminderReliability },
     { version: 11, name: "webhook-delivery-queue", up: initWebhookDeliveryQueue },
     { version: 12, name: "token-scopes-expiry", up: initTokenScopesExpiry },
+    { version: 13, name: "task-revisions", up: initTaskRevisions },
   ];
   for (const m of migrations) {
     if (applied.has(m.version)) continue;

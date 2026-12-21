@@ -1532,6 +1532,113 @@ test("任务校验、kind/rrule 一致性与乐观锁", async () => {
   assert.equal(rruleNull.data.rrule, null);
 });
 
+test("任务版本历史：创建/编辑快照、变更摘要、恢复旧版本与项目失效处理", async () => {
+  const c = new Client();
+  assert.equal((await c.post("/auth/login", { username: "tzuser", password: "password123" })).status, 200);
+  const other = new Client();
+  assert.equal((await other.post("/auth/login", { username: "alice", password: "password123" })).status, 200);
+  const today = (await bootstrap(c)).today as string;
+  const proj = await c.post("/projects", { name: "版本历史项目", color: "#123456" });
+  assert.equal(proj.status, 201, proj.text);
+
+  const task = await createTask(c, {
+    title: "版本任务",
+    notes: "初版备注",
+    priority: 2,
+    tags: ["v1"],
+    checklist: [{ text: "初版清单", done: false }],
+    kind: "recurring",
+    rrule: { type: "daily", interval: 1 },
+    startDate: today,
+    dueTime: "09:30",
+    remindAt: "09:00",
+    remindOffsets: [-10, 0],
+    remindMax: 2,
+    projectId: proj.data.id,
+  });
+
+  const rev1Res = await c.get(`/tasks/${task.id}/revisions?limit=10`);
+  assert.equal(rev1Res.status, 200, rev1Res.text);
+  assert.equal(rev1Res.data.currentVersion, 1);
+  assert.equal(rev1Res.data.items.length, 1);
+  const rev1 = rev1Res.data.items[0];
+  assert.equal(rev1.version, 1);
+  assert.equal(rev1.summary, "创建任务");
+  assert.equal(rev1.snapshot.title, "版本任务");
+  assert.equal(rev1.snapshot.notes, "初版备注");
+  assert.equal(rev1.snapshot.kind, "recurring");
+  assert.deepEqual(rev1.snapshot.rrule, { type: "daily", interval: 1 });
+  assert.deepEqual(rev1.snapshot.remindOffsets, [-10, 0]);
+  assert.equal(rev1.snapshot.remindMax, 2);
+  assert.ok(rev1.createdAt);
+  assert.equal((await other.get(`/tasks/${task.id}/revisions`)).status, 404);
+  assert.equal((await other.post(`/tasks/${task.id}/revisions/${rev1.id}/restore`, {})).status, 404);
+
+  // 编辑：标题、备注、标签、优先级、循环规则、时间、提醒、项目
+  const patched = await c.patch(
+    `/tasks/${task.id}`,
+    {
+      title: "版本任务-改",
+      notes: "新版备注",
+      tags: ["v2"],
+      priority: 0,
+      kind: "once",
+      startDate: addDays(today, 1),
+      dueTime: "10:00",
+      remindOffsets: [0],
+      remindMax: 4,
+      projectId: null,
+    },
+    { "If-Match": "1" },
+  );
+  assert.equal(patched.status, 200, patched.text);
+  assert.equal(patched.data.version, 2);
+  const rev2Res = await c.get(`/tasks/${task.id}/revisions`);
+  assert.equal(rev2Res.data.items.length, 2);
+  const rev2 = rev2Res.data.items[0];
+  assert.equal(rev2.version, 2);
+  assert.match(rev2.summary, /标题/);
+  assert.match(rev2.summary, /备注/);
+  assert.match(rev2.summary, /循环规则/);
+  assert.equal(rev2.snapshot.title, "版本任务-改");
+  assert.equal(rev2.snapshot.kind, "once");
+  assert.equal(rev2.snapshot.rrule, null);
+  assert.equal(rev2.snapshot.projectId, null);
+
+  // 恢复 v1：所有可编辑字段回到初版，版本号递增并追加一条“恢复到版本 v1”记录
+  const restored = await c.post(`/tasks/${task.id}/revisions/${rev1.id}/restore`, {});
+  assert.equal(restored.status, 200, restored.text);
+  assert.equal(restored.data.version, 3);
+  assert.equal(restored.data.title, "版本任务");
+  assert.equal(restored.data.notes, "初版备注");
+  assert.equal(restored.data.priority, 2);
+  assert.deepEqual(restored.data.tags, ["v1"]);
+  assert.equal(restored.data.kind, "recurring");
+  assert.deepEqual(restored.data.rrule, { type: "daily", interval: 1 });
+  assert.deepEqual(restored.data.checklist, [{ text: "初版清单", done: false }]);
+  assert.equal(restored.data.startDate, today);
+  assert.equal(restored.data.dueTime, "09:30");
+  assert.deepEqual(restored.data.remindOffsets, [-10, 0]);
+  assert.equal(restored.data.remindMax, 2);
+  assert.equal(restored.data.projectId, proj.data.id);
+
+  const rev3Res = await c.get(`/tasks/${task.id}/revisions`);
+  assert.equal(rev3Res.data.items.length, 3);
+  assert.equal(rev3Res.data.items[0].version, 3);
+  assert.equal(rev3Res.data.items[0].summary, "恢复到版本 v1");
+  assert.equal(rev3Res.data.items[0].snapshot.title, "版本任务");
+  assert.equal(rev3Res.data.items[2].id, rev1.id);
+  assert.equal((await c.post(`/tasks/${task.id}/revisions/999999/restore`, {})).status, 404);
+
+  // 项目已删除后恢复旧快照：projectId 自动置空，不报错
+  assert.equal((await c.delete(`/projects/${proj.data.id}`)).status, 200);
+  const restoredNoProject = await c.post(`/tasks/${task.id}/revisions/${rev1.id}/restore`, {});
+  assert.equal(restoredNoProject.status, 200, restoredNoProject.text);
+  assert.equal(restoredNoProject.data.projectId, null);
+  assert.equal(restoredNoProject.data.title, "版本任务");
+  assert.equal(restoredNoProject.data.version, 4);
+});
+
 test("越权防护：不能通过别人的 task id 删除或暂停实例", async () => {
   const today = (await bootstrap(admin)).today as string;
   const task = await createTask(admin, { title: "别人的任务", startDate: today });

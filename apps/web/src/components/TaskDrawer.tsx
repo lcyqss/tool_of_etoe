@@ -1,8 +1,9 @@
 import { useMemo, useState } from "react";
 import type { Priority, Repeat, Task } from "../types";
 import { useStore } from "../store";
-import { nextOccurrence } from "../lib/recurrence";
+import { nextOccurrence, repeatLabel } from "../lib/recurrence";
 import { WEEK_CN, addDays, clockOf, dateLabel, nowTimeLabel, relativeDay, todayKey } from "../lib/date";
+import { api, toRepeat, type ApiTaskRevision } from "../lib/api";
 import { Plus, Trash, X } from "./Icons";
 import { Inbox } from "./Icons";
 import { isNative } from "../native";
@@ -27,7 +28,7 @@ function initRepeat(r: Repeat): { type: RepeatType; interval: number; days: numb
 }
 
 export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void }) {
-  const { state, saveTask, archiveTask, today, syncMinutes, setTaskPaused } = useStore();
+  const { state, saveTask, archiveTask, today, syncMinutes, setTaskPaused, reload, notify } = useStore();
   const isEdit = state.tasks.some((t) => t.id === task.id);
   const [pauseBusy, setPauseBusy] = useState(false);
   const [customMin, setCustomMin] = useState("");
@@ -53,6 +54,12 @@ export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void 
   const [fromToday, setFromToday] = useState(true);
   const [error, setError] = useState("");
   const [confirmDel, setConfirmDel] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [revisions, setRevisions] = useState<ApiTaskRevision[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState("");
+  const [restoringId, setRestoringId] = useState<number | null>(null);
+  const [confirmRestoreId, setConfirmRestoreId] = useState<number | null>(null);
 
   // 常用标签：从所有任务里统计出现次数，排除已经选上的
   const frequentTags = useMemo(() => {
@@ -203,7 +210,8 @@ export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void 
       remindAt: allDay ? time : task.remindAt,
       remindOffsets: offsets,
       remindMax,
-      version: task.version + 1,
+      // 版本号由服务端递增；这里保留当前版本供保存时作为 If-Match 乐观锁
+      version: task.version,
       // 归档的任务从抽屉里保存时不要偷偷复活
       status: task.status,
     };
@@ -222,6 +230,55 @@ export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void 
       return;
     }
     void archiveTask(task.id).then(onClose);
+  }
+
+  async function toggleHistory() {
+    if (historyOpen) {
+      setHistoryOpen(false);
+      return;
+    }
+    setHistoryOpen(true);
+    setHistoryError("");
+    setHistoryLoading(true);
+    try {
+      const r = await api.taskRevisions(task.id, 30);
+      setRevisions(r.items);
+    } catch (e) {
+      setHistoryError(e instanceof Error ? e.message : "读取历史版本失败");
+    } finally {
+      setHistoryLoading(false);
+    }
+  }
+
+  async function restoreRevision(rev: ApiTaskRevision) {
+    if (restoringId !== null) return;
+    if (confirmRestoreId !== rev.id) {
+      setConfirmRestoreId(rev.id);
+      window.setTimeout(() => setConfirmRestoreId((prev) => (prev === rev.id ? null : prev)), 3000);
+      return;
+    }
+    setConfirmRestoreId(null);
+    setRestoringId(rev.id);
+    setHistoryError("");
+    try {
+      const updated = await api.restoreTaskRevision(task.id, rev.id);
+      await reload();
+      notify(`已恢复到版本 v${rev.version}（当前 v${updated.version}）`);
+      onClose();
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "恢复失败";
+      setHistoryError(msg);
+      notify(msg);
+    } finally {
+      setRestoringId(null);
+    }
+  }
+
+  function revisionMeta(s: ApiTaskRevision["snapshot"]): string {
+    const project = s.projectId ? state.projects.find((p) => p.id === s.projectId)?.name : null;
+    const repeat = s.kind === "recurring" ? repeatLabel(toRepeat(s.rrule)) : "不循环";
+    const clock = s.dueTime ? ` ${s.dueTime}` : s.remindAt ? `（全天 ${s.remindAt} 提醒）` : "";
+    return `${dateLabel(s.startDate)}${clock} · ${repeat}${project ? ` · ${project}` : ""}`;
   }
 
   return (
@@ -586,6 +643,65 @@ export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void 
                 </button>
               </div>
               <div className="hint mt6">改时间或循环规则时，决定今天这条按不按新规则走。</div>
+            </div>
+          )}
+
+          {isEdit && task.status !== "archived" && (
+            <div className="field task-history">
+              <div className="task-history-head">
+                <label>历史版本</label>
+                <button className="ghost sm" onClick={() => void toggleHistory()}>
+                  {historyOpen ? "收起" : "查看历史版本"}
+                </button>
+              </div>
+              {historyOpen && (
+                <div className="task-history-list">
+                  {historyLoading && revisions.length === 0 ? (
+                    <div className="hint">读取中…</div>
+                  ) : (
+                    <>
+                      {historyError && <div className="field-error">{historyError}</div>}
+                      {!historyLoading && revisions.length === 0 && !historyError && (
+                        <div className="hint">还没有历史版本。</div>
+                      )}
+                      {revisions.map((rev, idx) => (
+                        <div className="task-revision" key={rev.id}>
+                          <div className="task-revision-main">
+                            <div className="line-title">
+                              <em className="badge">v{rev.version}</em>
+                              <span>{rev.summary}</span>
+                              {idx === 0 && <em className="badge ok">当前</em>}
+                              <span className="hint">
+                                {new Date(rev.createdAt).toLocaleString("zh-CN", { hour12: false })}
+                              </span>
+                            </div>
+                            <div className="task-revision-snapshot">
+                              {rev.snapshot.title} · {revisionMeta(rev.snapshot)}
+                            </div>
+                            {rev.snapshot.tags.length > 0 && (
+                              <div className="hint">{rev.snapshot.tags.map((t) => `#${t}`).join(" ")}</div>
+                            )}
+                            {rev.snapshot.notes && <div className="line-notes">{rev.snapshot.notes}</div>}
+                          </div>
+                          {idx > 0 && (
+                            <button
+                              className={`ghost sm${confirmRestoreId === rev.id ? " armed" : ""}`}
+                              disabled={restoringId !== null}
+                              onClick={() => void restoreRevision(rev)}
+                            >
+                              {restoringId === rev.id
+                                ? "恢复中…"
+                                : confirmRestoreId === rev.id
+                                  ? "确认恢复？"
+                                  : "恢复"}
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </>
+                  )}
+                </div>
+              )}
             </div>
           )}
         </div>

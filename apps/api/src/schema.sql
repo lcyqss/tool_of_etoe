@@ -80,6 +80,16 @@ CREATE TABLE IF NOT EXISTS task (
   deleted_at     TEXT
 );
 
+CREATE TABLE IF NOT EXISTS task_revision (
+  id         INTEGER PRIMARY KEY,
+  user_id    INTEGER NOT NULL,
+  task_id    INTEGER NOT NULL,
+  version    INTEGER NOT NULL,
+  snapshot   TEXT NOT NULL,
+  summary    TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS task_instance (
   id               INTEGER PRIMARY KEY,
   task_id          INTEGER NOT NULL REFERENCES task(id),
@@ -249,6 +259,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS ux_instance_task_date ON task_instance(task_id
 CREATE INDEX IF NOT EXISTS ix_instance_user_date ON task_instance(user_id, due_date, status);
 CREATE INDEX IF NOT EXISTS ix_instance_user_due ON task_instance(user_id, status, due_at);
 CREATE INDEX IF NOT EXISTS ix_task_user_status ON task(user_id, status, deleted_at);
+CREATE INDEX IF NOT EXISTS ix_task_revision_task ON task_revision(task_id, id);
 CREATE UNIQUE INDEX IF NOT EXISTS ux_project_name ON project(user_id, name) WHERE deleted_at IS NULL;
 CREATE INDEX IF NOT EXISTS ix_inbox_user ON inbox_item(user_id, deleted_at, created_at);
 CREATE INDEX IF NOT EXISTS ix_goal_user ON goal(user_id, deleted_at, status, sort);

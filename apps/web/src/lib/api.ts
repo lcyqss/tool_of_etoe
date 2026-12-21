@@ -148,6 +148,31 @@ export interface ApiToken {
   lastUsedAt: string | null;
 }
 
+export interface ApiTaskSnapshot {
+  title: string;
+  projectId: number | null;
+  notes: string;
+  priority: number;
+  tags: string[];
+  checklist: { text: string; done: boolean }[];
+  kind: "once" | "recurring";
+  startDate: string;
+  dueTime: string | null;
+  remindAt: string | null;
+  rrule: ApiRrule | null;
+  remindOffsets: number[];
+  remindMax: number;
+}
+
+export interface ApiTaskRevision {
+  id: number;
+  taskId: number;
+  version: number;
+  summary: string;
+  createdAt: string;
+  snapshot: ApiTaskSnapshot;
+}
+
 export interface ApiWebhookEndpoint {
   id: number;
   name: string;
@@ -807,6 +832,12 @@ export const api = {
     }),
   deleteTask: (id: number) => request<{ ok: true }>(`/tasks/${id}`, { method: "DELETE" }),
   restoreTask: (id: number) => request<{ ok: true }>(`/tasks/${id}/restore`, { method: "POST", body: "{}" }),
+  taskRevisions: (id: number, limit = 30) =>
+    request<{ taskId: number; currentVersion: number; items: ApiTaskRevision[] }>(
+      `/tasks/${id}/revisions?limit=${limit}`,
+    ),
+  restoreTaskRevision: (taskId: number, revisionId: number) =>
+    request<ApiTask>(`/tasks/${taskId}/revisions/${revisionId}/restore`, { method: "POST", body: "{}" }),
   pauseTask: (id: number) => request<{ ok: true }>(`/tasks/${id}/pause`, { method: "POST", body: "{}" }),
   resumeTask: (id: number) => request<{ ok: true }>(`/tasks/${id}/resume`, { method: "POST", body: "{}" }),
 

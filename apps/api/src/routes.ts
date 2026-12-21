@@ -34,6 +34,13 @@ import {
 import { claimReminder, getReminderPolicy, logReminderEvent } from "./reminders.ts";
 import { tokenScopesForCreate, tokenScopesList } from "./tokens.ts";
 import {
+  ensureTaskRevisionBaseline,
+  getTaskRevision,
+  listTaskRevisions,
+  recordTaskRevision,
+  restoreTaskFieldsFromRevision,
+} from "./revisions.ts";
+import {
   assertEnabled,
   cookieIsSecure,
   currentUser,
@@ -1339,6 +1346,7 @@ export async function registerRoutes(app: FastifyInstance) {
         ts,
       );
     const created = db.prepare("SELECT * FROM task WHERE id = ?").get(Number(info.lastInsertRowid)) as unknown as TaskRow;
+    recordTaskRevision(null, created);
     const generated = materialize(user);
     dispatchWebhookEvent(user.id, "task.created", {
       taskId: created.id,
@@ -1446,7 +1454,73 @@ export async function registerRoutes(app: FastifyInstance) {
       );
     }
 
+    recordTaskRevision(row, updated);
     materialize(user);
+    bumpPlan(user.id);
+    return taskOut(updated);
+  });
+
+  app.get("/api/v1/tasks/:id/revisions", async (req) => {
+    const user = requireUser(req);
+    const id = Number((req.params as { id: string }).id);
+    const task = db.prepare("SELECT * FROM task WHERE id = ? AND user_id = ?").get(id, user.id) as unknown as
+      | TaskRow
+      | undefined;
+    if (!task) throw new ApiError(404, "NOT_FOUND", "任务不存在");
+    const q = (req.query ?? {}) as Record<string, string | undefined>;
+    const limit = Math.min(100, Math.max(1, Number(q.limit ?? 30) || 30));
+    return { taskId: id, currentVersion: task.version, items: listTaskRevisions(task, limit) };
+  });
+
+  app.post("/api/v1/tasks/:id/revisions/:rid/restore", async (req) => {
+    const user = requireUser(req);
+    const params = req.params as { id: string; rid: string };
+    const id = Number(params.id);
+    const rid = Number(params.rid);
+    if (!Number.isInteger(rid) || rid <= 0) throw new ApiError(404, "NOT_FOUND", "历史版本不存在");
+    const before = db.prepare("SELECT * FROM task WHERE id = ? AND user_id = ?").get(id, user.id) as unknown as
+      | TaskRow
+      | undefined;
+    if (!before) throw new ApiError(404, "NOT_FOUND", "任务不存在");
+    ensureTaskRevisionBaseline(before);
+    const revision = getTaskRevision(user.id, id, rid);
+    if (!revision) throw new ApiError(404, "NOT_FOUND", "历史版本不存在");
+    const fields = restoreTaskFieldsFromRevision(before, revision);
+    const ts = nowIso();
+    db.prepare(
+      `UPDATE task
+          SET title = ?, project_id = ?, notes = ?, priority = ?, tags = ?, checklist = ?, kind = ?,
+              start_date = ?, due_time = ?, remind_at = ?, rrule = ?, remind_offsets = ?, remind_max = ?,
+              effective_from = ?, version = ?, updated_at = ?
+        WHERE id = ? AND user_id = ?`,
+    ).run(
+      fields.title,
+      fields.projectId,
+      fields.notes,
+      fields.priority,
+      fields.tags,
+      fields.checklist,
+      fields.kind,
+      fields.startDate,
+      fields.dueTime,
+      fields.remindAt,
+      fields.rrule,
+      fields.remindOffsets,
+      fields.remindMax,
+      localDate(user.timezone),
+      before.version + 1,
+      ts,
+      id,
+      user.id,
+    );
+    const updated = db.prepare("SELECT * FROM task WHERE id = ?").get(id) as unknown as TaskRow;
+    db.prepare("UPDATE task_instance SET title_snapshot = ? WHERE task_id = ? AND status = 'pending'").run(
+      updated.title,
+      id,
+    );
+    materialize(user);
+    bumpPlan(user.id);
+    recordTaskRevision(before, updated, { summary: `恢复到版本 v${revision.version}`, createdAt: ts });
     return taskOut(updated);
   });
 
@@ -1669,6 +1743,7 @@ export async function registerRoutes(app: FastifyInstance) {
           .prepare("SELECT id FROM task WHERE id = ? AND user_id = ? AND status = 'archived'")
           .get(id, user.id);
         if (!row) throw new ApiError(404, "NOT_FOUND", "任务不在回收站");
+        db.prepare("DELETE FROM task_revision WHERE task_id = ? AND user_id = ?").run(id, user.id);
         db.prepare("DELETE FROM task_instance WHERE task_id = ? AND user_id = ?").run(id, user.id);
         db.prepare("DELETE FROM task WHERE id = ? AND user_id = ?").run(id, user.id);
         break;
@@ -1741,6 +1816,9 @@ export async function registerRoutes(app: FastifyInstance) {
           )
           .get(user.id, user.id) as { n: number }
       ).n;
+      db.prepare(
+        "DELETE FROM task_revision WHERE user_id = ? AND task_id IN (SELECT id FROM task WHERE user_id = ? AND status = 'archived')",
+      ).run(user.id, user.id);
       db.prepare(
         "DELETE FROM task_instance WHERE user_id = ? AND task_id IN (SELECT id FROM task WHERE user_id = ? AND status = 'archived')",
       ).run(user.id, user.id);
@@ -3173,6 +3251,7 @@ export async function registerRoutes(app: FastifyInstance) {
         db.prepare("DELETE FROM focus_session WHERE user_id = ?").run(user.id);
         db.prepare("DELETE FROM goal WHERE user_id = ?").run(user.id);
         db.prepare("DELETE FROM inbox_item WHERE user_id = ?").run(user.id);
+        db.prepare("DELETE FROM task_revision WHERE user_id = ?").run(user.id);
         db.prepare("DELETE FROM task_instance WHERE user_id = ?").run(user.id);
         db.prepare("DELETE FROM task WHERE user_id = ?").run(user.id);
         db.prepare("DELETE FROM project WHERE user_id = ?").run(user.id);
@@ -3571,6 +3650,9 @@ export async function registerRoutes(app: FastifyInstance) {
           "SELECT COUNT(*) AS n FROM task_instance WHERE user_id = ? AND task_id IN (SELECT id FROM task WHERE user_id = ? AND status = 'archived')",
         );
         db.prepare(
+          "DELETE FROM task_revision WHERE task_id IN (SELECT id FROM task WHERE user_id = ? AND status = 'archived')",
+        ).run(user.id);
+        db.prepare(
           "DELETE FROM task_instance WHERE task_id IN (SELECT id FROM task WHERE user_id = ? AND status = 'archived')",
         ).run(user.id);
         db.prepare("DELETE FROM task WHERE user_id = ? AND status = 'archived'").run(user.id);
@@ -3580,6 +3662,7 @@ export async function registerRoutes(app: FastifyInstance) {
         removed.projects = count("SELECT COUNT(*) AS n FROM project WHERE user_id = ?");
         db.prepare("UPDATE goal SET project_id = NULL, updated_at = ? WHERE user_id = ?").run(nowIso(), user.id);
         db.prepare("UPDATE time_block SET project_id = NULL, updated_at = ? WHERE user_id = ?").run(nowIso(), user.id);
+        db.prepare("DELETE FROM task_revision WHERE user_id = ?").run(user.id);
         db.prepare("DELETE FROM task_instance WHERE user_id = ?").run(user.id);
         db.prepare("DELETE FROM task WHERE user_id = ?").run(user.id);
         db.prepare("DELETE FROM project WHERE user_id = ?").run(user.id);
@@ -3714,6 +3797,7 @@ export async function registerRoutes(app: FastifyInstance) {
       db.prepare("DELETE FROM focus_session WHERE user_id = ?").run(id);
       db.prepare("DELETE FROM goal WHERE user_id = ?").run(id);
       db.prepare("DELETE FROM inbox_item WHERE user_id = ?").run(id);
+      db.prepare("DELETE FROM task_revision WHERE user_id = ?").run(id);
       db.prepare("DELETE FROM task_instance WHERE user_id = ?").run(id);
       db.prepare("DELETE FROM task WHERE user_id = ?").run(id);
       db.prepare("DELETE FROM project WHERE user_id = ?").run(id);

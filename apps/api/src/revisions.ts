@@ -1,0 +1,177 @@
+/** 任务版本历史：每次创建/编辑/回滚追加一份快照，支持查看历史与一键恢复到旧版本。 */
+import { db, type TaskRow } from "./db.ts";
+import { nowIso } from "./time.ts";
+import {
+  changedFieldLabels,
+  snapshotFromJson,
+  snapshotFromTaskRow,
+  type TaskSnapshot,
+} from "./revisionSnapshot.ts";
+import { checklistField, dateStr, intIn, offsetsField, str, tagsField, timeStr } from "./domain.ts";
+import { validateRrule } from "./recurrence.ts";
+
+const MAX_REVISIONS_PER_TASK = 50;
+const DEFAULT_REVISION_LIMIT = 30;
+
+export interface TaskRevisionRow {
+  id: number;
+  user_id: number;
+  task_id: number;
+  version: number;
+  snapshot: string;
+  summary: string;
+  created_at: string;
+}
+
+function insertRevision(userId: number, taskId: number, version: number, snapshot: TaskSnapshot, summary: string, createdAt: string): void {
+  db.prepare(
+    "INSERT INTO task_revision(user_id, task_id, version, snapshot, summary, created_at) VALUES(?,?,?,?,?,?)",
+  ).run(userId, taskId, version, JSON.stringify(snapshot), summary.slice(0, 120), createdAt);
+  db.prepare(
+    `DELETE FROM task_revision
+      WHERE user_id = ? AND task_id = ? AND id NOT IN (
+        SELECT id FROM task_revision WHERE user_id = ? AND task_id = ? ORDER BY id DESC LIMIT ?
+      )`,
+  ).run(userId, taskId, userId, taskId, MAX_REVISIONS_PER_TASK);
+}
+
+export function ensureTaskRevisionBaseline(t: TaskRow): void {
+  const count = (
+    db
+      .prepare("SELECT COUNT(*) AS n FROM task_revision WHERE user_id = ? AND task_id = ?")
+      .get(t.user_id, t.id) as { n: number }
+  ).n;
+  if (count > 0) return;
+  insertRevision(
+    t.user_id,
+    t.id,
+    t.version,
+    snapshotFromTaskRow(t),
+    "初始版本",
+    t.updated_at || t.created_at || nowIso(),
+  );
+}
+
+export function recordTaskRevision(
+  before: TaskRow | null,
+  after: TaskRow,
+  opts: { summary?: string; createdAt?: string } = {},
+): void {
+  try {
+    if (before) ensureTaskRevisionBaseline(before);
+    const afterSnap = snapshotFromTaskRow(after);
+    let summary = opts.summary ?? "";
+    if (!summary) {
+      if (!before) {
+        summary = "创建任务";
+      } else {
+        const labels = changedFieldLabels(snapshotFromTaskRow(before), afterSnap);
+        summary = labels.length ? `修改：${labels.join("、")}` : "编辑任务";
+      }
+    }
+    insertRevision(
+      after.user_id,
+      after.id,
+      after.version,
+      afterSnap,
+      summary,
+      opts.createdAt ?? after.updated_at ?? nowIso(),
+    );
+  } catch {
+    /* 版本记录失败不影响任务保存主流程 */
+  }
+}
+
+export function listTaskRevisions(task: TaskRow, limit = DEFAULT_REVISION_LIMIT) {
+  ensureTaskRevisionBaseline(task);
+  const n = Math.min(100, Math.max(1, Math.floor(limit) || DEFAULT_REVISION_LIMIT));
+  const fallback = snapshotFromTaskRow(task);
+  const rows = db
+    .prepare("SELECT * FROM task_revision WHERE user_id = ? AND task_id = ? ORDER BY id DESC LIMIT ?")
+    .all(task.user_id, task.id, n) as unknown as TaskRevisionRow[];
+  return rows.map((r) => ({
+    id: r.id,
+    taskId: r.task_id,
+    version: r.version,
+    summary: r.summary,
+    createdAt: r.created_at,
+    snapshot: snapshotFromJson(r.snapshot, fallback),
+  }));
+}
+
+export function getTaskRevision(userId: number, taskId: number, revisionId: number): TaskRevisionRow | undefined {
+  return db
+    .prepare("SELECT * FROM task_revision WHERE id = ? AND user_id = ? AND task_id = ?")
+    .get(revisionId, userId, taskId) as unknown as TaskRevisionRow | undefined;
+}
+
+export interface RestoredTaskFields {
+  title: string;
+  projectId: number | null;
+  notes: string | null;
+  priority: number;
+  tags: string;
+  checklist: string;
+  kind: "once" | "recurring";
+  startDate: string;
+  dueTime: string | null;
+  remindAt: string | null;
+  rrule: string | null;
+  remindOffsets: string;
+  remindMax: number;
+}
+
+function tryOr<T>(fn: () => T, fallback: T): T {
+  try {
+    return fn();
+  } catch {
+    return fallback;
+  }
+}
+
+/** 从历史快照校验并还原可编辑字段；损坏字段回退当前值，已删除项目自动置空。 */
+export function restoreTaskFieldsFromRevision(task: TaskRow, revision: TaskRevisionRow): RestoredTaskFields {
+  const fallback = snapshotFromTaskRow(task);
+  const snap = snapshotFromJson(revision.snapshot, fallback);
+  let kind: "once" | "recurring" = fallback.kind;
+  let rruleJson: string | null = task.rrule;
+  try {
+    if (snap.kind === "recurring") {
+      const err = validateRrule(snap.rrule);
+      if (err) throw new Error(err);
+      kind = "recurring";
+      rruleJson = JSON.stringify(snap.rrule);
+    } else {
+      kind = "once";
+      rruleJson = null;
+    }
+  } catch {
+    kind = fallback.kind;
+    rruleJson = task.rrule;
+  }
+  let projectId = typeof snap.projectId === "number" && Number.isInteger(snap.projectId) && snap.projectId > 0 ? snap.projectId : null;
+  if (projectId !== null) {
+    const owned = db
+      .prepare("SELECT id FROM project WHERE id = ? AND user_id = ? AND deleted_at IS NULL")
+      .get(projectId, task.user_id);
+    if (!owned) projectId = null;
+  }
+  const rawOffsets = snap.remindOffsets.length ? snap.remindOffsets : fallback.remindOffsets;
+  return {
+    title: tryOr(() => str(snap.title, "title", 1, 80), fallback.title),
+    projectId,
+    notes: typeof snap.notes === "string" && snap.notes.length ? snap.notes.slice(0, 2000) : null,
+    priority: tryOr(() => intIn(snap.priority, "priority", 0, 2, fallback.priority), fallback.priority),
+    tags: JSON.stringify(tryOr(() => tagsField(snap.tags, "tags"), fallback.tags)),
+    checklist: JSON.stringify(tryOr(() => checklistField(snap.checklist, "checklist"), fallback.checklist)),
+    kind,
+    startDate: tryOr(() => dateStr(snap.startDate, "startDate"), fallback.startDate),
+    dueTime: snap.dueTime === null ? null : tryOr(() => timeStr(snap.dueTime, "dueTime"), fallback.dueTime),
+    remindAt: snap.remindAt === null ? null : tryOr(() => timeStr(snap.remindAt, "remindAt"), fallback.remindAt),
+    rrule: rruleJson,
+    remindOffsets: JSON.stringify(
+      tryOr(() => (rawOffsets.length ? offsetsField(rawOffsets, "remindOffsets") : fallback.remindOffsets), fallback.remindOffsets),
+    ),
+    remindMax: tryOr(() => intIn(snap.remindMax, "remindMax", 1, 5, fallback.remindMax), fallback.remindMax),
+  };
+}
