@@ -2223,6 +2223,17 @@ export async function registerRoutes(app: FastifyInstance) {
   app.post("/api/v1/tasks", async (req, reply) => {
     const user = requireUser(req);
     const body = (req.body ?? {}) as Record<string, unknown>;
+    let clientKey: string | null = null;
+    if (body.clientKey !== undefined && body.clientKey !== null && body.clientKey !== "") {
+      if (typeof body.clientKey !== "string" || !/^[A-Za-z0-9._:-]{1,80}$/.test(body.clientKey)) {
+        throw bad("clientKey 格式不对", "clientKey");
+      }
+      clientKey = body.clientKey;
+      const existing = db
+        .prepare("SELECT * FROM task WHERE user_id = ? AND client_key = ?")
+        .get(user.id, clientKey) as unknown as TaskRow | undefined;
+      if (existing) return { ...taskOut(existing), generated: 0, idempotent: true };
+    }
     const title = str(body.title, "title", 1, 80);
     if (body.kind !== undefined && body.kind !== "once" && body.kind !== "recurring") {
       throw bad("循环类型只能是 once 或 recurring", "kind");
@@ -2255,8 +2266,8 @@ export async function registerRoutes(app: FastifyInstance) {
       .prepare(
         `INSERT INTO task(user_id, project_id, title, notes, priority, tags, checklist, kind, start_date,
                           due_date, due_time, remind_at, rrule, remind_offsets, remind_max, estimate_minutes,
-                          status, version, effective_from, sort, created_at, updated_at)
-         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'active', 1, ?, 0, ?, ?)`,
+                          client_key, status, version, effective_from, sort, created_at, updated_at)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'active', 1, ?, 0, ?, ?)`,
       )
       .run(
         user.id,
@@ -2275,6 +2286,7 @@ export async function registerRoutes(app: FastifyInstance) {
         JSON.stringify(offsets),
         intIn(body.remindMax, "remindMax", 1, 5, 3),
         estimateMinutes,
+        clientKey,
         startDate,
         ts,
         ts,

@@ -3495,6 +3495,23 @@ test("任务规划增强：循环结束日期、暂停到指定日期、跳过�
   assert.equal(t1Revs.data.items[0].summary, "批量修改：预计时长、截止日期");
   // 不能批量改别人的任务
   assert.equal((await alice.post("/tasks/bulk-update", { ids: [t2.id], estimateMinutes: 20 })).status, 404);
+
+  // clientKey 幂等创建：慢网超时重试不会产生重复任务
+  const key = `android-${Date.now()}`;
+  const first = await admin.post("/tasks", { title: "幂等任务", startDate: today, clientKey: key });
+  assert.equal(first.status, 201, first.text);
+  assert.equal(first.data.title, "幂等任务");
+  const retry = await admin.post("/tasks", { title: "幂等任务", startDate: today, clientKey: key });
+  assert.equal(retry.status, 200, retry.text);
+  assert.equal(retry.data.id, first.data.id);
+  assert.equal(retry.data.idempotent, true);
+  const activeAfter = (await admin.get("/tasks?status=active")).data;
+  assert.equal(activeAfter.filter((x: any) => x.title === "幂等任务").length, 1);
+  assert.equal((await admin.post("/tasks", { title: "坏幂等键", clientKey: "bad key!" })).status, 400);
+  // 另一个用户使用同一个 clientKey 不受影响
+  const aliceKeyRes = await alice.post("/tasks", { title: "alice 幂等任务", startDate: today, clientKey: key });
+  assert.equal(aliceKeyRes.status, 201, aliceKeyRes.text);
+  assert.notEqual(aliceKeyRes.data.id, first.data.id);
 });
 
 test("模板内容编辑、任务覆盖更新与子任务版本恢复", async () => {

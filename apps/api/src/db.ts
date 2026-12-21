@@ -375,6 +375,14 @@ function initTaskPauseUntil(): void {
   }
 }
 
+function initTaskClientKey(): void {
+  const cols = db.prepare("PRAGMA table_info(task)").all() as unknown as { name: string }[];
+  if (!cols.some((c) => c.name === "client_key")) {
+    db.exec("ALTER TABLE task ADD COLUMN client_key TEXT");
+  }
+  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS ux_task_client_key ON task(user_id, client_key) WHERE client_key IS NOT NULL");
+}
+
 function initWebhookHeaders(): void {
   const cols = db.prepare("PRAGMA table_info(webhook_endpoint)").all() as unknown as { name: string }[];
   if (!cols.some((c) => c.name === "headers")) {
@@ -475,6 +483,7 @@ function runMigrations(): void {
     { version: 18, name: "daily-plan-ritual", up: initDailyPlan },
     { version: 19, name: "subtasks-templates-external-calendars", up: initSubtasksTemplatesExternalCalendars },
     { version: 20, name: "task-pause-until", up: initTaskPauseUntil },
+    { version: 21, name: "task-client-key", up: initTaskClientKey },
   ];
   for (const m of migrations) {
     if (applied.has(m.version)) continue;
@@ -530,6 +539,7 @@ export interface TaskRow {
   remind_max: number;
   estimate_minutes: number | null;
   pause_until: string | null;
+  client_key: string | null;
   status: string;
   version: number;
   effective_from: string;

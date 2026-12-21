@@ -6,6 +6,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.View;
+import android.webkit.WebView;
 import android.widget.Toast;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
@@ -18,11 +19,15 @@ import androidx.work.PeriodicWorkRequest;
 import androidx.work.WorkManager;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.ServerPath;
+import com.getcapacitor.WebViewListener;
 import java.util.concurrent.TimeUnit;
+import org.json.JSONObject;
 
 public class MainActivity extends BridgeActivity {
     /** 本次启动实际加载的热更新界面包版本；空字符串 = 使用 APK 内置 assets */
     private String loadedHotVersion = "";
+    /** 原生主界面带着设备令牌打开网页长尾时，先把会话写入 WebView localStorage 再刷新一次 */
+    private boolean webSessionInjected = false;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private Runnable bootWatchdog;
 
@@ -40,6 +45,31 @@ public class MainActivity extends BridgeActivity {
             loadedHotVersion = version;
             bridgeBuilder.setServerPath(new ServerPath(ServerPath.PathType.BASE_PATH, dir));
         }
+        final String route = getIntent() == null ? "" : getIntent().getStringExtra("native_route");
+        final String server = EtStore.server(this);
+        final String token = EtStore.token(this);
+        bridgeBuilder.addWebViewListener(
+            new WebViewListener() {
+                @Override
+                public void onPageLoaded(WebView webView) {
+                    if (webSessionInjected) return;
+                    webSessionInjected = true;
+                    try {
+                        String js = "localStorage.setItem('etoe.base'," + JSONObject.quote(server) + ");";
+                        if (token == null || token.isEmpty()) {
+                            js += "localStorage.removeItem('etoe.token');";
+                        } else {
+                            js += "localStorage.setItem('etoe.token'," + JSONObject.quote(token) + ");";
+                        }
+                        if (route != null && !route.isEmpty()) {
+                            js += "location.hash=" + JSONObject.quote("#" + route) + ";";
+                        }
+                        js += "location.reload();";
+                        webView.evaluateJavascript(js, null);
+                    } catch (Exception ignored) {}
+                }
+            }
+        );
         super.load();
     }
 

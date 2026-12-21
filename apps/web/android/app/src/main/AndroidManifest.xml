@@ -9,12 +9,13 @@
         android:supportsRtl="true"
         android:theme="@style/AppTheme">
 
+        <!-- 原生主界面：今日 / 日程 / 收集箱 / 更多 -->
         <activity
-            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation|density"
-            android:name=".MainActivity"
-            android:label="@string/title_activity_main"
-            android:theme="@style/AppTheme.NoActionBarLaunch"
+            android:name=".NativeHomeActivity"
+            android:label="@string/app_name"
+            android:theme="@style/AppTheme.Native"
             android:launchMode="singleTask"
+            android:windowSoftInputMode="adjustResize"
             android:exported="true">
 
             <intent-filter>
@@ -23,6 +24,15 @@
             </intent-filter>
 
         </activity>
+
+        <!-- 网页长尾（设置 / 复盘 / 模板 / 完整日历 / 外部订阅 / 回收站） -->
+        <activity
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation|density"
+            android:name=".MainActivity"
+            android:label="@string/title_activity_main"
+            android:theme="@style/AppTheme.NoActionBarLaunch"
+            android:launchMode="standard"
+            android:exported="false" />
 
         <!-- 通知上「稍后…」弹出的推迟时长选择框 -->
         <activity

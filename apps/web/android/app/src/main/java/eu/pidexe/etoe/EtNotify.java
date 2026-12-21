@@ -34,7 +34,7 @@ public final class EtNotify {
     /** 早间汇总 / 晚间复盘通知：没有「完成/推迟/今天不再」按钮，点击打开今日页 */
     public static void showDigest(Context c, int id, String title, String body) {
         ensureDigestChannel(c);
-        Intent open = new Intent(c, MainActivity.class);
+        Intent open = new Intent(c, NativeHomeActivity.class);
         open.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         PendingIntent openPi = PendingIntent.getActivity(
             c, id, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
@@ -94,7 +94,7 @@ public final class EtNotify {
         // 只有推迟次数用完才换按钮；"今天最后一次自动提醒"不影响
         boolean tomorrow = !canSnooze;
 
-        Intent open = new Intent(c, MainActivity.class);
+        Intent open = new Intent(c, NativeHomeActivity.class);
         open.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         PendingIntent openPi = PendingIntent.getActivity(
             c, id, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE

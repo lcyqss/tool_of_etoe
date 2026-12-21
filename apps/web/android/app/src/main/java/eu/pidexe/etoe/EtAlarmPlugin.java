@@ -33,6 +33,7 @@ public class EtAlarmPlugin extends Plugin {
                 EtScheduler.cancelAll(getContext());
                 EtStore.savePlan(getContext(), "");
                 EtStore.saveToday(getContext(), "{}");
+                EtStore.clearNativeCache(getContext());
                 EtWidgetProvider.refresh(getContext());
             } catch (Exception ignored) {}
         } else {

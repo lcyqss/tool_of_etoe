@@ -7,6 +7,7 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import org.json.JSONObject;
 
 /** 只用 HttpURLConnection，不引第三方 HTTP 库 */
 public final class EtApi {
@@ -31,17 +32,35 @@ public final class EtApi {
         return conn;
     }
 
-    public static String get(Context c, String path) throws Exception {
-        HttpURLConnection conn = open(c, path, "GET");
+    /** 登录时还没有设备令牌，单独走一次绝对地址请求 */
+    public static String login(String server, String json) throws Exception {
+        String base = server.trim().replaceAll("/+$", "").replaceAll("/api/v1$", "").replaceAll("/api$", "");
+        if (!base.startsWith("http://") && !base.startsWith("https://")) {
+            throw new IllegalArgumentException("服务器地址要以 http(s):// 开头");
+        }
+        HttpURLConnection conn = (HttpURLConnection) new URL(base + "/api/v1/auth/login").openConnection();
+        conn.setRequestMethod("POST");
+        conn.setConnectTimeout(12000);
+        conn.setReadTimeout(15000);
+        conn.setDoOutput(true);
+        conn.setRequestProperty("Accept", "application/json");
+        conn.setRequestProperty("Content-Type", "application/json");
         try {
+            OutputStream os = conn.getOutputStream();
+            os.write(json.getBytes(StandardCharsets.UTF_8));
+            os.close();
             int code = conn.getResponseCode();
             InputStream in = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
             String body = read(in);
-            if (code >= 400) throw new IllegalStateException("HTTP " + code + " " + body);
+            if (code >= 400) throw new IllegalStateException("HTTP " + code + " " + friendlyError(body));
             return body;
         } finally {
             conn.disconnect();
         }
+    }
+
+    public static String get(Context c, String path) throws Exception {
+        return request(c, "GET", path, null, null);
     }
 
     /**
@@ -53,7 +72,28 @@ public final class EtApi {
             int code = conn.getResponseCode();
             InputStream in = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
             String body = read(in);
-            if (code >= 400) throw new IllegalStateException("HTTP " + code + " " + body);
+            if (code >= 400) throw new IllegalStateException("HTTP " + code + " " + friendlyError(body));
+            return body;
+        } finally {
+            conn.disconnect();
+        }
+    }
+
+    public static String request(Context c, String method, String path, String json, String ifMatch) throws Exception {
+        HttpURLConnection conn = open(c, path, method);
+        try {
+            if (ifMatch != null && !ifMatch.isEmpty()) conn.setRequestProperty("If-Match", ifMatch);
+            if (json != null) {
+                conn.setDoOutput(true);
+                conn.setRequestProperty("Content-Type", "application/json");
+                OutputStream os = conn.getOutputStream();
+                os.write(json.getBytes(StandardCharsets.UTF_8));
+                os.close();
+            }
+            int code = conn.getResponseCode();
+            InputStream in = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
+            String body = read(in);
+            if (code >= 400) throw new IllegalStateException("HTTP " + code + " " + friendlyError(body));
             return body;
         } finally {
             conn.disconnect();
@@ -61,29 +101,38 @@ public final class EtApi {
     }
 
     public static void post(Context c, String path, String json) throws Exception {
-        send(c, path, "POST", json);
+        request(c, "POST", path, json, null);
     }
 
     public static void patch(Context c, String path, String json) throws Exception {
-        send(c, path, "PATCH", json);
+        request(c, "PATCH", path, json, null);
     }
 
-    private static void send(Context c, String path, String method, String json) throws Exception {
-        HttpURLConnection conn = open(c, path, method);
-        conn.setDoOutput(true);
-        conn.setRequestProperty("Content-Type", "application/json");
+    public static String postForString(Context c, String path, String json) throws Exception {
+        return request(c, "POST", path, json, null);
+    }
+
+    public static String patchForString(Context c, String path, String json, String ifMatch) throws Exception {
+        return request(c, "PATCH", path, json, ifMatch);
+    }
+
+    public static String delete(Context c, String path) throws Exception {
+        return request(c, "DELETE", path, null, null);
+    }
+
+    private static String friendlyError(String body) {
+        if (body == null || body.isEmpty()) return "";
         try {
-            OutputStream os = conn.getOutputStream();
-            os.write(json.getBytes(StandardCharsets.UTF_8));
-            os.close();
-            int code = conn.getResponseCode();
-            if (code >= 400) {
-                throw new IllegalStateException("HTTP " + code + " " + read(conn.getErrorStream()));
+            JSONObject root = new JSONObject(body);
+            JSONObject err = root.optJSONObject("error");
+            if (err != null) {
+                String msg = err.optString("message", "");
+                if (!msg.isEmpty()) return msg;
+                String code = err.optString("code", "");
+                if (!code.isEmpty()) return code;
             }
-            read(conn.getInputStream());
-        } finally {
-            conn.disconnect();
-        }
+        } catch (Exception ignored) {}
+        return body.length() > 200 ? body.substring(0, 200) : body;
     }
 
     private static String read(InputStream in) throws Exception {

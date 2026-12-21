@@ -54,7 +54,7 @@ public class EtProgressWidgetProvider extends AppWidgetProvider {
         rv.setTextViewText(R.id.progress_left, total == 0 ? "今天空着" : (left == 0 ? "全部完成" : "还剩 " + left + " 件"));
         rv.setProgressBar(R.id.progress_bar, Math.max(1, total), done, false);
 
-        Intent open = new Intent(c, MainActivity.class);
+        Intent open = new Intent(c, NativeHomeActivity.class);
         PendingIntent openPi = PendingIntent.getActivity(
             c, 8001, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );

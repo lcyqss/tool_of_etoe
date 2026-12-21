@@ -364,7 +364,7 @@ public final class EtScheduler {
         AlarmManager am, Context c, int id, long at, long instanceId, String title, String body, boolean last, String kind, boolean canSnooze, String slot
     ) {
         PendingIntent pi = fireIntent(c, id, instanceId, title, body, last, kind, canSnooze, slot);
-        Intent showIntent = new Intent(c, MainActivity.class);
+        Intent showIntent = new Intent(c, NativeHomeActivity.class);
         PendingIntent showPi = PendingIntent.getActivity(
             c, id, showIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );

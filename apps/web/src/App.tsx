@@ -204,6 +204,16 @@ function Shell() {
     const demo = params.get("demo");
     const q = params.get("q");
     if (q) setQuickSeed(q);
+    // Android 原生主界面的「网页长尾」入口通过 hash 直接打开对应页面
+    const hash = location.hash.replace(/^#/, "");
+    if (hash === "settings") setView({ kind: "settings" });
+    if (hash === "stats") setView({ kind: "history" });
+    if (hash === "trash") setView({ kind: "trash" });
+    if (hash === "inbox") setView({ kind: "inbox" });
+    if (hash === "calendar") setView({ kind: "calendar" });
+    if (hash === "goals") setView({ kind: "goals" });
+    if (hash === "ritual") setRitual({ tab: "plan" });
+    if (hash === "templates") setTemplatesOpen(true);
     if (!demo) return;
     if (demo === "quick") setQuick(true);
     if (demo === "notify") setNotifyOpen(true);

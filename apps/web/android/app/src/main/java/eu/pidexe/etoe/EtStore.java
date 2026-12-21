@@ -47,6 +47,53 @@ public final class EtStore {
         prefs(c).edit().putString("today", json).apply();
     }
 
+    /** 原生主界面缓存：/bootstrap 全量（任务、实例、收件箱、项目、设置、模板等） */
+    public static String bootstrap(Context c) {
+        return prefs(c).getString("native_bootstrap", "");
+    }
+
+    public static void saveBootstrap(Context c, String json) {
+        prefs(c).edit().putString("native_bootstrap", json == null ? "" : json).apply();
+    }
+
+    /** 原生日程页缓存：未来 7 天时间块 */
+    public static String blocks(Context c) {
+        return prefs(c).getString("native_blocks", "");
+    }
+
+    public static void saveBlocks(Context c, String json) {
+        prefs(c).edit().putString("native_blocks", json == null ? "" : json).apply();
+    }
+
+    /** 原生界面登录用户名（仅用于「更多」展示） */
+    public static String username(Context c) {
+        return prefs(c).getString("native_username", "");
+    }
+
+    public static void saveUsername(Context c, String username) {
+        prefs(c).edit().putString("native_username", username == null ? "" : username).apply();
+    }
+
+    /** 原生专注计时状态：重启 Activity 后可恢复 */
+    public static String focusRun(Context c) {
+        return prefs(c).getString("native_focus_run", "");
+    }
+
+    public static void saveFocusRun(Context c, String json) {
+        prefs(c).edit().putString("native_focus_run", json == null ? "" : json).apply();
+    }
+
+    public static void clearNativeCache(Context c) {
+        prefs(c).edit()
+            .remove("native_bootstrap")
+            .remove("native_blocks")
+            .remove("native_username")
+            .remove("native_focus_run")
+            .remove("native_outbox")
+            .remove("pending_actions")
+            .apply();
+    }
+
     /**
      * 本地先标成完成（status = donelocal），让小部件立刻有反馈，
      * 真正的服务器状态等后台同步回来再覆盖。

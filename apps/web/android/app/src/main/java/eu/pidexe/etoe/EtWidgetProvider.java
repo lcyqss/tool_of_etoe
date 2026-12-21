@@ -135,7 +135,7 @@ public class EtWidgetProvider extends AppWidgetProvider {
         int pendingCount = 0;
         for (JSONObject it : rows) if (!"donelocal".equals(it.optString("status"))) pendingCount++;
 
-        Intent open = new Intent(c, MainActivity.class);
+        Intent open = new Intent(c, NativeHomeActivity.class);
         PendingIntent openPi = PendingIntent.getActivity(
             c, 7001, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
