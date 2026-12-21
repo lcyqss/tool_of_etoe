@@ -26,7 +26,8 @@ export interface Task {
   tags: string[];
   checklist: { text: string; done: boolean }[];
   repeat: Repeat;
-  startDate: string; // YYYY-MM-DD
+  startDate: string; // 计划日期 YYYY-MM-DD（决定何时出现与提醒）
+  dueDate: string | null; // 截止日期 YYYY-MM-DD，null = 不设截止
   dueTime: string | null; // HH:mm，null = 全天
   remindAt: string; // 全天任务的提醒时刻
   remindOffsets: number[];
@@ -76,6 +77,28 @@ export interface Settings {
   overdueNudge: { enabled: boolean; offsets: number[] };
   /** 多端提醒路由：all 全部设备都响；primary 主设备优先（离线时其它设备延迟补位） */
   reminderRouting: "all" | "primary";
+  /** 移动端底部导航（1–4 个）：内置页或 view:<savedViewId>，末尾固定「更多」 */
+  mobileTabs: string[];
+}
+
+export interface SavedViewFilters {
+  q: string;
+  projectId: number | "none" | null;
+  tag: string;
+  minPriority: Priority | null;
+  status: "active" | "paused" | "all";
+  due: "any" | "overdue" | "today" | "week" | "none" | "has";
+  sort: "planned" | "due" | "priority" | "created";
+  desc: boolean;
+}
+
+export interface SavedView {
+  id: number;
+  name: string;
+  icon: string | null;
+  filters: SavedViewFilters;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface Device {
@@ -154,6 +177,7 @@ export interface AppState {
   instances: Instance[];
   inbox: InboxItem[];
   goals: Goal[];
+  savedViews: SavedView[];
   settings: Settings;
   devices: Device[];
   planVersion: number;

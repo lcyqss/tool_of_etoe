@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+﻿import { test, expect } from "@playwright/test";
 
 test("核心日常流程：初始化 → 快记 → 单次改期 → 完成 → 搜索 → 回顾", async ({ page }) => {
   // 1. 首次初始化管理员
@@ -10,6 +10,13 @@ test("核心日常流程：初始化 → 快记 → 单次改期 → 完成 → 
   await authInputs.nth(2).fill("password123");
   await page.locator(".auth-card button[type=submit]").click();
   await expect(page.locator(".sidebar")).toBeVisible();
+  const dateKeys = await page.evaluate(() => {
+    const fmt = (d: Date) =>
+      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    const now = new Date();
+    const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+    return { today: fmt(now), tomorrow: fmt(tomorrow) };
+  });
 
   // 2. 收集箱：速记一条，再一键转为任务；快记弹窗也可直接「记到收集箱」
   await page.locator(".sidebar .nav", { hasText: "收集箱" }).click();
@@ -55,20 +62,23 @@ test("核心日常流程：初始化 → 快记 → 单次改期 → 完成 → 
   // 5. 今日页出现该任务，再快速添加一条今天的任务并勾选完成
   await page.locator(".sidebar .nav", { hasText: "今日" }).click();
   await expect(page.locator(".row-title", { hasText: "测试任务" })).toBeVisible();
-  // 5.0 任务版本历史：改标题后查看历史并恢复旧版本
+  // 5.0 任务版本历史：改标题并设置截止日期后查看历史与恢复旧版本
   await page.locator('.row:has-text("测试任务") .row-body').click();
   await expect(page.locator(".drawer")).toBeVisible();
   await expect(page.locator(".drawer .estimate-input")).toHaveValue("90");
+  await page.locator(".drawer .field-due .chip", { hasText: "明天" }).click();
+  await expect(page.locator(".drawer .due-input")).toHaveValue(dateKeys.tomorrow);
   await page.locator(".drawer .title-input").fill("测试任务-版本改");
   await page.locator(".drawer-foot button.primary").click();
   await expect(page.locator(".drawer")).toBeHidden({ timeout: 10_000 });
   await expect(page.locator(".row-title", { hasText: "测试任务-版本改" })).toBeVisible();
+  await expect(page.locator('.row:has-text("测试任务-版本改")')).toContainText("明天截止");
   await page.locator('.row:has-text("测试任务-版本改") .row-body').click();
   await expect(page.locator(".drawer")).toBeVisible();
   await page.getByRole("button", { name: /更多选项/ }).click();
   await page.getByRole("button", { name: "查看历史版本" }).click();
   await expect(page.locator(".task-history-list")).toBeVisible();
-  await expect(page.locator(".task-revision", { hasText: "修改：标题" })).toBeVisible();
+  await expect(page.locator(".task-revision", { hasText: "修改：标题、截止日期" })).toBeVisible();
   // 找到非“当前”的初始版本并二次确认恢复
   const initialRevision = page.locator(".task-revision").filter({ hasNotText: "当前" }).last();
   await expect(initialRevision).toContainText("测试任务");
@@ -78,6 +88,7 @@ test("核心日常流程：初始化 → 快记 → 单次改期 → 完成 → 
   await expect(page.locator(".drawer")).toBeHidden({ timeout: 10_000 });
   await expect(page.locator(".row-title", { hasText: "测试任务" })).toBeVisible();
   await expect(page.locator(".row-title", { hasText: "测试任务-版本改" })).toBeHidden();
+  await expect(page.locator('.row:has-text("测试任务")')).not.toContainText("明天截止");
   await page.keyboard.press("Control+K");
   await expect(page.locator(".quick")).toBeVisible();
   await page.locator(".quick input").fill("今天 10点 今日任务");
@@ -88,13 +99,6 @@ test("核心日常流程：初始化 → 快记 → 单次改期 → 完成 → 
   await expect(todayRow).toHaveClass(/is-done/);
 
   // 5.1 日历视图：月/周切换、拖拽待办到另一天完成单次改期
-  const dateKeys = await page.evaluate(() => {
-    const fmt = (d: Date) =>
-      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-    const now = new Date();
-    const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
-    return { today: fmt(now), tomorrow: fmt(tomorrow) };
-  });
   await page.locator(".sidebar .nav", { hasText: "日历" }).click();
   await expect(page.locator(".cal-grid")).toBeVisible();
   await page.locator(".cal-mode button", { hasText: "周" }).click();
@@ -176,6 +180,65 @@ test("核心日常流程：初始化 → 快记 → 单次改期 → 完成 → 
   await page.getByRole("button", { name: "取消" }).click();
   await expect(page.locator(".block-dialog")).toBeHidden();
   await page.locator(".cal-mode button", { hasText: "周" }).click();
+
+  // 5.5 截止日期与保存的筛选视图：任务抽屉设置截止日期/优先级，保存视图并展示匹配任务
+  await page.locator(".quick-btn").click();
+  await page.locator(".quick input").fill("今天 15点 截止视图任务");
+  await page.locator(".quick input").press("Enter");
+  await expect(page.locator(".quick")).toBeHidden();
+  await page.locator(".quick-btn").click();
+  await page.locator(".quick input").fill("今天 16点 普通任务");
+  await page.locator(".quick input").press("Enter");
+  await expect(page.locator(".quick")).toBeHidden();
+  await page.locator(".sidebar .nav", { hasText: "今日" }).click();
+  const dueViewRow = page.locator('.row:has-text("截止视图任务")');
+  await expect(dueViewRow).toBeVisible();
+  await dueViewRow.locator(".row-body").click();
+  await expect(page.locator(".drawer")).toBeVisible();
+  await page.locator(".drawer .field-due .chip", { hasText: "今天" }).click();
+  await expect(page.locator(".drawer .due-input")).toHaveValue(dateKeys.today);
+  await page.locator(".drawer .field-priority .seg button", { hasText: "高" }).click();
+  await page.locator(".drawer-foot button.primary").click();
+  await expect(page.locator(".drawer")).toBeHidden({ timeout: 10_000 });
+  await expect(dueViewRow).toContainText("今天截止");
+  await dueViewRow.locator(".row-body").click();
+  await expect(page.locator(".drawer .due-input")).toHaveValue(dateKeys.today);
+  await page.locator('.drawer-head button[aria-label="关闭"]').click();
+  await expect(page.locator(".drawer")).toBeHidden();
+
+  await page.locator('.sidebar button[aria-label="新建视图"]').click();
+  await expect(page.locator(".view-dialog")).toBeVisible();
+  await page.locator(".view-dialog input").nth(0).fill("高优截止");
+  const viewSelects = page.locator(".view-dialog select");
+  await viewSelects.nth(1).selectOption("2");
+  await viewSelects.nth(3).selectOption("today");
+  await viewSelects.nth(4).selectOption("priority");
+  await expect(page.locator(".view-dialog .view-icon-chips .chip", { hasText: "🔥" })).toBeVisible();
+  await page.locator(".view-dialog .view-icon-chips .chip", { hasText: "🔥" }).click();
+  await page.getByRole("button", { name: "创建视图" }).click();
+  await expect(page.locator(".view-dialog")).toBeHidden();
+  const savedPage = page.locator(".saved-view-page");
+  await expect(savedPage).toBeVisible();
+  await expect(savedPage.locator(".saved-view-title")).toContainText("高优截止");
+  await expect(savedPage).toContainText("高优先级");
+  await expect(savedPage).toContainText("今天截止");
+  await expect(savedPage.locator(".list-count")).toContainText("匹配 1 个任务");
+  await expect(savedPage.locator(".line-title", { hasText: "截止视图任务" })).toBeVisible();
+  await expect(savedPage.locator(".line-title", { hasText: "普通任务" })).toHaveCount(0);
+  // 编辑视图筛选：增加关键词后仍匹配
+  await savedPage.getByRole("button", { name: "编辑筛选" }).click();
+  await expect(page.locator(".view-dialog")).toBeVisible();
+  await page.locator(".view-dialog input").nth(1).fill("截止视图");
+  await page.getByRole("button", { name: "保存修改" }).click();
+  await expect(page.locator(".view-dialog")).toBeHidden();
+  await expect(savedPage).toContainText("关键词「截止视图」");
+  await expect(savedPage.locator(".list-count")).toContainText("匹配 1 个任务");
+  // 命令面板也能跳转到保存的视图
+  await page.keyboard.press("Control+P");
+  await page.locator(".palette-input input").fill("高优截止");
+  await expect(page.locator(".palette-item", { hasText: "高优截止" }).first()).toBeVisible();
+  await page.locator(".palette-input input").press("Escape");
+  await expect(page.locator(".palette")).toBeHidden();
 
   // 6. 全局搜索命令面板（Ctrl+P）
   await page.keyboard.press("Control+P");
@@ -549,4 +612,23 @@ test("核心日常流程：初始化 → 快记 → 单次改期 → 完成 → 
   await expect(page.locator(".settings-tabs")).toBeVisible();
   await page.locator(".settings-tabs button", { hasText: "自动化与集成" }).click();
   await expect(page.locator(".settings")).toContainText("自动化与令牌");
+
+  // 11.1 移动端自定义底部标签：把保存的视图放进底部导航，换下「回顾」
+  await page.locator(".settings-tabs button", { hasText: "同步与设备" }).click();
+  await expect(page.locator(".mobile-tab-options")).toBeVisible();
+  await page.locator(".mobile-tab-options .chip", { hasText: "回顾" }).click();
+  await page.locator(".mobile-tab-options .chip", { hasText: "高优截止" }).click();
+  await expect(page.locator(".mobile-tab-options .chip", { hasText: "高优截止" })).toHaveClass(/on/);
+  await expect(page.locator(".settings")).toContainText("已选 4/4");
+  const bottomNav = page.locator(".bottom-nav");
+  await expect(bottomNav.locator("button")).toHaveCount(5);
+  await expect(bottomNav.locator("button", { hasText: "回顾" })).toHaveCount(0);
+  await bottomNav.locator("button", { hasText: "高优截止" }).click();
+  await expect(page.locator(".saved-view-page")).toBeVisible();
+  await expect(page.locator(".saved-view-title")).toContainText("高优截止");
+  await bottomNav.locator("button", { hasText: "更多" }).click();
+  await expect(page.locator(".more-sheet")).toBeVisible();
+  await expect(page.locator(".more-sheet .chip", { hasText: "高优截止" })).toBeVisible();
+  await page.locator('.more-sheet button[aria-label="关闭更多"]').click();
+  await expect(page.locator(".more-sheet")).toBeHidden();
 });

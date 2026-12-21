@@ -66,6 +66,7 @@ CREATE TABLE IF NOT EXISTS task (
   checklist      TEXT NOT NULL DEFAULT '[]',
   kind           TEXT NOT NULL DEFAULT 'once' CHECK (kind IN ('once','recurring')),
   start_date     TEXT NOT NULL,
+  due_date       TEXT,
   due_time       TEXT,
   remind_at      TEXT,
   rrule          TEXT,
@@ -123,6 +124,16 @@ CREATE TABLE IF NOT EXISTS inbox_item (
   updated_at   TEXT NOT NULL,
   converted_at TEXT,
   deleted_at   TEXT
+);
+
+CREATE TABLE IF NOT EXISTS saved_view (
+  id         INTEGER PRIMARY KEY,
+  user_id    INTEGER NOT NULL REFERENCES user(id),
+  name       TEXT NOT NULL,
+  icon       TEXT,
+  filters    TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS goal (
@@ -298,6 +309,8 @@ CREATE INDEX IF NOT EXISTS ix_task_revision_task ON task_revision(task_id, id);
 CREATE UNIQUE INDEX IF NOT EXISTS ux_project_name ON project(user_id, name) WHERE deleted_at IS NULL;
 CREATE INDEX IF NOT EXISTS ix_inbox_user ON inbox_item(user_id, deleted_at, created_at);
 CREATE INDEX IF NOT EXISTS ix_goal_user ON goal(user_id, deleted_at, status, sort);
+CREATE INDEX IF NOT EXISTS ix_saved_view_user ON saved_view(user_id, id);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_saved_view_name ON saved_view(user_id, name COLLATE NOCASE);
 CREATE INDEX IF NOT EXISTS ix_focus_user_time ON focus_session(user_id, started_at);
 CREATE INDEX IF NOT EXISTS ix_block_user_date ON time_block(user_id, deleted_at, date, start_time);
 CREATE INDEX IF NOT EXISTS ix_api_token_user ON api_token(user_id, revoked_at);

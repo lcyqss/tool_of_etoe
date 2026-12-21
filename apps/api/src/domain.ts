@@ -146,6 +146,8 @@ export const DEFAULT_SETTINGS = {
   overdueNudge: { enabled: true, offsets: [30, 90] },
   // 多端提醒路由：all 全部设备都响；primary 主设备优先（主设备离线时其它设备延迟补位）
   reminderRouting: "all" as "all" | "primary",
+  // 移动端底部导航顺序（最多 4 个，末尾固定「更多」）：内置页或 view:<savedViewId>
+  mobileTabs: ["today", "calendar", "inbox", "history"] as string[],
 };
 
 export type Settings = typeof DEFAULT_SETTINGS;
@@ -184,6 +186,118 @@ export function estimateMinutesField(v: unknown, field = "estimateMinutes"): num
     throw bad("预计时长要在 1–1440 分钟之间", field);
   }
   return n;
+}
+
+/** 截止日期：可选 YYYY-MM-DD；null / 空字符串表示不设置 */
+export function optionalDateField(v: unknown, field: string): string | null {
+  if (v === undefined || v === null || v === "") return null;
+  return dateStr(v, field);
+}
+
+export interface SavedViewFilters {
+  q: string;
+  projectId: number | "none" | null;
+  tag: string;
+  minPriority: 0 | 1 | 2 | null;
+  status: "active" | "paused" | "all";
+  due: "any" | "overdue" | "today" | "week" | "none" | "has";
+  sort: "planned" | "due" | "priority" | "created";
+  desc: boolean;
+}
+
+export const DEFAULT_SAVED_VIEW_FILTERS: SavedViewFilters = {
+  q: "",
+  projectId: null,
+  tag: "",
+  minPriority: null,
+  status: "active",
+  due: "any",
+  sort: "planned",
+  desc: false,
+};
+
+/** 保存视图的筛选条件：合并 base 后按字段白名单校验，未知字段忽略 */
+export function normalizeSavedViewFilters(
+  input: unknown,
+  base: SavedViewFilters = DEFAULT_SAVED_VIEW_FILTERS,
+): SavedViewFilters {
+  if (!isPlainObject(input)) throw bad("筛选条件格式不对", "filters");
+  const out: SavedViewFilters = { ...base };
+  if (input.q !== undefined) {
+    if (input.q === null) out.q = "";
+    else if (typeof input.q !== "string") throw bad("关键词必须是文字", "filters.q");
+    else out.q = input.q.trim().slice(0, 60);
+  }
+  if (input.projectId !== undefined) {
+    if (input.projectId === null || input.projectId === "any") out.projectId = null;
+    else if (input.projectId === "none") out.projectId = "none";
+    else if (
+      typeof input.projectId === "number" &&
+      Number.isInteger(input.projectId) &&
+      input.projectId > 0
+    ) {
+      out.projectId = input.projectId;
+    } else throw bad("项目筛选不合法", "filters.projectId");
+  }
+  if (input.tag !== undefined) {
+    if (input.tag === null) out.tag = "";
+    else if (typeof input.tag !== "string") throw bad("标签必须是文字", "filters.tag");
+    else {
+      const tag = input.tag.trim().replace(/^#/, "");
+      if (tag.length > 12) throw bad("标签最多 12 个字", "filters.tag");
+      out.tag = tag;
+    }
+  }
+  if (input.minPriority !== undefined) {
+    if (input.minPriority === null || input.minPriority === "") out.minPriority = null;
+    else if (input.minPriority === 0 || input.minPriority === 1 || input.minPriority === 2) {
+      out.minPriority = input.minPriority;
+    } else throw bad("优先级筛选不合法", "filters.minPriority");
+  }
+  if (input.status !== undefined) {
+    if (input.status !== "active" && input.status !== "paused" && input.status !== "all") {
+      throw bad("状态筛选不合法", "filters.status");
+    }
+    out.status = input.status;
+  }
+  if (input.due !== undefined) {
+    const allowed = ["any", "overdue", "today", "week", "none", "has"];
+    if (typeof input.due !== "string" || !allowed.includes(input.due)) {
+      throw bad("截止日期筛选不合法", "filters.due");
+    }
+    out.due = input.due as SavedViewFilters["due"];
+  }
+  if (input.sort !== undefined) {
+    if (input.sort !== "planned" && input.sort !== "due" && input.sort !== "priority" && input.sort !== "created") {
+      throw bad("排序方式不合法", "filters.sort");
+    }
+    out.sort = input.sort;
+  }
+  if (input.desc !== undefined) out.desc = boolField(input.desc, "filters.desc");
+  return out;
+}
+
+export function savedViewOut(v: Record<string, unknown>) {
+  let raw: unknown = {};
+  try {
+    raw = JSON.parse(String(v.filters ?? "{}"));
+  } catch {
+    raw = {};
+  }
+  let filters: SavedViewFilters;
+  try {
+    filters = normalizeSavedViewFilters(raw);
+  } catch {
+    filters = { ...DEFAULT_SAVED_VIEW_FILTERS };
+  }
+  return {
+    id: v.id as number,
+    name: v.name as string,
+    icon: (v.icon as string | null) ?? null,
+    filters,
+    createdAt: v.created_at as string,
+    updatedAt: v.updated_at as string,
+  };
 }
 
 export function focusSessionOut(f: Record<string, unknown>) {
@@ -272,7 +386,10 @@ const SETTING_KEYS = [
   "overduePromptDays",
   "overdueNudge",
   "reminderRouting",
+  "mobileTabs",
 ] as const;
+
+const MOBILE_TAB_BUILTINS = ["today", "calendar", "inbox", "goals", "history", "trash"] as const;
 
 /** 白名单校验并归一化设置补丁：拒绝未知字段，嵌套结构按当前值合并后校验 */
 export function normalizeSettingsPatch(input: unknown, current: Settings): Partial<Settings> {
@@ -348,6 +465,24 @@ export function normalizeSettingsPatch(input: unknown, current: Settings): Parti
     out.reminderRouting = input.reminderRouting;
   }
 
+  if (input.mobileTabs !== undefined) {
+    if (!Array.isArray(input.mobileTabs)) throw bad("移动端底部标签格式不对", "mobileTabs");
+    if (input.mobileTabs.length < 1 || input.mobileTabs.length > 4) {
+      throw bad("移动端底部标签要选 1–4 个", "mobileTabs");
+    }
+    const tabs: string[] = [];
+    for (const raw of input.mobileTabs) {
+      if (typeof raw !== "string") throw bad("底部标签必须是文字", "mobileTabs");
+      const key = raw.trim();
+      if (!(MOBILE_TAB_BUILTINS as readonly string[]).includes(key) && !/^view:[1-9]\d*$/.test(key)) {
+        throw bad(`不支持的底部标签：${key}`, "mobileTabs");
+      }
+      if (!tabs.includes(key)) tabs.push(key);
+    }
+    if (tabs.length === 0) throw bad("至少选 1 个底部标签", "mobileTabs");
+    out.mobileTabs = tabs;
+  }
+
   return out;
 }
 
@@ -381,6 +516,7 @@ export function taskOut(t: TaskRow) {
     checklist: JSON.parse(t.checklist) as { text: string; done: boolean }[],
     kind: t.kind,
     startDate: t.start_date,
+    dueDate: t.due_date ?? null,
     dueTime: t.due_time,
     remindAt: t.remind_at,
     rrule: t.rrule ? (JSON.parse(t.rrule) as Rrule) : null,

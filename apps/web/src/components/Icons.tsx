@@ -155,6 +155,12 @@ export const Target = ({ size, className }: P) => (
   </svg>
 );
 
+export const Filter = ({ size, className }: P) => (
+  <svg {...base(size)} className={className}>
+    <path d="M3 5h18l-7 8v6l-4 2v-8L3 5Z" />
+  </svg>
+);
+
 export const History = ({ size, className }: P) => (
   <svg {...base(size)} className={className}>
     <path d="M3 12a9 9 0 1 0 3-6.7" />

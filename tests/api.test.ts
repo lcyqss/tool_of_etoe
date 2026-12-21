@@ -1990,7 +1990,7 @@ test("JSON 导入恢复：覆盖当前账号数据并校验确认文字", async 
   assert.equal(block.status, 201, block.text);
   const exported = await u.get("/export.json");
   assert.equal(exported.status, 200);
-  assert.equal(exported.data.schemaVersion, 2);
+  assert.equal(exported.data.schemaVersion, 3);
   assert.equal(exported.data.inbox.length, 1);
   assert.equal(exported.data.goals.length, 1);
   assert.equal(exported.data.focusSessions.length, 1);
@@ -2818,4 +2818,183 @@ test("任务预计时长与时间块关联任务：校验、创建/更新、权�
   const importedBlock = importedBlocks.find((b: any) => b.title === "导入关联时间块");
   assert.ok(importedBlock);
   assert.equal(importedBlock.taskId, importedTask.id);
+});
+
+test("计划日期与截止日期分离、保存的筛选视图与移动端底部标签设置", async () => {
+  const dueTask = await createTask(admin, {
+    title: "截止日期任务",
+    startDate: "2031-04-01",
+    dueDate: "2031-04-05",
+    priority: 2,
+    tags: ["截止"],
+  });
+  assert.equal(dueTask.dueDate, "2031-04-05");
+  for (const bad of [
+    { title: "倒挂截止", startDate: "2031-04-10", dueDate: "2031-04-09" },
+    { title: "坏格式截止", startDate: "2031-04-10", dueDate: "2031/04/11" },
+  ]) {
+    const r = await admin.post("/tasks", bad);
+    assert.equal(r.status, 400, r.text);
+  }
+  const moveLate = await admin.patch(`/tasks/${dueTask.id}`, { startDate: "2031-04-06" });
+  assert.equal(moveLate.status, 400, moveLate.text);
+
+  const changed = await admin.patch(`/tasks/${dueTask.id}`, { dueDate: "2031-04-08" });
+  assert.equal(changed.status, 200, changed.text);
+  assert.equal(changed.data.dueDate, "2031-04-08");
+  const revs = await admin.get(`/tasks/${dueTask.id}/revisions`);
+  assert.ok(revs.data.items.some((r: any) => r.summary.includes("截止日期")));
+  assert.equal(revs.data.items[0].snapshot.dueDate, "2031-04-08");
+  const initial = revs.data.items[revs.data.items.length - 1];
+  const restored = await admin.post(`/tasks/${dueTask.id}/revisions/${initial.id}/restore`);
+  assert.equal(restored.status, 200, restored.text);
+  assert.equal(restored.data.dueDate, "2031-04-05");
+
+  const cleared = await admin.patch(`/tasks/${dueTask.id}`, { dueDate: null });
+  assert.equal(cleared.status, 200, cleared.text);
+  assert.equal(cleared.data.dueDate, null);
+  const moved = await admin.patch(`/tasks/${dueTask.id}`, { startDate: "2031-04-06" });
+  assert.equal(moved.status, 200, moved.text);
+  assert.equal(moved.data.startDate, "2031-04-06");
+  const dueAgain = await admin.patch(`/tasks/${dueTask.id}`, { dueDate: "2031-04-08" });
+  assert.equal(dueAgain.status, 200, dueAgain.text);
+  assert.equal(dueAgain.data.dueDate, "2031-04-08");
+
+  // 保存的筛选视图：CRUD、条件归一化、部分更新合并、权限隔离与导出导入
+  const viewRes = await admin.post("/saved-views", {
+    name: "高优截止视图",
+    icon: "🔥",
+    filters: {
+      q: " 周报 ",
+      projectId: "none",
+      tag: " #汇报 ",
+      minPriority: 2,
+      status: "active",
+      due: "today",
+      sort: "due",
+      desc: true,
+    },
+  });
+  assert.equal(viewRes.status, 201, viewRes.text);
+  const view = viewRes.data;
+  assert.equal(view.filters.q, "周报");
+  assert.equal(view.filters.tag, "汇报");
+  assert.equal(view.filters.due, "today");
+  assert.equal(view.filters.desc, true);
+  assert.equal(view.icon, "🔥");
+  const dup = await admin.post("/saved-views", { name: "高优截止视图", filters: {} });
+  assert.equal(dup.status, 409, dup.text);
+  for (const badFilters of [
+    { due: "never" },
+    { status: "archived" },
+    { minPriority: 9 },
+    { projectId: -1 },
+    { desc: "yes" },
+    { sort: "random" },
+  ]) {
+    const r = await admin.post("/saved-views", { name: "坏视图", filters: badFilters });
+    assert.equal(r.status, 400, `应拒绝非法筛选 ${JSON.stringify(badFilters)}: ${r.text}`);
+  }
+  const patched = await admin.patch(`/saved-views/${view.id}`, {
+    name: "高优截止视图-改",
+    filters: { due: "week", desc: false },
+  });
+  assert.equal(patched.status, 200, patched.text);
+  assert.equal(patched.data.name, "高优截止视图-改");
+  assert.equal(patched.data.filters.q, "周报");
+  assert.equal(patched.data.filters.due, "week");
+  assert.equal(patched.data.filters.desc, false);
+  assert.ok((await admin.get("/saved-views")).data.items.some((v: any) => v.id === view.id));
+  assert.ok((await bootstrap(admin)).savedViews.some((v: any) => v.id === view.id));
+
+  assert.equal((await alice.get("/saved-views")).data.items.some((v: any) => v.id === view.id), false);
+  assert.equal((await alice.patch(`/saved-views/${view.id}`, { name: "越权" })).status, 404);
+  assert.equal((await alice.delete(`/saved-views/${view.id}`)).status, 404);
+  const aliceViewRes = await alice.post("/saved-views", {
+    name: "Alice 视图",
+    filters: { projectId: "none" },
+  });
+  assert.equal(aliceViewRes.status, 201, aliceViewRes.text);
+  assert.equal((await admin.patch(`/saved-views/${aliceViewRes.data.id}`, { name: "越权" })).status, 404);
+  assert.equal((await alice.delete(`/saved-views/${aliceViewRes.data.id}`)).status, 200);
+
+  const exp = await admin.get("/export.json");
+  assert.equal(exp.data.schemaVersion, 3);
+  assert.equal(exp.data.tasks.find((t: any) => t.id === dueTask.id).dueDate, "2031-04-08");
+  assert.ok(exp.data.savedViews.some((v: any) => v.id === view.id));
+
+  const imp = await admin.post("/import", {
+    mode: "merge",
+    confirm: "",
+    data: {
+      projects: [],
+      tasks: [
+        {
+          id: 888001,
+          title: "导入截止任务",
+          startDate: "2031-05-01",
+          dueDate: "2031-05-10",
+          kind: "once",
+        },
+      ],
+      instances: [],
+      savedViews: [
+        { name: "导入视图", icon: "⭐", filters: { due: "has", sort: "due" } },
+        { name: "高优截止视图-改", filters: {} },
+      ],
+    },
+  });
+  assert.equal(imp.status, 200, imp.text);
+  assert.equal(imp.data.imported.savedViews, 1);
+  const importedTask = (await admin.get("/tasks?status=active")).data.find(
+    (t: any) => t.title === "导入截止任务",
+  );
+  assert.ok(importedTask);
+  assert.equal(importedTask.dueDate, "2031-05-10");
+  const importedViews = (await admin.get("/saved-views")).data.items;
+  const importedView = importedViews.find((v: any) => v.name === "导入视图");
+  assert.ok(importedView);
+  assert.equal(importedView.icon, "⭐");
+  assert.equal(importedView.filters.due, "has");
+  assert.equal(importedView.filters.sort, "due");
+  assert.equal(importedViews.filter((v: any) => v.name === "高优截止视图-改").length, 1);
+
+  // 移动端底部标签：内置页 + 保存视图 ID、数量限制与合法性校验
+  const goodSettings = await admin.patch("/settings", {
+    mobileTabs: ["today", `view:${view.id}`, "calendar"],
+  });
+  assert.equal(goodSettings.status, 200, goodSettings.text);
+  assert.deepEqual(goodSettings.data.mobileTabs, ["today", `view:${view.id}`, "calendar"]);
+  assert.deepEqual((await admin.get("/settings")).data.mobileTabs, [
+    "today",
+    `view:${view.id}`,
+    "calendar",
+  ]);
+  for (const bad of [
+    [],
+    ["today", "calendar", "inbox", "goals", "history"],
+    ["settings"],
+    ["view:0"],
+    ["view:abc"],
+    "today",
+  ]) {
+    const r = await admin.patch("/settings", { mobileTabs: bad });
+    assert.equal(r.status, 400, `应拒绝非法底部标签 ${JSON.stringify(bad)}: ${r.text}`);
+  }
+  const dedup = await admin.patch("/settings", { mobileTabs: ["today", "today", "calendar"] });
+  assert.deepEqual(dedup.data.mobileTabs, ["today", "calendar"]);
+  // 删除保存视图会同步清理移动端底部导航里对它的引用
+  await admin.patch("/settings", { mobileTabs: ["today", `view:${view.id}`] });
+  assert.equal((await admin.delete(`/saved-views/${view.id}`)).status, 200);
+  assert.deepEqual((await admin.get("/settings")).data.mobileTabs, ["today"]);
+  const reset = await admin.patch("/settings", {
+    mobileTabs: ["today", "calendar", "inbox", "history"],
+  });
+  assert.deepEqual(reset.data.mobileTabs, ["today", "calendar", "inbox", "history"]);
+
+  assert.equal((await admin.delete(`/saved-views/${importedView.id}`)).status, 200);
+  assert.equal(
+    (await admin.get("/saved-views")).data.items.some((v: any) => v.id === view.id),
+    false,
+  );
 });

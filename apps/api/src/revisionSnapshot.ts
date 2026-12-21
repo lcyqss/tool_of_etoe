@@ -11,6 +11,7 @@ export interface TaskSnapshot {
   checklist: { text: string; done: boolean }[];
   kind: "once" | "recurring";
   startDate: string;
+  dueDate: string | null;
   dueTime: string | null;
   remindAt: string | null;
   rrule: Rrule | null;
@@ -46,6 +47,7 @@ export function snapshotFromTaskRow(t: TaskRow): TaskSnapshot {
       : [],
     kind: t.kind,
     startDate: t.start_date,
+    dueDate: t.due_date ?? null,
     dueTime: t.due_time ?? null,
     remindAt: t.remind_at ?? null,
     rrule: rrule && typeof rrule === "object" ? rrule : null,
@@ -72,6 +74,12 @@ export function snapshotFromJson(raw: string, fallback: TaskSnapshot): TaskSnaps
         : fallback.checklist,
       kind: parsed.kind === "recurring" ? "recurring" : "once",
       startDate: typeof parsed.startDate === "string" ? parsed.startDate : fallback.startDate,
+      dueDate:
+        typeof parsed.dueDate === "string"
+          ? parsed.dueDate
+          : parsed.dueDate === null
+            ? null
+            : fallback.dueDate,
       dueTime: parsed.dueTime === null ? null : typeof parsed.dueTime === "string" ? parsed.dueTime : fallback.dueTime,
       remindAt: parsed.remindAt === null ? null : typeof parsed.remindAt === "string" ? parsed.remindAt : fallback.remindAt,
       rrule: parsed.rrule && typeof parsed.rrule === "object" ? (parsed.rrule as Rrule) : null,
@@ -100,7 +108,8 @@ const FIELD_LABELS: { key: keyof TaskSnapshot; label: string }[] = [
   { key: "checklist", label: "清单" },
   { key: "kind", label: "循环规则" },
   { key: "rrule", label: "循环规则" },
-  { key: "startDate", label: "日期" },
+  { key: "startDate", label: "计划日期" },
+  { key: "dueDate", label: "截止日期" },
   { key: "dueTime", label: "时间" },
   { key: "remindAt", label: "提醒时刻" },
   { key: "remindOffsets", label: "提醒提前量" },

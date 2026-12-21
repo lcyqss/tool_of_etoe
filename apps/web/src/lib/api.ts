@@ -1,4 +1,4 @@
-import type { Goal, GoalInput, Instance, Project, Repeat, Settings, Task, TimeBlock, TimeBlockInput } from "../types";
+import type { Goal, GoalInput, Instance, Project, Repeat, SavedView, SavedViewFilters, Settings, Task, TimeBlock, TimeBlockInput } from "../types";
 
 export class ApiError extends Error {
   status: number;
@@ -157,6 +157,7 @@ export interface ApiTaskSnapshot {
   checklist: { text: string; done: boolean }[];
   kind: "once" | "recurring";
   startDate: string;
+  dueDate: string | null;
   dueTime: string | null;
   remindAt: string | null;
   rrule: ApiRrule | null;
@@ -389,6 +390,7 @@ export interface ApiTask {
   checklist: { text: string; done: boolean }[];
   kind: "once" | "recurring";
   startDate: string;
+  dueDate: string | null;
   dueTime: string | null;
   remindAt: string | null;
   rrule: ApiRrule | null;
@@ -498,6 +500,7 @@ export function taskFromApi(t: ApiTask): Task {
     checklist: t.checklist ?? [],
     repeat: toRepeat(t.rrule),
     startDate: t.startDate,
+    dueDate: t.dueDate ?? null,
     dueTime: t.dueTime,
     remindAt: t.remindAt ?? "09:00",
     remindOffsets: t.remindOffsets ?? [0],
@@ -541,6 +544,7 @@ export interface TaskPayload {
   checklist: { text: string; done: boolean }[];
   kind: "once" | "recurring";
   startDate: string;
+  dueDate: string | null;
   dueTime: string | null;
   remindAt: string;
   rrule: ApiRrule | null;
@@ -559,6 +563,7 @@ export function toPayload(task: Task): TaskPayload {
     checklist: task.checklist,
     kind: task.repeat.kind === "once" ? "once" : "recurring",
     startDate: task.startDate,
+    dueDate: task.dueDate ?? null,
     dueTime: task.dueTime,
     remindAt: task.remindAt,
     rrule: toRrule(task.repeat),
@@ -587,8 +592,18 @@ export const api = {
       devices: ApiDevice[];
       inbox?: ApiInboxItem[];
       goals?: Goal[];
+      savedViews?: SavedView[];
       trashCount?: number;
     }>("/bootstrap"),
+
+  savedViews: () => request<{ items: SavedView[] }>("/saved-views"),
+  createSavedView: (payload: { name: string; icon?: string | null; filters: Partial<SavedViewFilters> }) =>
+    request<SavedView>("/saved-views", { method: "POST", body: JSON.stringify(payload) }),
+  updateSavedView: (
+    id: number,
+    patch: { name?: string; icon?: string | null; filters?: Partial<SavedViewFilters> },
+  ) => request<SavedView>(`/saved-views/${id}`, { method: "PATCH", body: JSON.stringify(patch) }),
+  deleteSavedView: (id: number) => request<{ ok: true }>(`/saved-views/${id}`, { method: "DELETE" }),
 
   inbox: () => request<{ items: ApiInboxItem[] }>("/inbox"),
   createInbox: (content: string) =>
@@ -808,6 +823,7 @@ export const api = {
         goals: number;
         focusSessions: number;
         timeBlocks: number;
+        savedViews?: number;
       };
     }>("/import", {
       method: "POST",

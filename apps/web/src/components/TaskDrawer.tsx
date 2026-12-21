@@ -38,6 +38,7 @@ export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void 
   const [title, setTitle] = useState(task.title);
   const [projectId, setProjectId] = useState<number | null>(task.projectId);
   const [date, setDate] = useState(task.startDate);
+  const [dueDate, setDueDate] = useState(task.dueDate ?? "");
   const [estimate, setEstimate] = useState(task.estimateMinutes ? String(task.estimateMinutes) : "");
   const [allDay, setAllDay] = useState(task.dueTime === null);
   const [time, setTime] = useState(task.dueTime ?? task.remindAt ?? "09:00");
@@ -203,6 +204,10 @@ export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void 
         return;
       }
     }
+    if (dueDate && dueDate < date) {
+      setError("截止日期不能早于计划日期");
+      return;
+    }
     const next: Task = {
       ...task,
       title: title.trim(),
@@ -217,6 +222,7 @@ export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void 
         .slice(0, 20),
       repeat,
       startDate: date,
+      dueDate: dueDate || null,
       effectiveFrom: fromToday || !isEdit ? date : addDays(today, 1),
       dueTime: allDay ? null : time,
       remindAt: allDay ? time : task.remindAt,
@@ -290,7 +296,8 @@ export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void 
     const project = s.projectId ? state.projects.find((p) => p.id === s.projectId)?.name : null;
     const repeat = s.kind === "recurring" ? repeatLabel(toRepeat(s.rrule)) : "不循环";
     const clock = s.dueTime ? ` ${s.dueTime}` : s.remindAt ? `（全天 ${s.remindAt} 提醒）` : "";
-    return `${dateLabel(s.startDate)}${clock} · ${repeat}${project ? ` · ${project}` : ""}`;
+    const deadline = s.dueDate ? ` · 截止 ${dateLabel(s.dueDate)}` : "";
+    return `${dateLabel(s.startDate)}${clock}${deadline} · ${repeat}${project ? ` · ${project}` : ""}`;
   }
 
   return (
@@ -350,7 +357,7 @@ export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void 
           </div>
 
           <div className="field field-schedule">
-            <label>日期与时间</label>
+            <label>计划日期与时间</label>
             <div className="inline">
               <button className="chip" onClick={() => setDate(today)}>
                 今天
@@ -381,6 +388,53 @@ export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void 
             </div>
             {movedHint && <div className="hint mt6">{movedHint}</div>}
             {soonWarning && <div className="field-warn">{soonWarning}</div>}
+          </div>
+
+          <div className="field field-due">
+            <label>截止日期（可选）</label>
+            <div className="inline">
+              <button
+                type="button"
+                className={`chip${dueDate === "" ? " on" : ""}`}
+                onClick={() => setDueDate("")}
+              >
+                不设置
+              </button>
+              <button
+                type="button"
+                className={`chip${dueDate === today ? " on" : ""}`}
+                onClick={() => setDueDate(dueDate === today ? "" : today)}
+              >
+                今天
+              </button>
+              <button
+                type="button"
+                className={`chip${dueDate === addDays(today, 1) ? " on" : ""}`}
+                onClick={() => setDueDate(dueDate === addDays(today, 1) ? "" : addDays(today, 1))}
+              >
+                明天
+              </button>
+              <button
+                type="button"
+                className={`chip${dueDate === addDays(today, 7) ? " on" : ""}`}
+                onClick={() => setDueDate(dueDate === addDays(today, 7) ? "" : addDays(today, 7))}
+              >
+                一周后
+              </button>
+              <input
+                className="control date due-input"
+                type="date"
+                aria-label="截止日期"
+                value={dueDate}
+                onChange={(e) => {
+                  setDueDate(e.target.value);
+                  setError("");
+                }}
+              />
+            </div>
+            <div className="hint mt6">
+              截止日期只用于提醒进度与筛选，不会改变任务出现日期；计划日期决定何时出现在今日与提醒。
+            </div>
           </div>
 
           <div className="field advanced-field field-repeat">

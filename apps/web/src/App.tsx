@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { App as CapApp } from "@capacitor/app";
 import { StoreProvider, emptyTask, useStore } from "./store";
-import type { InboxItem, Instance, Project, Row, Task } from "./types";
+import type { InboxItem, Instance, Project, Row, SavedView, Task } from "./types";
 import { TaskRow } from "./components/TaskRow";
 import { TaskDrawer } from "./components/TaskDrawer";
 import { InstanceDialog } from "./components/InstanceDialog";
@@ -9,7 +9,7 @@ import { CommandPalette } from "./components/CommandPalette";
 import { QuickAdd } from "./components/QuickAdd";
 import { NotifyPreview } from "./components/NotifyPreview";
 import { Toast } from "./components/Toast";
-import { Calendar, CalendarDays, Chart, Chevron, Clock, Gear, History as HistoryIcon, Inbox, Menu, Plus, Search, Target, Trash, Users, Zap } from "./components/Icons";
+import { Calendar, CalendarDays, Chart, Chevron, Clock, Filter, Gear, History as HistoryIcon, Inbox, Menu, Plus, Search, Target, Trash, Users, Zap } from "./components/Icons";
 import { Logo } from "./components/Logo";
 import { AuthScreen, BootScreen, ErrorScreen } from "./components/Auth";
 import { NativePanel } from "./components/NativePanel";
@@ -25,10 +25,13 @@ import { CalendarSubscriptionPanel } from "./components/CalendarSubscriptionPane
 import { ReminderDiagnosticsPanel } from "./components/ReminderDiagnosticsPanel";
 import { TrashView } from "./components/TrashView";
 import { ProjectDialog } from "./components/ProjectDialog";
+import { SavedViewDialog, SavedViewPage } from "./components/SavedViews";
 import { isNative } from "./native";
 import { bucketToday, nextOccurrence, remindLabel, repeatLabel } from "./lib/recurrence";
 import { api, getBase, instanceFromApi } from "./lib/api";
 import { addDays, atTime, clockOf, dateLabel, deviceTimezone, diffDays, minutesLabel, relativeDay, todayKey } from "./lib/date";
+import { dueDateBadge } from "./lib/deadline";
+import { filterTasksForSavedView } from "./lib/savedView";
 import { parseQuickAdd } from "./lib/quickparse";
 
 type View =
@@ -38,10 +41,34 @@ type View =
   | { kind: "goals" }
   | { kind: "project"; id: number }
   | { kind: "tag"; name: string }
+  | { kind: "saved"; id: number }
   | { kind: "trash" }
   | { kind: "history" }
   | { kind: "admin" }
   | { kind: "settings" };
+
+interface MobileTab {
+  key: string;
+  label: string;
+  icon: ReactNode;
+  view: View;
+}
+
+const BUILTIN_MOBILE_TABS: Record<string, { label: string; icon: ReactNode; view: View }> = {
+  today: { label: "今日", icon: <Calendar size={18} />, view: { kind: "today" } },
+  calendar: { label: "日历", icon: <CalendarDays size={18} />, view: { kind: "calendar" } },
+  inbox: { label: "收集箱", icon: <Inbox size={18} />, view: { kind: "inbox" } },
+  goals: { label: "目标", icon: <Target size={18} />, view: { kind: "goals" } },
+  history: { label: "回顾", icon: <HistoryIcon size={18} />, view: { kind: "history" } },
+  trash: { label: "回收站", icon: <Trash size={18} />, view: { kind: "trash" } },
+};
+
+function sameView(a: View, b: View): boolean {
+  if (a.kind !== b.kind) return false;
+  if (a.kind === "project" || a.kind === "saved") return a.id === (b as { id: number }).id;
+  if (a.kind === "tag") return a.name === (b as { name: string }).name;
+  return true;
+}
 
 export default function App() {
   return (
@@ -60,7 +87,7 @@ function Gate() {
 }
 
 function Shell() {
-  const { state, rows, offline, pendingOps } = useStore();
+  const { state, rows, offline, pendingOps, removeSavedView } = useStore();
   const [view, setView] = useState<View>({ kind: "today" });
   const [editing, setEditing] = useState<Task | null>(null);
   const [editingInst, setEditingInst] = useState<Row | null>(null);
@@ -72,6 +99,7 @@ function Shell() {
   const [moreOpen, setMoreOpen] = useState(false);
   const [todayTab, setTodayTab] = useState<"today" | "upcoming">("today");
   const [projectDialog, setProjectDialog] = useState<Project | "new" | null>(null);
+  const [viewDialog, setViewDialog] = useState<SavedView | "new" | null>(null);
 
   // 手机端「更多」面板：切换视图后自动收起
   useEffect(() => {
@@ -200,7 +228,9 @@ function Shell() {
               ? state.projects.find((p) => p.id === view.id)?.name ?? "项目"
               : view.kind === "tag"
                 ? `#${view.name}`
-                : view.kind === "trash"
+                : view.kind === "saved"
+                  ? state.savedViews.find((v) => v.id === view.id)?.name ?? "视图"
+                  : view.kind === "trash"
                   ? "回收站"
                   : view.kind === "history"
                     ? "回顾"
@@ -217,6 +247,8 @@ function Shell() {
         onNew={() => setEditing(emptyTask(state.settings.allDayRemindAt))}
         onNewProject={() => setProjectDialog("new")}
         onEditProject={(p) => setProjectDialog(p)}
+        onNewView={() => setViewDialog("new")}
+        onEditView={(v) => setViewDialog(v)}
       />
 
       <main className="main">
@@ -289,6 +321,23 @@ function Shell() {
               empty="没有带这个标签的任务。"
             />
           )}
+          {view.kind === "saved" &&
+            (() => {
+              const saved = state.savedViews.find((v) => v.id === view.id);
+              if (!saved) return <div className="empty">视图不存在或已被删除。</div>;
+              return (
+                <SavedViewPage
+                  view={saved}
+                  onOpenTask={setEditing}
+                  onEdit={() => setViewDialog(saved)}
+                  onDelete={() => {
+                    void removeSavedView(saved.id)
+                      .then(() => setView({ kind: "today" }))
+                      .catch(() => undefined);
+                  }}
+                />
+              );
+            })()}
           {view.kind === "trash" && <TrashView onOpenTask={setEditing} />}
           {view.kind === "history" && <ReviewPage onOpen={setEditing} />}
           {view.kind === "admin" && <AdminView />}
@@ -296,31 +345,59 @@ function Shell() {
         </div>
       </main>
 
-      <nav className="bottom-nav" aria-label="主导航">
-        <button className={view.kind === "today" ? "on" : ""} onClick={() => navigate({ kind: "today" })}>
-          <Calendar size={18} />
-          <span>今日</span>
-        </button>
-        <button className={view.kind === "calendar" ? "on" : ""} onClick={() => navigate({ kind: "calendar" })}>
-          <CalendarDays size={18} />
-          <span>日历</span>
-        </button>
-        <button className={view.kind === "inbox" ? "on" : ""} onClick={() => navigate({ kind: "inbox" })}>
-          <Inbox size={18} />
-          <span>收集箱</span>
-        </button>
-        <button className={view.kind === "history" ? "on" : ""} onClick={() => navigate({ kind: "history" })}>
-          <HistoryIcon size={18} />
-          <span>回顾</span>
-        </button>
-        <button
-          className={["goals", "project", "tag", "trash", "settings", "admin"].includes(view.kind) ? "on" : ""}
-          onClick={() => setMoreOpen(true)}
-        >
-          <Menu size={18} />
-          <span>更多</span>
-        </button>
-      </nav>
+      {(() => {
+        const configured = (
+          state.settings.mobileTabs?.length
+            ? state.settings.mobileTabs
+            : ["today", "calendar", "inbox", "history"]
+        ).slice(0, 4);
+        const resolved = configured.flatMap((key): MobileTab[] => {
+          if (key.startsWith("view:")) {
+            const id = Number(key.slice(5));
+            const saved = state.savedViews.find((v) => v.id === id);
+            if (!saved) return [];
+            return [
+              {
+                key,
+                label: saved.name,
+                icon: saved.icon ? <span className="nav-emoji">{saved.icon}</span> : <Filter size={17} />,
+                view: { kind: "saved", id } as View,
+              },
+            ];
+          }
+          const def = BUILTIN_MOBILE_TABS[key];
+          return def ? [{ key, ...def }] : [];
+        });
+        const tabs: MobileTab[] = resolved.length
+          ? resolved
+          : ["today", "calendar", "inbox", "history"].map((key) => ({
+              key,
+              ...BUILTIN_MOBILE_TABS[key],
+            }));
+        const moreActive = !tabs.some((tab) => sameView(tab.view, view));
+        return (
+          <nav
+            className="bottom-nav"
+            aria-label="主导航"
+            style={{ gridTemplateColumns: `repeat(${tabs.length + 1}, 1fr)` }}
+          >
+            {tabs.map((tab) => (
+              <button
+                key={tab.key}
+                className={sameView(tab.view, view) ? "on" : ""}
+                onClick={() => navigate(tab.view)}
+              >
+                {tab.icon}
+                <span>{tab.label}</span>
+              </button>
+            ))}
+            <button className={moreActive ? "on" : ""} onClick={() => setMoreOpen(true)}>
+              <Menu size={18} />
+              <span>更多</span>
+            </button>
+          </nav>
+        );
+      })()}
       <button className="mobile-fab primary" onClick={() => setQuick(true)} aria-label="快记">
         <Zap size={18} />
         <span>快记</span>
@@ -330,6 +407,10 @@ function Shell() {
           view={view}
           setView={navigate}
           onClose={() => setMoreOpen(false)}
+          onNewView={() => {
+            setMoreOpen(false);
+            setViewDialog("new");
+          }}
           onNewProject={() => {
             setMoreOpen(false);
             setProjectDialog("new");
@@ -368,12 +449,25 @@ function Shell() {
             else if (kind === "trash") navigate({ kind: "trash" });
             else navigate({ kind: "settings" });
           }}
+          onOpenSavedView={(id) => {
+            setPaletteOpen(false);
+            navigate({ kind: "saved", id });
+          }}
         />
       )}
       {projectDialog && (
         <ProjectDialog
           project={projectDialog === "new" ? null : projectDialog}
           onClose={() => setProjectDialog(null)}
+        />
+      )}
+      {viewDialog && (
+        <SavedViewDialog
+          view={viewDialog === "new" ? null : viewDialog}
+          onClose={() => setViewDialog(null)}
+          onSaved={(v) => {
+            if (viewDialog === "new") navigate({ kind: "saved", id: v.id });
+          }}
         />
       )}
       {quick && <QuickAdd onClose={() => setQuick(false)} initial={quickSeed} />}
@@ -402,6 +496,8 @@ function Sidebar({
   onNew,
   onNewProject,
   onEditProject,
+  onNewView,
+  onEditView,
 }: {
   view: View;
   setView: (v: View) => void;
@@ -409,10 +505,13 @@ function Sidebar({
   onNew: () => void;
   onNewProject: () => void;
   onEditProject: (p: Project) => void;
+  onNewView: () => void;
+  onEditView: (v: SavedView) => void;
 }) {
   const { state, me, today } = useStore();
   const [projectsOpen, setProjectsOpen] = useState(true);
   const [tagsOpen, setTagsOpen] = useState(true);
+  const [viewsOpen, setViewsOpen] = useState(true);
 
   const todayCount = rows.filter(
     (r) => r.inst.status === "pending" && r.inst.dueDate <= today,
@@ -428,6 +527,16 @@ function Sidebar({
     state.inbox.length +
     state.tasks.filter((t) => t.status === "active" && t.projectId === null).length;
   const trashCount = state.trashCount;
+  const savedViewCounts = useMemo(() => {
+    const m = new Map<number, number>();
+    for (const v of state.savedViews) {
+      m.set(
+        v.id,
+        filterTasksForSavedView(state.tasks, v.filters, { today, projects: state.projects }).length,
+      );
+    }
+    return m;
+  }, [state.savedViews, state.tasks, state.projects, today]);
   const tags = useMemo(() => {
     // 标签是"还有事要做"的入口：做完的一次性任务不再计数，
     // 否则侧栏会长期挂着一堆点进去什么都没有的标签
@@ -481,6 +590,54 @@ function Sidebar({
           <HistoryIcon size={16} />
           回顾
         </button>
+
+        <div className="nav-group">
+          <button
+            className="nav-group-toggle"
+            onClick={() => setViewsOpen((v) => !v)}
+            aria-expanded={viewsOpen}
+          >
+            <Chevron size={12} className={viewsOpen ? "rot" : ""} />
+            <span>视图</span>
+          </button>
+          <button
+            className="icon-btn tiny"
+            onClick={() => {
+              setViewsOpen(true);
+              onNewView();
+            }}
+            aria-label="新建视图"
+            title="把常用筛选保存成视图"
+          >
+            <Plus size={14} />
+          </button>
+        </div>
+        {viewsOpen &&
+          (state.savedViews.length === 0 ? (
+            <div className="nav-empty hint">保存常用筛选，一键打开</div>
+          ) : (
+            state.savedViews.map((v) => (
+              <div key={v.id} className="nav-row">
+                <button
+                  className={`nav sub${view.kind === "saved" && view.id === v.id ? " on" : ""}`}
+                  onClick={() => setView({ kind: "saved", id: v.id })}
+                  title={v.name}
+                >
+                  {v.icon ? <span className="nav-emoji">{v.icon}</span> : <Filter size={14} />}
+                  <span className="nav-text">{v.name}</span>
+                  <span className="count">{savedViewCounts.get(v.id) ?? 0}</span>
+                </button>
+                <button
+                  className="proj-more"
+                  onClick={() => onEditView(v)}
+                  title="编辑视图"
+                  aria-label="编辑视图"
+                >
+                  ⋯
+                </button>
+              </div>
+            ))
+          ))}
 
         <div className="nav-group">
           <button
@@ -684,12 +841,14 @@ function MoreSheet({
   view,
   setView,
   onClose,
+  onNewView,
   onNewProject,
   onEditProject,
 }: {
   view: View;
   setView: (v: View) => void;
   onClose: () => void;
+  onNewView: () => void;
   onNewProject: () => void;
   onEditProject: (p: Project) => void;
 }) {
@@ -748,6 +907,31 @@ function MoreSheet({
               <Users size={18} />
               <span>管理员</span>
             </button>
+          )}
+        </div>
+
+        <div className="more-section">
+          <div className="nav-group">
+            <span>视图</span>
+            <button className="icon-btn tiny" onClick={onNewView} aria-label="新建视图">
+              <Plus size={14} />
+            </button>
+          </div>
+          {state.savedViews.length === 0 ? (
+            <div className="hint">把常用筛选保存成视图，手机端也能一键打开。</div>
+          ) : (
+            <div className="more-tags">
+              {state.savedViews.map((v) => (
+                <button
+                  key={v.id}
+                  className={`chip${view.kind === "saved" && view.id === v.id ? " on" : ""}`}
+                  onClick={() => setView({ kind: "saved", id: v.id })}
+                >
+                  {v.icon ? `${v.icon} ` : ""}
+                  {v.name}
+                </button>
+              ))}
+            </div>
           )}
         </div>
 
@@ -1312,6 +1496,7 @@ function InboxView({ onOpen }: { onOpen: (t: Task) => void }) {
       checklist: [],
       repeat: parsed.repeat ?? { kind: "once" },
       startDate: parsed.date ?? today,
+      dueDate: null,
       dueTime: parsed.time,
       remindAt: state.settings.allDayRemindAt || "09:00",
       remindOffsets: parsed.remindOffsets ?? [0],
@@ -1531,6 +1716,7 @@ function TaskList({
       (i) => i.taskId === task.id && i.status === "pending" && i.dueDate < today,
     );
     const lateDays = lateInst ? diffDays(lateInst.dueDate, today) : 0;
+    const deadline = dueDateBadge(task.dueDate, today, !finished);
 
     return (
       <button key={task.id} className={`line${finished ? " is-done" : ""}`} onClick={() => onOpen(task)}>
@@ -1548,6 +1734,7 @@ function TaskList({
             <span>{repeatLabel(task.repeat)}</span>
             {clock && <span className={lateInst ? "warn" : "num"}>{clock}</span>}
             {lateInst && <span className="warn">逾期 {lateDays} 天</span>}
+            {deadline && <span className={`due-tag ${deadline.tone}`}>{deadline.text}</span>}
             {snoozed && <span className="tag">推迟到 {clockOf(inst?.snoozeUntil ?? null)}</span>}
             {task.tags.slice(0, 3).map((t) => (
               <span key={t}>#{t}</span>
@@ -2107,6 +2294,53 @@ function SettingsView() {
   }, [settingsSavedAt]);
 
   const muteUntilMs = state.settings.muteUntil ? new Date(state.settings.muteUntil).getTime() : 0;
+  const validMobileTabKeys = new Set([
+    "today",
+    "calendar",
+    "inbox",
+    "goals",
+    "history",
+    "trash",
+    ...state.savedViews.map((v) => `view:${v.id}`),
+  ]);
+  const sanitizedMobileTabs = (
+    state.settings.mobileTabs?.length
+      ? state.settings.mobileTabs
+      : ["today", "calendar", "inbox", "history"]
+  )
+    .filter((key) => validMobileTabKeys.has(key))
+    .slice(0, 4);
+  const activeMobileTabs = sanitizedMobileTabs.length
+    ? sanitizedMobileTabs
+    : ["today", "calendar", "inbox", "history"];
+  const mobileTabOptions = [
+    { key: "today", label: "今日" },
+    { key: "calendar", label: "日历" },
+    { key: "inbox", label: "收集箱" },
+    { key: "goals", label: "目标" },
+    { key: "history", label: "回顾" },
+    { key: "trash", label: "回收站" },
+    ...state.savedViews.map((v) => ({
+      key: `view:${v.id}`,
+      label: `${v.icon ? `${v.icon} ` : ""}视图 · ${v.name}`,
+    })),
+  ];
+
+  function toggleMobileTab(key: string) {
+    if (activeMobileTabs.includes(key)) {
+      if (activeMobileTabs.length <= 1) {
+        notify("至少保留 1 个底部标签");
+        return;
+      }
+      updateSettings({ mobileTabs: activeMobileTabs.filter((x) => x !== key) });
+    } else {
+      if (activeMobileTabs.length >= 4) {
+        notify("最多选 4 个底部标签");
+        return;
+      }
+      updateSettings({ mobileTabs: [...activeMobileTabs, key] });
+    }
+  }
 
   async function applyTimezone(tz: string) {
     if (!tz || tz === me?.timezone || tzBusy) return;
@@ -2498,6 +2732,36 @@ function SettingsView() {
         <>
           {isNative() && <NativePanel />}
           <section>
+            <h3>移动端底部导航</h3>
+            <div className="setting-row">
+              <div>
+                <div className="setting-title">
+                  底部标签
+                  <em className="badge ok">已选 {activeMobileTabs.length}/4</em>
+                </div>
+                <div className="hint">
+                  选 1–4 个入口固定到手机底部导航，末尾始终保留「更多」；这里也列出已保存的视图，删掉视图会自动从导航隐藏。
+                </div>
+              </div>
+              <span className="hint">改动会自动同步</span>
+            </div>
+            <div className="chips mobile-tab-options">
+              {mobileTabOptions.map((opt) => {
+                const on = activeMobileTabs.includes(opt.key);
+                return (
+                  <button
+                    key={opt.key}
+                    className={`chip${on ? " on" : ""}`}
+                    disabled={!on && activeMobileTabs.length >= 4}
+                    onClick={() => toggleMobileTab(opt.key)}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+          <section>
             <h3>客户端</h3>
         <div className="setting-row">
           <div>
@@ -2746,7 +3010,7 @@ function ImportDialog({ file, onClose }: { file: unknown; onClose: () => void })
     try {
       const r = await api.importData(mode, mode === "replace" ? typed.trim() : "", file);
       notify(
-        `${mode === "merge" ? "已合并" : "已导入"} ${r.imported.projects} 个项目、${r.imported.tasks} 个任务、${r.imported.instances} 条记录${r.imported.inbox ? `、${r.imported.inbox} 条速记` : ""}${r.imported.goals ? `、${r.imported.goals} 个目标` : ""}${r.imported.focusSessions ? `、${r.imported.focusSessions} 条专注记录` : ""}${r.imported.timeBlocks ? `、${r.imported.timeBlocks} 个时间块` : ""}`,
+        `${mode === "merge" ? "已合并" : "已导入"} ${r.imported.projects} 个项目、${r.imported.tasks} 个任务、${r.imported.instances} 条记录${r.imported.inbox ? `、${r.imported.inbox} 条速记` : ""}${r.imported.goals ? `、${r.imported.goals} 个目标` : ""}${r.imported.focusSessions ? `、${r.imported.focusSessions} 条专注记录` : ""}${r.imported.timeBlocks ? `、${r.imported.timeBlocks} 个时间块` : ""}${r.imported.savedViews ? `、${r.imported.savedViews} 个保存视图` : ""}`,
       );
       await reload();
       onClose();

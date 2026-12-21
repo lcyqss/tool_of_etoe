@@ -114,6 +114,7 @@ export interface RestoredTaskFields {
   checklist: string;
   kind: "once" | "recurring";
   startDate: string;
+  dueDate: string | null;
   dueTime: string | null;
   remindAt: string | null;
   rrule: string | null;
@@ -158,6 +159,14 @@ export function restoreTaskFieldsFromRevision(task: TaskRow, revision: TaskRevis
     if (!owned) projectId = null;
   }
   const rawOffsets = snap.remindOffsets.length ? snap.remindOffsets : fallback.remindOffsets;
+  const startDate = tryOr(() => dateStr(snap.startDate, "startDate"), fallback.startDate);
+  let dueDate: string | null =
+    snap.dueDate === null
+      ? null
+      : tryOr(() => dateStr(snap.dueDate, "dueDate"), fallback.dueDate);
+  if (dueDate && dueDate < startDate) {
+    dueDate = fallback.dueDate && fallback.dueDate >= startDate ? fallback.dueDate : null;
+  }
   return {
     title: tryOr(() => str(snap.title, "title", 1, 80), fallback.title),
     projectId,
@@ -166,7 +175,8 @@ export function restoreTaskFieldsFromRevision(task: TaskRow, revision: TaskRevis
     tags: JSON.stringify(tryOr(() => tagsField(snap.tags, "tags"), fallback.tags)),
     checklist: JSON.stringify(tryOr(() => checklistField(snap.checklist, "checklist"), fallback.checklist)),
     kind,
-    startDate: tryOr(() => dateStr(snap.startDate, "startDate"), fallback.startDate),
+    startDate,
+    dueDate,
     dueTime: snap.dueTime === null ? null : tryOr(() => timeStr(snap.dueTime, "dueTime"), fallback.dueTime),
     remindAt: snap.remindAt === null ? null : tryOr(() => timeStr(snap.remindAt, "remindAt"), fallback.remindAt),
     rrule: rruleJson,

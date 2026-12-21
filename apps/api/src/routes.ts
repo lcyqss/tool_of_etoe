@@ -51,7 +51,7 @@ import {
   revokeAll,
   startSession,
 } from "./session.ts";
-import { ApiError, bad, icsEscape, str, intIn, dateStr, timeStr, isPlainObject, boolField, validTimezone, tagsField, checklistField, offsetsField, estimateMinutesField, positiveIntArrayField, DEFAULT_SETTINGS, normalizeSettingsPatch, getSettings, putSettings, projectOut, goalOut, blockOut, focusSessionOut, deviceOut, snoozeMinutesFor, repeatLabel, taskOut, instanceOut, instanceById, type JoinedInstance } from "./domain.ts";
+import { ApiError, bad, icsEscape, str, intIn, dateStr, timeStr, isPlainObject, boolField, validTimezone, tagsField, checklistField, offsetsField, estimateMinutesField, optionalDateField, positiveIntArrayField, DEFAULT_SETTINGS, normalizeSettingsPatch, normalizeSavedViewFilters, DEFAULT_SAVED_VIEW_FILTERS, savedViewOut, getSettings, putSettings, projectOut, goalOut, blockOut, focusSessionOut, deviceOut, snoozeMinutesFor, repeatLabel, taskOut, instanceOut, instanceById, type JoinedInstance } from "./domain.ts";
 
 export async function registerRoutes(app: FastifyInstance) {
   app.setErrorHandler((err, req, reply) => {
@@ -518,6 +518,9 @@ export async function registerRoutes(app: FastifyInstance) {
         "SELECT * FROM goal WHERE user_id = ? AND deleted_at IS NULL ORDER BY (status = 'done'), sort, id",
       )
       .all(user.id) as unknown as Record<string, unknown>[];
+    const savedViews = db
+      .prepare("SELECT * FROM saved_view WHERE user_id = ? ORDER BY id")
+      .all(user.id) as unknown as Record<string, unknown>[];
 
     const trashTotal =
       (db.prepare("SELECT COUNT(*) AS n FROM task WHERE user_id = ? AND status = 'archived'").get(user.id) as { n: number }).n +
@@ -545,6 +548,7 @@ export async function registerRoutes(app: FastifyInstance) {
       devices: devices.map(deviceOut),
       inbox: inbox.map(inboxItemOut),
       goals: goals.map(goalOut),
+      savedViews: savedViews.map(savedViewOut),
       trashCount: trashTotal,
     };
   });
@@ -1318,6 +1322,111 @@ export async function registerRoutes(app: FastifyInstance) {
     return { ok: true };
   });
 
+  // ---------- 保存的筛选视图 ----------
+  function savedViewRow(userId: number, id: number): Record<string, unknown> | undefined {
+    return db.prepare("SELECT * FROM saved_view WHERE id = ? AND user_id = ?").get(id, userId) as unknown as
+      | Record<string, unknown>
+      | undefined;
+  }
+
+  function assertSavedViewNameFree(userId: number, name: string, exceptId?: number): void {
+    const existing = db
+      .prepare("SELECT id FROM saved_view WHERE user_id = ? AND name = ? COLLATE NOCASE")
+      .get(userId, name) as { id: number } | undefined;
+    if (existing && existing.id !== exceptId) {
+      throw new ApiError(409, "NAME_CONFLICT", "已有同名视图", "name");
+    }
+  }
+
+  function savedViewIcon(v: unknown): string | null {
+    if (v === undefined || v === null || v === "") return null;
+    if (typeof v !== "string") throw bad("图标格式不对", "icon");
+    const icon = v.trim();
+    if (icon.length > 8) throw bad("图标最多 8 个字符", "icon");
+    return icon || null;
+  }
+
+  app.get("/api/v1/saved-views", async (req) => {
+    const user = requireUser(req);
+    const rows = db
+      .prepare("SELECT * FROM saved_view WHERE user_id = ? ORDER BY id")
+      .all(user.id) as unknown as Record<string, unknown>[];
+    return { items: rows.map(savedViewOut) };
+  });
+
+  app.post("/api/v1/saved-views", async (req, reply) => {
+    const user = requireUser(req);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const name = str(body.name, "name", 1, 30);
+    const icon = savedViewIcon(body.icon);
+    const filters = normalizeSavedViewFilters(body.filters ?? {});
+    const count = (
+      db.prepare("SELECT COUNT(*) AS n FROM saved_view WHERE user_id = ?").get(user.id) as { n: number }
+    ).n;
+    if (count >= 30) throw new ApiError(400, "VIEW_LIMIT", "最多保存 30 个视图，请先删除不用的");
+    assertSavedViewNameFree(user.id, name);
+    const ts = nowIso();
+    const info = db
+      .prepare(
+        "INSERT INTO saved_view(user_id, name, icon, filters, created_at, updated_at) VALUES(?,?,?,?,?,?)",
+      )
+      .run(user.id, name, icon, JSON.stringify(filters), ts, ts);
+    bumpPlan(user.id);
+    return reply.status(201).send(savedViewOut(savedViewRow(user.id, Number(info.lastInsertRowid))!));
+  });
+
+  app.patch("/api/v1/saved-views/:id", async (req) => {
+    const user = requireUser(req);
+    const id = Number((req.params as { id: string }).id);
+    const existingRow = savedViewRow(user.id, id);
+    if (!existingRow) throw new ApiError(404, "NOT_FOUND", "视图不存在");
+    const existing = savedViewOut(existingRow);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const sets: string[] = [];
+    const vals: unknown[] = [];
+    if (body.name !== undefined) {
+      const name = str(body.name, "name", 1, 30);
+      assertSavedViewNameFree(user.id, name, id);
+      sets.push("name = ?");
+      vals.push(name);
+    }
+    if (body.icon !== undefined) {
+      sets.push("icon = ?");
+      vals.push(savedViewIcon(body.icon));
+    }
+    if (body.filters !== undefined) {
+      const filters = normalizeSavedViewFilters(body.filters, existing.filters);
+      sets.push("filters = ?");
+      vals.push(JSON.stringify(filters));
+    }
+    if (sets.length === 0) return existing;
+    sets.push("updated_at = ?");
+    vals.push(nowIso(), id, user.id);
+    db.prepare(`UPDATE saved_view SET ${sets.join(", ")} WHERE id = ? AND user_id = ?`).run(
+      ...(vals as never[]),
+    );
+    bumpPlan(user.id);
+    return savedViewOut(savedViewRow(user.id, id)!);
+  });
+
+  app.delete("/api/v1/saved-views/:id", async (req) => {
+    const user = requireUser(req);
+    const id = Number((req.params as { id: string }).id);
+    const info = db.prepare("DELETE FROM saved_view WHERE id = ? AND user_id = ?").run(id, user.id);
+    if (Number(info.changes) === 0) throw new ApiError(404, "NOT_FOUND", "视图不存在");
+    // 清理移动端底部标签里对已删除视图的引用，避免占位导致无法再选新标签
+    const settings = getSettings(user.id);
+    const key = `view:${id}`;
+    if (Array.isArray(settings.mobileTabs) && settings.mobileTabs.includes(key)) {
+      const remaining = settings.mobileTabs.filter((x) => x !== key);
+      putSettings(user.id, {
+        mobileTabs: remaining.length ? remaining : ["today", "calendar", "inbox", "history"],
+      });
+    }
+    bumpPlan(user.id);
+    return { ok: true };
+  });
+
   // ---------- 任务 ----------
   app.get("/api/v1/tasks", async (req) => {
     const user = requireUser(req);
@@ -1363,6 +1472,8 @@ export async function registerRoutes(app: FastifyInstance) {
     }
     const kind: "once" | "recurring" = body.kind === "recurring" ? "recurring" : "once";
     const startDate = body.startDate ? dateStr(body.startDate, "startDate") : localDate(user.timezone);
+    const dueDate = optionalDateField(body.dueDate, "dueDate");
+    if (dueDate && dueDate < startDate) throw bad("截止日期不能早于计划日期", "dueDate");
     const dueTime = body.dueTime === null || body.dueTime === undefined ? null : timeStr(body.dueTime, "dueTime");
     const remindAt = body.remindAt ? timeStr(body.remindAt, "remindAt") : null;
     const rrule = body.rrule ?? null;
@@ -1383,9 +1494,9 @@ export async function registerRoutes(app: FastifyInstance) {
     const info = db
       .prepare(
         `INSERT INTO task(user_id, project_id, title, notes, priority, tags, checklist, kind, start_date,
-                          due_time, remind_at, rrule, remind_offsets, remind_max, estimate_minutes, status, version,
-                          effective_from, sort, created_at, updated_at)
-         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'active', 1, ?, 0, ?, ?)`,
+                          due_date, due_time, remind_at, rrule, remind_offsets, remind_max, estimate_minutes,
+                          status, version, effective_from, sort, created_at, updated_at)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'active', 1, ?, 0, ?, ?)`,
       )
       .run(
         user.id,
@@ -1397,6 +1508,7 @@ export async function registerRoutes(app: FastifyInstance) {
         JSON.stringify(checklist),
         kind,
         startDate,
+        dueDate,
         dueTime,
         remindAt,
         kind === "recurring" ? JSON.stringify(rrule) : null,
@@ -1416,6 +1528,7 @@ export async function registerRoutes(app: FastifyInstance) {
       projectId: created.project_id,
       kind: created.kind,
       startDate: created.start_date,
+      dueDate: created.due_date,
       dueTime: created.due_time,
     });
     return reply.status(201).send({ ...taskOut(created), generated });
@@ -1469,7 +1582,19 @@ export async function registerRoutes(app: FastifyInstance) {
     if (body.estimateMinutes !== undefined) set("estimate_minutes", estimateMinutesField(body.estimateMinutes));
     if (body.dueTime !== undefined) set("due_time", body.dueTime === null ? null : timeStr(body.dueTime, "dueTime"));
     if (body.remindAt !== undefined) set("remind_at", body.remindAt === null ? null : timeStr(body.remindAt, "remindAt"));
-    if (body.startDate !== undefined) set("start_date", dateStr(body.startDate, "startDate"));
+    let nextStartDate = row.start_date;
+    if (body.startDate !== undefined) {
+      nextStartDate = dateStr(body.startDate, "startDate");
+      set("start_date", nextStartDate);
+    }
+    let nextDueDate = row.due_date ?? null;
+    if (body.dueDate !== undefined) {
+      nextDueDate = optionalDateField(body.dueDate, "dueDate");
+      set("due_date", nextDueDate);
+    }
+    if (nextDueDate && nextDueDate < nextStartDate) {
+      throw bad("截止日期不能早于计划日期", "dueDate");
+    }
 
     // kind 与 rrule 必须保持一致：循环任务必须有合法 rrule，一次性任务清空 rrule
     if (body.kind !== undefined && body.kind !== "once" && body.kind !== "recurring") {
@@ -1553,7 +1678,7 @@ export async function registerRoutes(app: FastifyInstance) {
     db.prepare(
       `UPDATE task
           SET title = ?, project_id = ?, notes = ?, priority = ?, tags = ?, checklist = ?, kind = ?,
-              start_date = ?, due_time = ?, remind_at = ?, rrule = ?, remind_offsets = ?, remind_max = ?,
+              start_date = ?, due_date = ?, due_time = ?, remind_at = ?, rrule = ?, remind_offsets = ?, remind_max = ?,
               estimate_minutes = ?, effective_from = ?, version = ?, updated_at = ?
         WHERE id = ? AND user_id = ?`,
     ).run(
@@ -1565,6 +1690,7 @@ export async function registerRoutes(app: FastifyInstance) {
       fields.checklist,
       fields.kind,
       fields.startDate,
+      fields.dueDate,
       fields.dueTime,
       fields.remindAt,
       fields.rrule,
@@ -3249,9 +3375,12 @@ export async function registerRoutes(app: FastifyInstance) {
     const blockRows = db
       .prepare("SELECT * FROM time_block WHERE user_id = ? AND deleted_at IS NULL ORDER BY date, start_time, id")
       .all(user.id) as unknown as Record<string, unknown>[];
+    const savedViews = db
+      .prepare("SELECT * FROM saved_view WHERE user_id = ? ORDER BY id")
+      .all(user.id) as unknown as Record<string, unknown>[];
     reply.header("Content-Disposition", 'attachment; filename="etoe-export.json"');
     return {
-      schemaVersion: 2,
+      schemaVersion: 3,
       exportedAt: nowIso(),
       user: { username: user.username, timezone: user.timezone },
       projects,
@@ -3261,6 +3390,7 @@ export async function registerRoutes(app: FastifyInstance) {
       goals: goals.map(goalOut),
       focusSessions: focusRows.map(focusSessionOut),
       timeBlocks: blockRows.map(blockOut),
+      savedViews: savedViews.map(savedViewOut),
       settings: getSettings(user.id),
       serverTime: localTime(user.timezone),
     };
@@ -3290,6 +3420,7 @@ export async function registerRoutes(app: FastifyInstance) {
     const rawGoals = Array.isArray(data.goals) ? data.goals : [];
     const rawFocus = Array.isArray(data.focusSessions) ? data.focusSessions : [];
     const rawBlocks = Array.isArray(data.timeBlocks) ? data.timeBlocks : [];
+    const rawSavedViews = Array.isArray(data.savedViews) ? data.savedViews : [];
     if (
       rawProjects.length > 500 ||
       rawTasks.length > 5000 ||
@@ -3297,7 +3428,8 @@ export async function registerRoutes(app: FastifyInstance) {
       rawInbox.length > 5000 ||
       rawGoals.length > 1000 ||
       rawFocus.length > 50000 ||
-      rawBlocks.length > 20000
+      rawBlocks.length > 20000 ||
+      rawSavedViews.length > 100
     ) {
       throw bad("导入数据量过大", "data");
     }
@@ -3306,12 +3438,22 @@ export async function registerRoutes(app: FastifyInstance) {
     const num = (v: unknown, fallback: number) => (typeof v === "number" && Number.isFinite(v) ? Math.trunc(v) : fallback);
     const isoOrNull = (v: unknown) => (typeof v === "string" && v && !Number.isNaN(Date.parse(v)) ? new Date(v).toISOString() : null);
 
-    const counts = { projects: 0, tasks: 0, instances: 0, inbox: 0, goals: 0, focusSessions: 0, timeBlocks: 0 };
+    const counts = {
+      projects: 0,
+      tasks: 0,
+      instances: 0,
+      inbox: 0,
+      goals: 0,
+      focusSessions: 0,
+      timeBlocks: 0,
+      savedViews: 0,
+    };
     const merge = mode === "merge";
     let importedTz: string | null = null;
     db.exec("BEGIN");
     try {
       if (!merge) {
+        db.prepare("DELETE FROM saved_view WHERE user_id = ?").run(user.id);
         db.prepare("DELETE FROM time_block WHERE user_id = ?").run(user.id);
         db.prepare("DELETE FROM focus_session WHERE user_id = ?").run(user.id);
         db.prepare("DELETE FROM goal WHERE user_id = ?").run(user.id);
@@ -3363,9 +3505,9 @@ export async function registerRoutes(app: FastifyInstance) {
       const taskMap = new Map<number, number>();
       const insertTask = db.prepare(
         `INSERT INTO task(user_id, project_id, title, notes, priority, tags, checklist, kind, start_date,
-                          due_time, remind_at, rrule, remind_offsets, remind_max, estimate_minutes, status, version,
-                          effective_from, sort, created_at, updated_at, deleted_at)
-         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+                          due_date, due_time, remind_at, rrule, remind_offsets, remind_max, estimate_minutes,
+                          status, version, effective_from, sort, created_at, updated_at, deleted_at)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       );
       const taskStatuses = new Set(["active", "paused", "archived"]);
       for (const raw of rawTasks) {
@@ -3378,6 +3520,12 @@ export async function registerRoutes(app: FastifyInstance) {
           if (err) throw bad(err, "tasks.rrule");
         }
         const startDate = dateStr(raw.startDate ?? raw.start_date, "tasks.startDate");
+        const rawDueDate = raw.dueDate ?? raw.due_date;
+        const dueDate =
+          rawDueDate === null || rawDueDate === undefined || rawDueDate === ""
+            ? null
+            : dateStr(rawDueDate, "tasks.dueDate");
+        if (dueDate && dueDate < startDate) throw bad("截止日期不能早于计划日期", "tasks.dueDate");
         const dueTime =
           raw.dueTime === null || raw.dueTime === undefined ? null : timeStr(raw.dueTime, "tasks.dueTime");
         const remindAt =
@@ -3401,6 +3549,7 @@ export async function registerRoutes(app: FastifyInstance) {
           JSON.stringify(checklist),
           kind,
           startDate,
+          dueDate,
           dueTime,
           remindAt,
           kind === "recurring" ? JSON.stringify(rrule) : null,
@@ -3598,6 +3747,32 @@ export async function registerRoutes(app: FastifyInstance) {
         counts.timeBlocks++;
       }
 
+      const existingViewNames = new Set<string>();
+      if (merge) {
+        const rows = db
+          .prepare("SELECT name FROM saved_view WHERE user_id = ?")
+          .all(user.id) as unknown as { name: string }[];
+        for (const r of rows) existingViewNames.add(r.name.toLowerCase());
+      }
+      const insertSavedView = db.prepare(
+        "INSERT INTO saved_view(user_id, name, icon, filters, created_at, updated_at) VALUES(?,?,?,?,?,?)",
+      );
+      for (const raw of rawSavedViews) {
+        if (!isPlainObject(raw)) throw bad("视图数据格式不对", "savedViews");
+        const name = str(raw.name, "savedViews.name", 1, 30);
+        if (merge && existingViewNames.has(name.toLowerCase())) continue;
+        const icon =
+          raw.icon === null || raw.icon === undefined || raw.icon === ""
+            ? null
+            : String(raw.icon).trim().slice(0, 8) || null;
+        const filters = normalizeSavedViewFilters(raw.filters ?? {}, DEFAULT_SAVED_VIEW_FILTERS);
+        const createdAt = ts(raw.createdAt ?? raw.created_at, now);
+        const updatedAt = ts(raw.updatedAt ?? raw.updated_at, createdAt);
+        insertSavedView.run(user.id, name, icon, JSON.stringify(filters), createdAt, updatedAt);
+        existingViewNames.add(name.toLowerCase());
+        counts.savedViews++;
+      }
+
       if (!merge && data.settings !== undefined && isPlainObject(data.settings)) {
         const normalized = normalizeSettingsPatch(data.settings, DEFAULT_SETTINGS);
         db.prepare("DELETE FROM setting WHERE user_id = ?").run(user.id);
@@ -3735,6 +3910,7 @@ export async function registerRoutes(app: FastifyInstance) {
         db.prepare("DELETE FROM task_instance WHERE user_id = ?").run(user.id);
         db.prepare("DELETE FROM task WHERE user_id = ?").run(user.id);
         db.prepare("DELETE FROM project WHERE user_id = ?").run(user.id);
+        db.prepare("DELETE FROM saved_view WHERE user_id = ?").run(user.id);
       }
       db.exec("COMMIT");
     } catch (err) {
@@ -3859,6 +4035,7 @@ export async function registerRoutes(app: FastifyInstance) {
     db.exec("BEGIN");
     try {
       db.prepare("DELETE FROM setting WHERE user_id = ?").run(id);
+      db.prepare("DELETE FROM saved_view WHERE user_id = ?").run(id);
       db.prepare("DELETE FROM calendar_subscription WHERE user_id = ?").run(id);
       db.prepare("DELETE FROM webhook_endpoint WHERE user_id = ?").run(id);
       db.prepare("DELETE FROM api_token WHERE user_id = ?").run(id);

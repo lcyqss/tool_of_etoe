@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { Task } from "../types";
 import { api, taskFromApi, type ApiTask } from "../lib/api";
 import { dateLabel } from "../lib/date";
+import { useStore } from "../store";
 import { Search } from "./Icons";
 
 export type PaletteNavKind = "today" | "calendar" | "inbox" | "goals" | "history" | "trash" | "settings";
@@ -44,13 +45,16 @@ export function CommandPalette({
   onNewTask,
   onOpenTask,
   onNavigate,
+  onOpenSavedView,
 }: {
   onClose: () => void;
   onQuickAdd: () => void;
   onNewTask: () => void;
   onOpenTask: (t: Task) => void;
   onNavigate: (kind: PaletteNavKind) => void;
+  onOpenSavedView: (id: number) => void;
 }) {
+  const { state } = useStore();
   const [q, setQ] = useState("");
   const [tasks, setTasks] = useState<SearchTask[]>([]);
   const [instances, setInstances] = useState<SearchInstance[]>([]);
@@ -111,6 +115,15 @@ export function CommandPalette({
       for (const n of NAV_ITEMS) {
         list.push({ key: `nav-${n.kind}`, group: "跳转", title: n.label, sub: "打开视图", run: () => onNavigate(n.kind) });
       }
+      for (const v of state.savedViews) {
+        list.push({
+          key: `saved-${v.id}`,
+          group: "保存的视图",
+          title: `${v.icon ? `${v.icon} ` : ""}${v.name}`,
+          sub: "打开保存的筛选视图",
+          run: () => onOpenSavedView(v.id),
+        });
+      }
       return list;
     }
     for (const t of tasks) {
@@ -151,8 +164,19 @@ export function CommandPalette({
         list.push({ key: `nav-${n.kind}`, group: "跳转", title: n.label, sub: "打开视图", run: () => onNavigate(n.kind) });
       }
     }
+    for (const v of state.savedViews) {
+      if (v.name.toLowerCase().includes(text)) {
+        list.push({
+          key: `saved-${v.id}`,
+          group: "保存的视图",
+          title: `${v.icon ? `${v.icon} ` : ""}${v.name}`,
+          sub: "打开保存的筛选视图",
+          run: () => onOpenSavedView(v.id),
+        });
+      }
+    }
     return list;
-  }, [q, tasks, instances, onClose, onNavigate, onNewTask, onOpenTask, onQuickAdd]);
+  }, [q, tasks, instances, state.savedViews, onClose, onNavigate, onNewTask, onOpenTask, onQuickAdd, onOpenSavedView]);
 
   useEffect(() => {
     setSel(0);

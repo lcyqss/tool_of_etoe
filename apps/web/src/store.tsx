@@ -8,7 +8,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import type { AppState, GoalInput, Instance, Row, Settings, Task } from "./types";
+import type { AppState, GoalInput, Instance, Row, SavedView, SavedViewFilters, Settings, Task } from "./types";
 import { addDays, deviceTimezone, todayKey, todayKeyInZone } from "./lib/date";
 import { toRows } from "./lib/recurrence";
 import {
@@ -42,6 +42,7 @@ const EMPTY_STATE: AppState = {
   instances: [],
   inbox: [],
   goals: [],
+  savedViews: [],
   settings: {
     quietHours: { enabled: true, from: "23:00", to: "07:30" },
     digestMorning: { enabled: true, time: "07:30" },
@@ -52,6 +53,7 @@ const EMPTY_STATE: AppState = {
     overduePromptDays: 7,
     overdueNudge: { enabled: true, offsets: [30, 90] },
     reminderRouting: "all",
+    mobileTabs: ["today", "calendar", "inbox", "history"],
   },
   devices: [],
   planVersion: 0,
@@ -124,6 +126,13 @@ interface StoreValue {
   addGoal: (input: GoalInput) => Promise<void>;
   updateGoal: (id: number, patch: Partial<GoalInput> & { status?: "active" | "done" }) => Promise<void>;
   removeGoal: (id: number) => Promise<void>;
+  /** 保存的筛选视图 */
+  createSavedView: (payload: { name: string; icon?: string | null; filters: Partial<SavedViewFilters> }) => Promise<SavedView>;
+  updateSavedView: (
+    id: number,
+    patch: { name?: string; icon?: string | null; filters?: Partial<SavedViewFilters> },
+  ) => Promise<SavedView>;
+  removeSavedView: (id: number) => Promise<void>;
 }
 
 const Ctx = createContext<StoreValue | null>(null);
@@ -153,11 +162,16 @@ function loadSnapshot(): Snapshot | null {
     if (!o || !o.state || !Array.isArray(o.state.tasks) || !Array.isArray(o.state.instances) || !o.me) return null;
     if (!Array.isArray(o.state.inbox)) o.state.inbox = [];
     if (!Array.isArray(o.state.goals)) o.state.goals = [];
+    if (!Array.isArray(o.state.savedViews)) o.state.savedViews = [];
+    o.state.tasks = o.state.tasks.map((t) => ({ ...t, dueDate: t.dueDate ?? null }));
     if (Array.isArray(o.state.devices)) {
       o.state.devices = o.state.devices.map((d) => ({ ...d, isPrimary: !!d.isPrimary }));
     }
     if (typeof o.state.trashCount !== "number") o.state.trashCount = 0;
     if (o.state.settings && !o.state.settings.reminderRouting) o.state.settings.reminderRouting = "all";
+    if (o.state.settings && !Array.isArray(o.state.settings.mobileTabs)) {
+      o.state.settings.mobileTabs = ["today", "calendar", "inbox", "history"];
+    }
     if (typeof o.me.timezone !== "string" || !o.me.timezone) o.me.timezone = "Asia/Shanghai";
     return o;
   } catch {
@@ -496,7 +510,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         convertedAt: item.convertedAt ?? null,
       })),
       goals: boot.goals ?? [],
-      settings: me.settings,
+      savedViews: boot.savedViews ?? [],
+      settings: {
+        ...me.settings,
+        mobileTabs: Array.isArray(me.settings.mobileTabs)
+          ? me.settings.mobileTabs
+          : ["today", "calendar", "inbox", "history"],
+      },
       devices: (devices ?? []).map((d) => ({
         id: String(d.id),
         name: d.name,
@@ -1548,6 +1568,53 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [loadAll, notify],
   );
 
+  const createSavedView = useCallback(
+    async (payload: { name: string; icon?: string | null; filters: Partial<SavedViewFilters> }) => {
+      try {
+        const created = await api.createSavedView(payload);
+        await loadAll();
+        notify("已保存视图");
+        return created;
+      } catch (err) {
+        notify(err instanceof Error ? err.message : "保存视图失败");
+        throw err;
+      }
+    },
+    [loadAll, notify],
+  );
+
+  const updateSavedView = useCallback(
+    async (
+      id: number,
+      patch: { name?: string; icon?: string | null; filters?: Partial<SavedViewFilters> },
+    ) => {
+      try {
+        const updated = await api.updateSavedView(id, patch);
+        await loadAll();
+        notify("已更新视图");
+        return updated;
+      } catch (err) {
+        notify(err instanceof Error ? err.message : "更新视图失败");
+        throw err;
+      }
+    },
+    [loadAll, notify],
+  );
+
+  const removeSavedView = useCallback(
+    async (id: number) => {
+      try {
+        await api.deleteSavedView(id);
+        await loadAll();
+        notify("已删除视图");
+      } catch (err) {
+        notify(err instanceof Error ? err.message : "删除视图失败");
+        throw err;
+      }
+    },
+    [loadAll, notify],
+  );
+
   const rows = useMemo(() => toRows(state.instances, state.tasks, state.projects), [state]);
 
   const value: StoreValue = {
@@ -1595,6 +1662,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     addGoal,
     updateGoal,
     removeGoal,
+    createSavedView,
+    updateSavedView,
+    removeSavedView,
   };
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
@@ -1619,6 +1689,7 @@ export function emptyTask(allDayRemindAt = "09:00"): Task {
     checklist: [],
     repeat: { kind: "once" },
     startDate: today,
+    dueDate: null,
     dueTime: null,
     remindAt: allDayRemindAt || "09:00",
     remindOffsets: [0],

@@ -4,6 +4,7 @@ import { useStore } from "../store";
 import { isOverdue, repeatLabel } from "../lib/recurrence";
 import { clockOf, dateLabel, diffDays, minutesLabel, nowMinutes, relativeDay, toMinutes } from "../lib/date";
 import { durationLabel } from "../lib/duration";
+import { dueDateBadge } from "../lib/deadline";
 import { Bell, Check, Dots } from "./Icons";
 
 function overdueText(row: Row, today: string): string {
@@ -56,6 +57,7 @@ export function TaskRow({
     setConfirmDelete(false);
   };
   const overdue = isOverdue(row);
+  const deadline = dueDateBadge(task.dueDate, today, !done && !skipped);
   const checklistDone = task.checklist.filter((c) => c.done).length;
   const remindersLeft = Math.max(0, task.remindMax - inst.remindCount);
   // 没有设置具体时间的任务，也用实例的真实时刻（全天任务 = 提醒时刻），
@@ -104,6 +106,7 @@ export function TaskRow({
             <span className={overdue ? "warn" : ""}>{relativeDay(inst.dueDate, today)}</span>
           )}
           {clock && <span className={overdue ? "warn" : "num"}>{clock}</span>}
+          {deadline && <span className={`due-tag ${deadline.tone}`}>{deadline.text}</span>}
           {task.estimateMinutes ? <span className="tag">预计 {durationLabel(task.estimateMinutes)}</span> : null}
           {inst.isOverridden && (inst.movedFrom?.length ?? 0) > 0 && !done && (
             <span className="tag">顺延自 {dateLabel(inst.movedFrom![0])}</span>

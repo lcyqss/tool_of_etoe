@@ -290,6 +290,26 @@ function initTaskEstimateAndBlockLink(): void {
   }
 }
 
+function initTaskDueDateAndSavedViews(): void {
+  const taskCols = db.prepare("PRAGMA table_info(task)").all() as unknown as { name: string }[];
+  if (!taskCols.some((c) => c.name === "due_date")) {
+    db.exec("ALTER TABLE task ADD COLUMN due_date TEXT");
+  }
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS saved_view (
+      id         INTEGER PRIMARY KEY,
+      user_id    INTEGER NOT NULL REFERENCES user(id),
+      name       TEXT NOT NULL,
+      icon       TEXT,
+      filters    TEXT NOT NULL DEFAULT '{}',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS ix_saved_view_user ON saved_view(user_id, id);
+    CREATE UNIQUE INDEX IF NOT EXISTS ux_saved_view_name ON saved_view(user_id, name COLLATE NOCASE);
+  `);
+}
+
 function initWebhookHeaders(): void {
   const cols = db.prepare("PRAGMA table_info(webhook_endpoint)").all() as unknown as { name: string }[];
   if (!cols.some((c) => c.name === "headers")) {
@@ -386,6 +406,7 @@ function runMigrations(): void {
     { version: 14, name: "caldav-sync", up: initCalDav },
     { version: 15, name: "webhook-custom-headers", up: initWebhookHeaders },
     { version: 16, name: "task-estimate-block-task-link", up: initTaskEstimateAndBlockLink },
+    { version: 17, name: "task-due-date-saved-views", up: initTaskDueDateAndSavedViews },
   ];
   for (const m of migrations) {
     if (applied.has(m.version)) continue;
@@ -433,6 +454,7 @@ export interface TaskRow {
   checklist: string;
   kind: "once" | "recurring";
   start_date: string;
+  due_date: string | null;
   due_time: string | null;
   remind_at: string | null;
   rrule: string | null;

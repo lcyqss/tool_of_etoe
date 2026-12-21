@@ -59,6 +59,7 @@ export function QuickAdd({ onClose, initial = "" }: { onClose: () => void; initi
       checklist: [],
       repeat: parsed.repeat ?? { kind: "once" },
       startDate: parsed.date ?? today,
+      dueDate: null,
       dueTime: parsed.time,
       remindAt: state.settings.allDayRemindAt || "09:00",
       remindOffsets: parsed.remindOffsets ?? [0],

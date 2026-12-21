@@ -3,7 +3,14 @@ import { addDays, diffDays, isoWeekday, weekdayLabel } from "./date";
 import { parseQuickAdd } from "./quickparse";
 import { nextOccurrence, occursOn, remindLabel, repeatLabel } from "./recurrence";
 import { syncLocalInstances } from "./offlineTask";
-import type { Task } from "../types";
+import { dueDateBadge } from "./deadline";
+import {
+  DEFAULT_SAVED_VIEW_FILTERS,
+  filterTasksForSavedView,
+  normalizeSavedViewFilters,
+  savedViewSummary,
+} from "./savedView";
+import type { Project, Task } from "../types";
 
 const TODAY = "2026-12-20"; // 周日
 
@@ -95,6 +102,7 @@ describe("循环规则与文案", () => {
     checklist: [],
     repeat: { kind: "daily", interval: 1 },
     startDate: "2026-12-01",
+    dueDate: null,
     dueTime: null,
     remindAt: "09:00",
     remindOffsets: [0],
@@ -142,6 +150,7 @@ describe("离线任务本地实例合成", () => {
     checklist: [],
     repeat: { kind: "once" },
     startDate: TODAY,
+    dueDate: null,
     dueTime: "09:00",
     remindAt: "09:00",
     remindOffsets: [0],
@@ -196,5 +205,135 @@ describe("离线任务本地实例合成", () => {
     expect(
       afterMove.some((i) => i.dueDate === addDays(TODAY, 3) && i.isOverridden && i.status === "pending"),
     ).toBe(true);
+  });
+});
+
+describe("保存的筛选视图与截止日期", () => {
+  const projects: Project[] = [
+    { id: 1, name: "工作", color: "#336699" },
+    { id: 2, name: "学习", color: "#996633" },
+  ];
+  const mk = (patch: Partial<Task> & { id: number; title: string }): Task => ({
+    projectId: null,
+    notes: "",
+    priority: 1,
+    tags: [],
+    checklist: [],
+    repeat: { kind: "once" },
+    startDate: TODAY,
+    dueDate: null,
+    dueTime: null,
+    remindAt: "09:00",
+    remindOffsets: [0],
+    remindMax: 3,
+    estimateMinutes: null,
+    status: "active",
+    version: 1,
+    effectiveFrom: TODAY,
+    createdAt: "2026-12-20T00:00:00.000Z",
+    ...patch,
+  });
+  const tasks: Task[] = [
+    mk({ id: 1, title: "写周报", projectId: 1, priority: 2, tags: ["汇报"], dueDate: "2026-12-20" }),
+    mk({ id: 2, title: "复习英语", projectId: 2, priority: 1, tags: ["学习"], dueDate: "2026-12-22" }),
+    mk({ id: 3, title: "交房租", priority: 1, dueDate: "2026-12-19" }),
+    mk({ id: 4, title: "整理桌面", status: "paused" }),
+  ];
+
+  it("筛选：状态 / 项目 / 标签 / 优先级 / 截止日期 / 关键词 / 排序", () => {
+    const ctx = { today: TODAY, projects };
+    const overdue = filterTasksForSavedView(
+      tasks,
+      { ...DEFAULT_SAVED_VIEW_FILTERS, due: "overdue" },
+      ctx,
+    );
+    expect(overdue.map((t) => t.id)).toEqual([3]);
+    const dueWeek = filterTasksForSavedView(
+      tasks,
+      { ...DEFAULT_SAVED_VIEW_FILTERS, due: "week" },
+      ctx,
+    );
+    expect(dueWeek.map((t) => t.id).sort()).toEqual([1, 2]);
+    const todayDue = filterTasksForSavedView(
+      tasks,
+      { ...DEFAULT_SAVED_VIEW_FILTERS, due: "today" },
+      ctx,
+    );
+    expect(todayDue.map((t) => t.id)).toEqual([1]);
+    const noDue = filterTasksForSavedView(
+      tasks,
+      { ...DEFAULT_SAVED_VIEW_FILTERS, due: "none", status: "all" },
+      ctx,
+    );
+    expect(noDue.map((t) => t.id)).toEqual([4]);
+
+    const workHigh = filterTasksForSavedView(
+      tasks,
+      { ...DEFAULT_SAVED_VIEW_FILTERS, projectId: 1, minPriority: 2, tag: "#汇报" },
+      ctx,
+    );
+    expect(workHigh.map((t) => t.id)).toEqual([1]);
+    const keyword = filterTasksForSavedView(
+      tasks,
+      { ...DEFAULT_SAVED_VIEW_FILTERS, q: "学习" },
+      ctx,
+    );
+    expect(keyword.map((t) => t.id)).toEqual([2]);
+    const paused = filterTasksForSavedView(
+      tasks,
+      { ...DEFAULT_SAVED_VIEW_FILTERS, status: "paused" },
+      ctx,
+    );
+    expect(paused.map((t) => t.id)).toEqual([4]);
+    const inboxOnly = filterTasksForSavedView(
+      tasks,
+      { ...DEFAULT_SAVED_VIEW_FILTERS, projectId: "none", status: "all" },
+      ctx,
+    );
+    expect(inboxOnly.map((t) => t.id).sort()).toEqual([3, 4]);
+    const byDue = filterTasksForSavedView(
+      tasks,
+      { ...DEFAULT_SAVED_VIEW_FILTERS, sort: "due" },
+      ctx,
+    );
+    // 默认只含进行中任务；无截止日期永远排最后
+    expect(byDue.map((t) => t.id)).toEqual([3, 1, 2]);
+    const byDueAll = filterTasksForSavedView(
+      tasks,
+      { ...DEFAULT_SAVED_VIEW_FILTERS, sort: "due", status: "all" },
+      ctx,
+    );
+    expect(byDueAll.map((t) => t.id)).toEqual([3, 1, 2, 4]);
+    const byPriority = filterTasksForSavedView(
+      tasks,
+      { ...DEFAULT_SAVED_VIEW_FILTERS, sort: "priority", status: "all" },
+      ctx,
+    );
+    expect(byPriority[0].id).toBe(1);
+    expect(byPriority[byPriority.length - 1].id).toBe(4);
+  });
+
+  it("视图摘要与截止日期告警", () => {
+    const filters = normalizeSavedViewFilters({
+      q: "  周报 ",
+      projectId: 1,
+      tag: " #汇报 ",
+      minPriority: 2,
+      due: "today",
+    });
+    expect(filters.q).toBe("周报");
+    expect(filters.tag).toBe("汇报");
+    expect(savedViewSummary(filters, projects)).toEqual([
+      "关键词「周报」",
+      "项目：工作",
+      "#汇报",
+      "高优先级",
+      "今天截止",
+    ]);
+    expect(dueDateBadge("2026-12-19", TODAY)).toMatchObject({ text: "已过截止 1 天", tone: "warn" });
+    expect(dueDateBadge("2026-12-20", TODAY)).toMatchObject({ text: "今天截止", tone: "warn" });
+    expect(dueDateBadge("2026-12-21", TODAY)).toMatchObject({ text: "明天截止", tone: "soon" });
+    expect(dueDateBadge("2026-12-20", TODAY, false)?.tone).toBe("muted");
+    expect(dueDateBadge(null, TODAY)).toBeNull();
   });
 });
