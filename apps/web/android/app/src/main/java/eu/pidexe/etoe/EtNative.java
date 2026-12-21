@@ -141,6 +141,64 @@ public final class EtNative {
         }
     }
 
+    /** ISO 星期：周一=1 ... 周日=7 */
+    public static int isoWeekday(String key) {
+        try {
+            SimpleDateFormat f = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
+            f.setTimeZone(TimeZone.getTimeZone("UTC"));
+            Date d = f.parse(key);
+            Calendar cal = Calendar.getInstance(TimeZone.getTimeZone("UTC"));
+            cal.setTime(d == null ? new Date() : d);
+            int dow = cal.get(Calendar.DAY_OF_WEEK);
+            return dow == Calendar.SUNDAY ? 7 : dow - 1;
+        } catch (Exception e) {
+            return 1;
+        }
+    }
+
+    public static int daysInMonth(String ym) {
+        try {
+            int y = Integer.parseInt(ym.substring(0, 4));
+            int m = Integer.parseInt(ym.substring(5, 7));
+            Calendar cal = Calendar.getInstance(TimeZone.getTimeZone("UTC"));
+            cal.set(y, m, 0);
+            return cal.get(Calendar.DAY_OF_MONTH);
+        } catch (Exception e) {
+            return 30;
+        }
+    }
+
+    public static String monthStart(String ym) {
+        return ym + "-01";
+    }
+
+    public static String monthEnd(String ym) {
+        return String.format(Locale.US, "%s-%02d", ym, daysInMonth(ym));
+    }
+
+    public static String monthLabel(String ym) {
+        try {
+            int y = Integer.parseInt(ym.substring(0, 4));
+            int m = Integer.parseInt(ym.substring(5, 7));
+            return y + "年" + m + "月";
+        } catch (Exception e) {
+            return ym;
+        }
+    }
+
+    public static String shiftMonth(String ym, int delta) {
+        try {
+            int y = Integer.parseInt(ym.substring(0, 4));
+            int m = Integer.parseInt(ym.substring(5, 7)) - 1;
+            Calendar cal = Calendar.getInstance(TimeZone.getTimeZone("UTC"));
+            cal.set(y, m, 1);
+            cal.add(Calendar.MONTH, delta);
+            return String.format(Locale.US, "%04d-%02d", cal.get(Calendar.YEAR), cal.get(Calendar.MONTH) + 1);
+        } catch (Exception e) {
+            return ym;
+        }
+    }
+
     public static int diffDays(String from, String to) {
         try {
             SimpleDateFormat f = new SimpleDateFormat("yyyy-MM-dd", Locale.US);

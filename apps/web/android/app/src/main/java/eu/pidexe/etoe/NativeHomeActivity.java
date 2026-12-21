@@ -79,6 +79,10 @@ public class NativeHomeActivity extends AppCompatActivity {
     private boolean destroyed = false;
     private String inboxDraft = "";
     private long tempSeq = 0;
+    private boolean scheduleMonthMode = false;
+    private String monthKey = "";
+    private JSONObject monthData = new JSONObject();
+    private boolean monthLoading = false;
 
     private TextView titleView;
     private TextView subtitleView;
@@ -365,6 +369,14 @@ public class NativeHomeActivity extends AppCompatActivity {
         }
         today = EtNative.str(boot, "today", EtNative.todayKey(this));
         if (selectedDate.isEmpty()) selectedDate = today;
+        if (monthKey.isEmpty()) monthKey = today.substring(0, Math.min(7, today.length()));
+        String storedMonthKey = EtStore.monthKey(this);
+        if (monthKey.equals(storedMonthKey)) {
+            try {
+                String rawMonth = EtStore.monthData(this);
+                if (!rawMonth.isEmpty()) monthData = new JSONObject(rawMonth);
+            } catch (Exception ignored) {}
+        }
     }
 
     private void saveLocalCache() {
@@ -372,6 +384,9 @@ public class NativeHomeActivity extends AppCompatActivity {
             EtStore.saveBootstrap(this, boot.toString());
             JSONObject instances = boot.optJSONObject("instances");
             if (instances != null) EtStore.saveToday(this, instances.toString());
+            if (monthData.length() > 0 && !monthKey.isEmpty()) {
+                EtStore.saveMonth(this, monthKey, monthData.toString());
+            }
             EtWidgetProvider.refresh(this);
         } catch (Exception ignored) {}
     }
@@ -428,6 +443,9 @@ public class NativeHomeActivity extends AppCompatActivity {
     private void saveBlocks() {
         try {
             EtStore.saveBlocks(this, blocksRoot.toString());
+            if (monthData.length() > 0 && !monthKey.isEmpty()) {
+                EtStore.saveMonth(this, monthKey, monthData.toString());
+            }
         } catch (Exception ignored) {}
     }
 
@@ -1138,6 +1156,39 @@ public class NativeHomeActivity extends AppCompatActivity {
         ScrollView sv = newScroll();
         LinearLayout col = newColumn();
 
+        LinearLayout modeRow = new LinearLayout(this);
+        modeRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams modeLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        modeLp.setMargins(0, EtNative.dp(this, 4), 0, EtNative.dp(this, 8));
+        modeRow.setLayoutParams(modeLp);
+        TextView listTab = chipButton("列表", !scheduleMonthMode);
+        listTab.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        listTab.setOnClickListener(v -> {
+            scheduleMonthMode = false;
+            render();
+        });
+        modeRow.addView(listTab);
+        TextView monthTab = chipButton("月历", scheduleMonthMode);
+        LinearLayout.LayoutParams mtlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        mtlp.setMargins(EtNative.dp(this, 7), 0, 0, 0);
+        monthTab.setLayoutParams(mtlp);
+        monthTab.setOnClickListener(v -> {
+            scheduleMonthMode = true;
+            if (selectedDate == null || selectedDate.isEmpty()) selectedDate = today;
+            monthKey = selectedDate.substring(0, Math.min(7, selectedDate.length()));
+            loadMonth(monthKey, false);
+            render();
+        });
+        modeRow.addView(monthTab);
+        col.addView(modeRow);
+
+        if (scheduleMonthMode) {
+            renderMonthContent(col);
+            sv.addView(col);
+            contentView.addView(sv);
+            return;
+        }
+
         HorizontalScrollView hsv = new HorizontalScrollView(this);
         hsv.setHorizontalScrollBarEnabled(false);
         LinearLayout dateRow = new LinearLayout(this);
@@ -1298,6 +1349,485 @@ public class NativeHomeActivity extends AppCompatActivity {
         contentView.addView(sv);
     }
 
+    // ---------------- 原生日历月视图与外部事件 ----------------
+
+    private int parseColorSafe(String color, int fallback) {
+        try {
+            return Color.parseColor(color);
+        } catch (Exception e) {
+            return fallback;
+        }
+    }
+
+    private void loadMonth(String ym, boolean force) {
+        if (ym == null || ym.length() < 7) ym = today.substring(0, Math.min(7, today.length()));
+        if (!ym.equals(monthKey)) {
+            monthKey = ym;
+            monthData = new JSONObject();
+            if (ym.equals(EtStore.monthKey(this))) {
+                try {
+                    String cached = EtStore.monthData(this);
+                    if (!cached.isEmpty()) monthData = new JSONObject(cached);
+                } catch (Exception ignored) {}
+            }
+        } else if (monthData.length() == 0 && ym.equals(EtStore.monthKey(this))) {
+            try {
+                String cached = EtStore.monthData(this);
+                if (!cached.isEmpty()) monthData = new JSONObject(cached);
+            } catch (Exception ignored) {}
+        }
+        final String target = ym;
+        monthLoading = true;
+        new Thread(() -> {
+            try {
+                String raw = EtApi.get(
+                    getApplicationContext(),
+                    "/calendar?from=" + EtNative.monthStart(target) + "&to=" + EtNative.monthEnd(target)
+                );
+                JSONObject fresh = new JSONObject(raw);
+                EtStore.saveMonth(getApplicationContext(), target, raw);
+                runOnUiThread(() -> {
+                    if (destroyed) return;
+                    if (target.equals(monthKey)) {
+                        monthData = fresh;
+                        monthLoading = false;
+                        render();
+                    }
+                });
+            } catch (Exception e) {
+                Log.w("EtNativeSync", "load month failed", e);
+                runOnUiThread(() -> {
+                    if (destroyed) return;
+                    if (target.equals(monthKey)) {
+                        monthLoading = false;
+                        if (monthData.length() == 0) toast("月历加载失败，请检查网络");
+                        render();
+                    }
+                });
+            }
+        }, "etoe-native-month").start();
+    }
+
+    private void renderMonthContent(LinearLayout col) {
+        if (monthKey == null || monthKey.length() < 7) monthKey = today.substring(0, Math.min(7, today.length()));
+        if (selectedDate == null || !selectedDate.startsWith(monthKey)) {
+            selectedDate = monthKey.equals(today.substring(0, Math.min(7, today.length()))) ? today : monthKey + "-01";
+        }
+
+        // 月份切换
+        LinearLayout nav = new LinearLayout(this);
+        nav.setOrientation(LinearLayout.HORIZONTAL);
+        nav.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams navLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        navLp.setMargins(0, EtNative.dp(this, 2), 0, EtNative.dp(this, 8));
+        nav.setLayoutParams(navLp);
+        TextView prev = EtNative.text(this, "‹", 26, EtNative.ACCENT, true);
+        prev.setGravity(Gravity.CENTER);
+        prev.setLayoutParams(new LinearLayout.LayoutParams(EtNative.dp(this, 40), EtNative.dp(this, 40)));
+        prev.setClickable(true);
+        nav.addView(prev);
+        TextView monthTitle = EtNative.text(this, EtNative.monthLabel(monthKey), 17, EtNative.INK, true);
+        monthTitle.setGravity(Gravity.CENTER);
+        monthTitle.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        nav.addView(monthTitle);
+        if (!monthKey.equals(today.substring(0, Math.min(7, today.length())))) {
+            TextView todayChip = EtNative.text(this, "今天", 12, EtNative.ACCENT, true);
+            todayChip.setPadding(EtNative.dp(this, 10), EtNative.dp(this, 6), EtNative.dp(this, 10), EtNative.dp(this, 6));
+            todayChip.setBackgroundResource(R.drawable.native_chip_on);
+            todayChip.setClickable(true);
+            todayChip.setOnClickListener(v -> {
+                monthKey = today.substring(0, Math.min(7, today.length()));
+                selectedDate = today;
+                loadMonth(monthKey, true);
+                render();
+            });
+            nav.addView(todayChip);
+        }
+        TextView next = EtNative.text(this, "›", 26, EtNative.ACCENT, true);
+        next.setGravity(Gravity.CENTER);
+        next.setLayoutParams(new LinearLayout.LayoutParams(EtNative.dp(this, 40), EtNative.dp(this, 40)));
+        next.setClickable(true);
+        nav.addView(next);
+        col.addView(nav);
+        prev.setOnClickListener(v -> {
+            String target = EtNative.shiftMonth(monthKey, -1);
+            monthKey = target;
+            selectedDate = target.equals(today.substring(0, Math.min(7, today.length()))) ? today : target + "-01";
+            loadMonth(target, true);
+            render();
+        });
+        next.setOnClickListener(v -> {
+            String target = EtNative.shiftMonth(monthKey, 1);
+            monthKey = target;
+            selectedDate = target.equals(today.substring(0, Math.min(7, today.length()))) ? today : target + "-01";
+            loadMonth(target, true);
+            render();
+        });
+
+        // 周标题
+        String[] weekNames = { "一", "二", "三", "四", "五", "六", "日" };
+        LinearLayout weekHead = new LinearLayout(this);
+        weekHead.setOrientation(LinearLayout.HORIZONTAL);
+        for (String w : weekNames) {
+            TextView tv = EtNative.text(this, w, 11.5f, EtNative.MUTED, false);
+            tv.setGravity(Gravity.CENTER);
+            tv.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            weekHead.addView(tv);
+        }
+        col.addView(weekHead);
+
+        // 统计每天任务/时间块/外部事件数量
+        Map<String, Integer> taskCounts = new HashMap<>();
+        Map<String, Integer> blockCounts = new HashMap<>();
+        Map<String, Integer> extCounts = new HashMap<>();
+        Map<String, Integer> extColors = new HashMap<>();
+        JSONArray monthItems = monthData.optJSONArray("items");
+        if (monthItems != null) {
+            for (int i = 0; i < monthItems.length(); i++) {
+                JSONObject it = monthItems.optJSONObject(i);
+                if (it == null || "skipped".equals(it.optString("status", ""))) continue;
+                String d = EtNative.str(it, "dueDate", "");
+                if (d.startsWith(monthKey)) taskCounts.put(d, (taskCounts.get(d) == null ? 0 : taskCounts.get(d)) + 1);
+            }
+        }
+        JSONArray monthBlocks = monthData.optJSONArray("blocks");
+        if (monthBlocks != null) {
+            for (int i = 0; i < monthBlocks.length(); i++) {
+                JSONObject b = monthBlocks.optJSONObject(i);
+                if (b == null) continue;
+                String d = EtNative.str(b, "date", "");
+                if (d.startsWith(monthKey)) blockCounts.put(d, (blockCounts.get(d) == null ? 0 : blockCounts.get(d)) + 1);
+            }
+        }
+        JSONArray extEvents = monthData.optJSONArray("externalEvents");
+        if (extEvents != null) {
+            for (int i = 0; i < extEvents.length(); i++) {
+                JSONObject ev = extEvents.optJSONObject(i);
+                if (ev == null) continue;
+                String d = EtNative.str(ev, "date", "");
+                if (!d.startsWith(monthKey)) continue;
+                extCounts.put(d, (extCounts.get(d) == null ? 0 : extCounts.get(d)) + 1);
+                if (!extColors.containsKey(d)) extColors.put(d, parseColorSafe(EtNative.str(ev, "color", "#7c5cd6"), Color.parseColor("#7c5cd6")));
+            }
+        }
+
+        // 月历网格
+        LinearLayout grid = new LinearLayout(this);
+        grid.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        glp.setMargins(0, EtNative.dp(this, 4), 0, EtNative.dp(this, 4));
+        grid.setLayoutParams(glp);
+        int days = EtNative.daysInMonth(monthKey);
+        int offset = EtNative.isoWeekday(monthKey + "-01") - 1;
+        int totalCells = offset + days;
+        int rows = (totalCells + 6) / 7;
+        for (int r = 0; r < rows; r++) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            for (int c = 0; c < 7; c++) {
+                int idx = r * 7 + c;
+                int day = idx - offset + 1;
+                if (day < 1 || day > days) {
+                    View blank = new View(this);
+                    LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(0, EtNative.dp(this, 62), 1f);
+                    blp.setMargins(EtNative.dp(this, 2), EtNative.dp(this, 2), EtNative.dp(this, 2), EtNative.dp(this, 2));
+                    blank.setLayoutParams(blp);
+                    row.addView(blank);
+                    continue;
+                }
+                final String date = String.format(Locale.US, "%s-%02d", monthKey, day);
+                boolean selected = date.equals(selectedDate);
+                boolean isToday = date.equals(today);
+                LinearLayout cell = new LinearLayout(this);
+                cell.setOrientation(LinearLayout.VERTICAL);
+                cell.setGravity(Gravity.CENTER_HORIZONTAL);
+                cell.setPadding(EtNative.dp(this, 2), EtNative.dp(this, 5), EtNative.dp(this, 2), EtNative.dp(this, 3));
+                cell.setBackgroundResource(selected ? R.drawable.native_chip_on : isToday ? R.drawable.native_card_soft : R.drawable.native_card);
+                LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, EtNative.dp(this, 62), 1f);
+                clp.setMargins(EtNative.dp(this, 2), EtNative.dp(this, 2), EtNative.dp(this, 2), EtNative.dp(this, 2));
+                cell.setLayoutParams(clp);
+                cell.setClickable(true);
+                cell.setOnClickListener(v -> {
+                    selectedDate = date;
+                    render();
+                });
+                TextView dayNum = EtNative.text(this, String.valueOf(day), 12.5f, isToday || selected ? EtNative.ACCENT : EtNative.INK, isToday || selected);
+                dayNum.setGravity(Gravity.CENTER);
+                cell.addView(dayNum);
+                LinearLayout dots = new LinearLayout(this);
+                dots.setOrientation(LinearLayout.HORIZONTAL);
+                dots.setGravity(Gravity.CENTER);
+                LinearLayout.LayoutParams dotsLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                dotsLp.setMargins(0, EtNative.dp(this, 5), 0, 0);
+                dots.setLayoutParams(dotsLp);
+                Integer tc = taskCounts.get(date);
+                Integer bc = blockCounts.get(date);
+                Integer ec = extCounts.get(date);
+                if (tc != null && tc > 0) dots.addView(calendarDot(EtNative.ACCENT));
+                if (bc != null && bc > 0) dots.addView(calendarDot(Color.parseColor("#3B6FD4")));
+                if (ec != null && ec > 0) dots.addView(calendarDot(extColors.containsKey(date) ? extColors.get(date) : Color.parseColor("#7C5CD6")));
+                cell.addView(dots);
+                row.addView(cell);
+            }
+            grid.addView(row);
+        }
+        col.addView(grid);
+        if (monthLoading) {
+            TextView loading = EtNative.text(this, "正在加载月历…", 11, EtNative.MUTED, false);
+            loading.setGravity(Gravity.CENTER);
+            loading.setPadding(0, EtNative.dp(this, 2), 0, EtNative.dp(this, 4));
+            col.addView(loading);
+        }
+
+        // 选中日期详情
+        LinearLayout selHead = new LinearLayout(this);
+        selHead.setOrientation(LinearLayout.HORIZONTAL);
+        selHead.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams shlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        shlp.setMargins(0, EtNative.dp(this, 10), 0, EtNative.dp(this, 2));
+        selHead.setLayoutParams(shlp);
+        TextView selTitle = EtNative.text(this, EtNative.dateLabel(selectedDate, today), 17, EtNative.INK, true);
+        selTitle.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        selHead.addView(selTitle);
+        TextView addBlockBtn = cardAction("＋ 时间块");
+        addBlockBtn.setOnClickListener(v -> {
+            try {
+                JSONObject draft = new JSONObject();
+                draft.put("id", 0);
+                draft.put("title", "");
+                draft.put("date", selectedDate);
+                draft.put("startTime", "09:00");
+                draft.put("endTime", "10:00");
+                draft.put("notes", "");
+                draft.put("taskId", JSONObject.NULL);
+                draft.put("projectId", JSONObject.NULL);
+                showBlockDialog(draft, null);
+            } catch (Exception ignored) {}
+        });
+        selHead.addView(addBlockBtn);
+        col.addView(selHead);
+
+        // 时间块
+        List<JSONObject> dayBlocks = new ArrayList<>();
+        if (monthBlocks != null) {
+            for (int i = 0; i < monthBlocks.length(); i++) {
+                JSONObject b = monthBlocks.optJSONObject(i);
+                if (b != null && selectedDate.equals(EtNative.str(b, "date", ""))) dayBlocks.add(b);
+            }
+        }
+        Collections.sort(dayBlocks, (a, b) -> EtNative.str(a, "startTime", "").compareTo(EtNative.str(b, "startTime", "")));
+        addSectionHeader(col, "时间块", dayBlocks.size(), EtNative.MUTED);
+        if (dayBlocks.isEmpty()) {
+            addEmptyCard(col, "这一天还没有时间块。");
+        } else {
+            for (JSONObject b : dayBlocks) {
+                final JSONObject blockRef = b;
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setBackgroundResource(R.drawable.native_card);
+                row.setPadding(EtNative.dp(this, 14), EtNative.dp(this, 10), EtNative.dp(this, 10), EtNative.dp(this, 10));
+                LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                rlp.setMargins(0, 0, 0, EtNative.dp(this, 7));
+                row.setLayoutParams(rlp);
+                row.setClickable(true);
+                row.setOnClickListener(v -> showBlockDialog(blockRef, null));
+                TextView time = EtNative.text(this, EtNative.str(b, "startTime", "") + "–" + EtNative.str(b, "endTime", ""), 12, EtNative.ACCENT, true);
+                time.setLayoutParams(new LinearLayout.LayoutParams(EtNative.dp(this, 92), ViewGroup.LayoutParams.WRAP_CONTENT));
+                row.addView(time);
+                LinearLayout texts = new LinearLayout(this);
+                texts.setOrientation(LinearLayout.VERTICAL);
+                texts.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                texts.addView(EtNative.text(this, EtNative.str(b, "title", "时间块"), 14, EtNative.INK, false));
+                if (b.optLong("taskId", 0) > 0) {
+                    JSONObject linked = findTask(b.optLong("taskId", 0));
+                    String ln = linked == null ? "关联任务" : "关联：" + EtNative.str(linked, "title", "任务");
+                    TextView sub = EtNative.text(this, ln, 11, EtNative.MUTED, false);
+                    sub.setPadding(0, EtNative.dp(this, 3), 0, 0);
+                    texts.addView(sub);
+                }
+                row.addView(texts);
+                row.addView(EtNative.text(this, "›", 20, EtNative.MUTED, false));
+                col.addView(row);
+            }
+        }
+
+        // 任务
+        List<JSONObject> dayInsts = new ArrayList<>();
+        if (monthItems != null) {
+            for (int i = 0; i < monthItems.length(); i++) {
+                JSONObject it = monthItems.optJSONObject(i);
+                if (it != null && selectedDate.equals(EtNative.str(it, "dueDate", ""))) dayInsts.add(it);
+            }
+        }
+        Collections.sort(dayInsts, (a, b) -> EtNative.str(a, "dueAt", "").compareTo(EtNative.str(b, "dueAt", "")));
+        addSectionHeader(col, "任务", dayInsts.size(), EtNative.INK);
+        if (dayInsts.isEmpty()) {
+            addEmptyCard(col, monthLoading && monthData.length() == 0 ? "正在加载月历数据…" : "这一天没有安排任务。");
+        } else {
+            for (JSONObject it : dayInsts) addTaskRow(col, it);
+        }
+
+        // 外部日历事件
+        List<JSONObject> dayExternal = new ArrayList<>();
+        if (extEvents != null) {
+            for (int i = 0; i < extEvents.length(); i++) {
+                JSONObject ev = extEvents.optJSONObject(i);
+                if (ev != null && selectedDate.equals(EtNative.str(ev, "date", ""))) dayExternal.add(ev);
+            }
+        }
+        JSONArray extCals = monthData.optJSONArray("externalCalendars");
+        if (!dayExternal.isEmpty() || (extCals != null && extCals.length() > 0)) {
+            Collections.sort(dayExternal, (a, b) -> {
+                boolean aa = a.optBoolean("allDay", false);
+                boolean ba = b.optBoolean("allDay", false);
+                if (aa != ba) return aa ? -1 : 1;
+                return EtNative.str(a, "startTime", "").compareTo(EtNative.str(b, "startTime", ""));
+            });
+            addSectionHeader(col, "外部日历", dayExternal.size(), EtNative.MUTED);
+            if (dayExternal.isEmpty()) {
+                addEmptyCard(col, "这一天没有外部日历事件。");
+            } else {
+                for (JSONObject ev : dayExternal) {
+                    final JSONObject evRef = ev;
+                    LinearLayout row = new LinearLayout(this);
+                    row.setOrientation(LinearLayout.HORIZONTAL);
+                    row.setGravity(Gravity.CENTER_VERTICAL);
+                    row.setBackgroundResource(R.drawable.native_card);
+                    row.setPadding(EtNative.dp(this, 12), EtNative.dp(this, 9), EtNative.dp(this, 10), EtNative.dp(this, 9));
+                    LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    rlp.setMargins(0, 0, 0, EtNative.dp(this, 7));
+                    row.setLayoutParams(rlp);
+                    row.setClickable(true);
+                    row.setOnClickListener(v -> showExternalEventDialog(evRef));
+                    int color = parseColorSafe(EtNative.str(ev, "color", "#7c5cd6"), Color.parseColor("#7C5CD6"));
+                    TextView dot = EtNative.text(this, "●", 12, color, true);
+                    dot.setPadding(0, 0, EtNative.dp(this, 6), 0);
+                    row.addView(dot);
+                    boolean allDay = ev.optBoolean("allDay", false);
+                    String timeText = allDay ? "全天" : EtNative.str(ev, "startTime", "") + (EtNative.str(ev, "endTime", "").isEmpty() ? "" : "–" + EtNative.str(ev, "endTime", ""));
+                    TextView time = EtNative.text(this, timeText, 11.5f, color, true);
+                    time.setLayoutParams(new LinearLayout.LayoutParams(EtNative.dp(this, 74), ViewGroup.LayoutParams.WRAP_CONTENT));
+                    row.addView(time);
+                    LinearLayout texts = new LinearLayout(this);
+                    texts.setOrientation(LinearLayout.VERTICAL);
+                    texts.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                    texts.addView(EtNative.text(this, EtNative.str(ev, "title", "外部日程"), 14, EtNative.INK, false));
+                    String calName = EtNative.str(ev, "calendarName", "外部日历");
+                    String loc = EtNative.str(ev, "location", "");
+                    TextView meta = EtNative.text(this, loc.isEmpty() ? calName : calName + " · " + loc, 11, EtNative.MUTED, false);
+                    meta.setPadding(0, EtNative.dp(this, 3), 0, 0);
+                    texts.addView(meta);
+                    row.addView(texts);
+                    row.addView(EtNative.text(this, "›", 20, EtNative.MUTED, false));
+                    col.addView(row);
+                }
+            }
+        }
+
+        TextView webCal = pillButton("打开完整日历 / 外部订阅管理（网页）", false);
+        LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        wlp.setMargins(0, EtNative.dp(this, 8), 0, 0);
+        webCal.setLayoutParams(wlp);
+        webCal.setOnClickListener(v -> openWeb("calendar"));
+        col.addView(webCal);
+    }
+
+    private TextView calendarDot(int color) {
+        TextView dot = EtNative.text(this, "●", 7, color, false);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(EtNative.dp(this, 1), 0, EtNative.dp(this, 1), 0);
+        dot.setLayoutParams(lp);
+        dot.setIncludeFontPadding(false);
+        return dot;
+    }
+
+    private void showExternalEventDialog(JSONObject ev) {
+        LinearLayout box = sheetColumn();
+        box.addView(sheetHeader(EtNative.str(ev, "title", "外部日程")));
+        boolean allDay = ev.optBoolean("allDay", false);
+        String timeText = EtNative.dateLabel(EtNative.str(ev, "date", today), today) + " · " +
+            (allDay ? "全天" : EtNative.str(ev, "startTime", "") + (EtNative.str(ev, "endTime", "").isEmpty() ? "" : "–" + EtNative.str(ev, "endTime", "")));
+        TextView meta = EtNative.text(this, EtNative.str(ev, "calendarName", "外部日历") + " · " + timeText, 12, EtNative.MUTED, false);
+        meta.setPadding(0, EtNative.dp(this, 4), 0, EtNative.dp(this, 4));
+        box.addView(meta);
+        String location = EtNative.str(ev, "location", "");
+        if (!location.isEmpty()) {
+            TextView loc = EtNative.text(this, "地点：" + location, 12.5f, EtNative.INK, false);
+            loc.setPadding(0, EtNative.dp(this, 4), 0, 0);
+            box.addView(loc);
+        }
+        String description = EtNative.str(ev, "description", "");
+        if (!description.isEmpty()) {
+            TextView desc = EtNative.text(this, description, 12.5f, EtNative.INK, false);
+            desc.setLineSpacing(EtNative.dp(this, 2), 1f);
+            desc.setPadding(0, EtNative.dp(this, 6), 0, 0);
+            box.addView(desc);
+        }
+        LinearLayout foot = new LinearLayout(this);
+        foot.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        flp.setMargins(0, EtNative.dp(this, 14), 0, 0);
+        foot.setLayoutParams(flp);
+        TextView newTask = pillButton("新建任务", false);
+        foot.addView(newTask);
+        TextView newBlock = pillButton("新建时间块", true);
+        LinearLayout.LayoutParams nblp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        nblp.setMargins(EtNative.dp(this, 8), 0, 0, 0);
+        newBlock.setLayoutParams(nblp);
+        foot.addView(newBlock);
+        box.addView(foot);
+        TextView close = pillButton("关闭", false);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        clp.setMargins(0, EtNative.dp(this, 8), 0, 0);
+        close.setLayoutParams(clp);
+        box.addView(close);
+        final Dialog d = showSheet(box, 0.0f);
+        close.setOnClickListener(v -> d.dismiss());
+        newTask.setOnClickListener(v -> {
+            d.dismiss();
+            try {
+                JSONObject body = new JSONObject();
+                String t = EtNative.str(ev, "title", "外部日程");
+                body.put("title", t.length() > 80 ? t.substring(0, 80) : t);
+                body.put("startDate", EtNative.str(ev, "date", today));
+                if (!allDay && !EtNative.str(ev, "startTime", "").isEmpty()) body.put("dueTime", EtNative.str(ev, "startTime", ""));
+                StringBuilder notes = new StringBuilder();
+                if (!location.isEmpty()) notes.append("地点：").append(location);
+                if (!description.isEmpty()) {
+                    if (notes.length() > 0) notes.append("\n");
+                    notes.append(description);
+                }
+                if (notes.length() > 0) body.put("notes", notes.toString());
+                createTaskFromBody(body, "已从外部日历新建任务");
+            } catch (Exception ignored) {}
+        });
+        newBlock.setOnClickListener(v -> {
+            d.dismiss();
+            try {
+                JSONObject draft = new JSONObject();
+                draft.put("id", 0);
+                String t = EtNative.str(ev, "title", "外部日程");
+                if (t.length() > 60) t = t.substring(0, 60);
+                draft.put("title", t);
+                draft.put("date", EtNative.str(ev, "date", selectedDate));
+                String st = allDay ? "09:00" : EtNative.str(ev, "startTime", "09:00");
+                if (!st.matches("\\d{2}:\\d{2}")) st = "09:00";
+                String et = allDay ? "10:00" : EtNative.str(ev, "endTime", "");
+                if (!et.matches("\\d{2}:\\d{2}")) et = addMinutesToTime(st, 60);
+                if (et.equals(st)) et = addMinutesToTime(st, 60);
+                draft.put("startTime", st);
+                draft.put("endTime", et);
+                String notes = (location.isEmpty() ? "" : "地点：" + location) + (description.isEmpty() ? "" : (location.isEmpty() ? "" : "\n") + description);
+                draft.put("notes", notes);
+                draft.put("taskId", JSONObject.NULL);
+                draft.put("projectId", JSONObject.NULL);
+                showBlockDialog(draft, null);
+            } catch (Exception ignored) {}
+        });
+    }
+
     private String minutesToTime(int minutes) {
         int m = ((minutes % 1440) + 1440) % 1440;
         return String.format(Locale.US, "%02d:%02d", m / 60, m % 60);
@@ -1332,6 +1862,34 @@ public class NativeHomeActivity extends AppCompatActivity {
         return null;
     }
 
+    private JSONArray monthBlocksArray() {
+        JSONArray arr = monthData.optJSONArray("blocks");
+        if (arr == null) {
+            arr = new JSONArray();
+            try {
+                monthData.put("blocks", arr);
+            } catch (Exception ignored) {}
+        }
+        return arr;
+    }
+
+    private void addBlockToMonthCache(JSONObject block) {
+        try {
+            if (monthData.length() == 0 || monthKey.isEmpty()) return;
+            if (!EtNative.str(block, "date", "").startsWith(monthKey)) return;
+            JSONArray arr = monthBlocksArray();
+            long id = block.optLong("id", 0);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject b = arr.optJSONObject(i);
+                if (b != null && b.optLong("id", 0) == id) {
+                    arr.put(i, block);
+                    return;
+                }
+            }
+            arr.put(block);
+        } catch (Exception ignored) {}
+    }
+
     private void removeBlockLocal(long id) {
         try {
             JSONArray arr = blocksArray();
@@ -1341,21 +1899,78 @@ public class NativeHomeActivity extends AppCompatActivity {
                 if (b != null && b.optLong("id", 0) != id) next.put(b);
             }
             blocksRoot.put("blocks", next);
+            JSONArray mArr = monthData.optJSONArray("blocks");
+            if (mArr != null) {
+                JSONArray mNext = new JSONArray();
+                for (int i = 0; i < mArr.length(); i++) {
+                    JSONObject b = mArr.optJSONObject(i);
+                    if (b != null && b.optLong("id", 0) != id) mNext.put(b);
+                }
+                monthData.put("blocks", mNext);
+            }
         } catch (Exception ignored) {}
     }
 
     private void replaceBlockLocal(long oldId, JSONObject nextBlock) {
         try {
             JSONArray arr = blocksArray();
+            boolean replaced = false;
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject b = arr.optJSONObject(i);
                 if (b != null && b.optLong("id", 0) == oldId) {
                     arr.put(i, nextBlock);
-                    return;
+                    replaced = true;
+                    break;
                 }
             }
-            arr.put(nextBlock);
+            if (!replaced) arr.put(nextBlock);
+            JSONArray mArr = monthData.optJSONArray("blocks");
+            if (mArr != null) {
+                boolean mReplaced = false;
+                for (int i = 0; i < mArr.length(); i++) {
+                    JSONObject b = mArr.optJSONObject(i);
+                    if (b != null && b.optLong("id", 0) == oldId) {
+                        mArr.put(i, nextBlock);
+                        mReplaced = true;
+                        break;
+                    }
+                }
+                if (!mReplaced && EtNative.str(nextBlock, "date", "").startsWith(monthKey)) mArr.put(nextBlock);
+            } else if (monthData.length() > 0) {
+                addBlockToMonthCache(nextBlock);
+            }
         } catch (Exception ignored) {}
+    }
+
+    private void applyBlockFields(JSONObject target, JSONObject body) {
+        try {
+            long taskId = body.has("taskId") && !body.isNull("taskId") ? body.optLong("taskId", 0) : 0;
+            long projectId = taskId > 0 ? taskProjectId(taskId) : (body.has("projectId") && !body.isNull("projectId") ? body.optLong("projectId", 0) : 0);
+            target.put("title", body.optString("title", target.optString("title", "")));
+            target.put("date", body.optString("date", target.optString("date", today)));
+            target.put("startTime", body.optString("startTime", target.optString("startTime", "09:00")));
+            target.put("endTime", body.optString("endTime", target.optString("endTime", "10:00")));
+            target.put("notes", body.optString("notes", target.optString("notes", "")));
+            target.put("taskId", taskId > 0 ? taskId : JSONObject.NULL);
+            target.put("projectId", projectId > 0 ? projectId : JSONObject.NULL);
+            target.put("updatedAt", EtNative.isoNow());
+        } catch (Exception ignored) {}
+    }
+
+    private void syncBlockObjectAcrossCaches(JSONObject source) {
+        long id = source.optLong("id", 0);
+        if (id == 0) return;
+        JSONObject rootBlock = findBlockById(id);
+        if (rootBlock != null && rootBlock != source) applyBlockFields(rootBlock, source);
+        JSONArray mArr = monthData.optJSONArray("blocks");
+        if (mArr != null) {
+            for (int i = 0; i < mArr.length(); i++) {
+                JSONObject b = mArr.optJSONObject(i);
+                if (b != null && b.optLong("id", 0) == id && b != source) applyBlockFields(b, source);
+            }
+        } else if (monthData.length() > 0) {
+            addBlockToMonthCache(source);
+        }
     }
 
     private List<JSONObject> unscheduledTasks() {
@@ -1696,6 +2311,7 @@ public class NativeHomeActivity extends AppCompatActivity {
             local.put("createdAt", EtNative.isoNow());
             local.put("updatedAt", EtNative.isoNow());
             blocksArray().put(local);
+            addBlockToMonthCache(local);
         } catch (Exception ignored) {}
         saveBlocks();
         render();
@@ -1749,18 +2365,8 @@ public class NativeHomeActivity extends AppCompatActivity {
 
     private void updateBlockFromBody(JSONObject block, JSONObject body) {
         final long blockId = block.optLong("id", 0);
-        long taskId = body.optLong("taskId", 0);
-        long projectId = taskId > 0 ? taskProjectId(taskId) : body.optLong("projectId", 0);
-        try {
-            block.put("title", body.optString("title", ""));
-            block.put("date", body.optString("date", today));
-            block.put("startTime", body.optString("startTime", "09:00"));
-            block.put("endTime", body.optString("endTime", "10:00"));
-            block.put("notes", body.optString("notes", ""));
-            block.put("taskId", taskId > 0 ? taskId : JSONObject.NULL);
-            block.put("projectId", projectId > 0 ? projectId : JSONObject.NULL);
-            block.put("updatedAt", EtNative.isoNow());
-        } catch (Exception ignored) {}
+        applyBlockFields(block, body);
+        syncBlockObjectAcrossCaches(block);
         saveBlocks();
         render();
         new Thread(() -> {

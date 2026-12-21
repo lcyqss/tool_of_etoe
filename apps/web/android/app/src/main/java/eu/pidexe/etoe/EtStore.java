@@ -83,10 +83,34 @@ public final class EtStore {
         prefs(c).edit().putString("native_focus_run", json == null ? "" : json).apply();
     }
 
+    /** 原生日历月视图缓存：当前查看月份的 /calendar 响应 */
+    public static String monthKey(Context c) {
+        return prefs(c).getString("native_month_key", "");
+    }
+
+    public static String monthData(Context c) {
+        return prefs(c).getString("native_month_data", "");
+    }
+
+    public static long monthFetchedAt(Context c) {
+        return prefs(c).getLong("native_month_fetched_at", 0L);
+    }
+
+    public static void saveMonth(Context c, String key, String json) {
+        prefs(c).edit()
+            .putString("native_month_key", key == null ? "" : key)
+            .putString("native_month_data", json == null ? "" : json)
+            .putLong("native_month_fetched_at", System.currentTimeMillis())
+            .apply();
+    }
+
     public static void clearNativeCache(Context c) {
         prefs(c).edit()
             .remove("native_bootstrap")
             .remove("native_blocks")
+            .remove("native_month_key")
+            .remove("native_month_data")
+            .remove("native_month_fetched_at")
             .remove("native_username")
             .remove("native_focus_run")
             .remove("native_outbox")
