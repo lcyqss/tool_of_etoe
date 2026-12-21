@@ -25,7 +25,10 @@ public sealed class TaskPanel : Form
     private readonly Func<long, Task> _onComplete;
     private readonly Func<InboxItemBrief, Task> _onDeleteInbox;
     private readonly Func<InboxItemBrief, Task> _onConvertInbox;
+    private readonly Func<InboxItemBrief, Task> _onEditInbox;
     private readonly Func<PlanItem, Task> _onEditTask;
+    private readonly Func<PlanItem, Task> _onEditInstance;
+    private readonly Func<PlanItem, Task> _onSkipInstance;
     private readonly Func<PlanItem, Task> _onDeleteTask;
     private readonly Action _onOpenWeb;
     private readonly System.Windows.Forms.Timer _hideTimer;
@@ -45,7 +48,10 @@ public sealed class TaskPanel : Form
         Func<long, Task> onComplete,
         Func<InboxItemBrief, Task> onDeleteInbox,
         Func<InboxItemBrief, Task> onConvertInbox,
+        Func<InboxItemBrief, Task> onEditInbox,
         Func<PlanItem, Task> onEditTask,
+        Func<PlanItem, Task> onEditInstance,
+        Func<PlanItem, Task> onSkipInstance,
         Func<PlanItem, Task> onDeleteTask,
         Action onOpenWeb)
     {
@@ -54,7 +60,10 @@ public sealed class TaskPanel : Form
         _onComplete = onComplete;
         _onDeleteInbox = onDeleteInbox;
         _onConvertInbox = onConvertInbox;
+        _onEditInbox = onEditInbox;
         _onEditTask = onEditTask;
+        _onEditInstance = onEditInstance;
+        _onSkipInstance = onSkipInstance;
         _onDeleteTask = onDeleteTask;
         _onOpenWeb = onOpenWeb;
 
@@ -77,6 +86,23 @@ public sealed class TaskPanel : Form
                 return item == null ? Task.CompletedTask : _onEditTask(item);
             });
         });
+        _rowMenu.Items.Add("仅改这一次…", null, async (_, _) =>
+        {
+            await RunRowActionAsync(() =>
+            {
+                var item = _menuItem;
+                return item == null ? Task.CompletedTask : _onEditInstance(item);
+            });
+        });
+        _rowMenu.Items.Add("跳过这次", null, async (_, _) =>
+        {
+            await RunRowActionAsync(() =>
+            {
+                var item = _menuItem;
+                return item == null ? Task.CompletedTask : _onSkipInstance(item);
+            });
+        });
+        _rowMenu.Items.Add(new ToolStripSeparator());
         _rowMenu.Items.Add("删除任务", null, async (_, _) =>
         {
             await RunRowActionAsync(() =>
@@ -350,12 +376,27 @@ public sealed class TaskPanel : Form
             Font = new Font("Microsoft YaHei UI", 9F),
             ForeColor = Color.FromArgb(0x1C, 0x1B, 0x18),
             Location = new Point(Pad, 9),
-            Width = PanelWidth - Pad - 108,
+            Width = PanelWidth - Pad - 130,
             Height = 20,
             AutoEllipsis = true,
             BackColor = Color.Transparent,
         };
         _tip.SetToolTip(content, item.Content);
+
+        var edit = new Label
+        {
+            Text = "编辑",
+            Font = new Font("Microsoft YaHei UI", 8.5F),
+            ForeColor = Color.FromArgb(0x1F, 0x6F, 0x5C),
+            AutoSize = true,
+            Cursor = Cursors.Hand,
+            BackColor = Color.Transparent,
+        };
+        edit.Location = new Point(PanelWidth - Pad - 112, 10);
+        edit.Click += async (_, _) =>
+        {
+            await RunRowActionAsync(() => _onEditInbox(item));
+        };
 
         var convert = new Label
         {
@@ -388,6 +429,7 @@ public sealed class TaskPanel : Form
         };
 
         row.Controls.Add(content);
+        row.Controls.Add(edit);
         row.Controls.Add(convert);
         row.Controls.Add(remove);
 

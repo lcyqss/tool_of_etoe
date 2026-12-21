@@ -26,6 +26,18 @@ internal static class Program
             return;
         }
 
+        if (args.Any(a => a == "--task-edit-preview"))
+        {
+            TaskEditPreview.Save(args.Skip(1).FirstOrDefault() ?? "task-edit.png");
+            return;
+        }
+
+        if (args.Any(a => a == "--instance-edit-preview"))
+        {
+            InstanceEditPreview.Save(args.Skip(1).FirstOrDefault() ?? "instance-edit.png");
+            return;
+        }
+
         // Toast 被点击/按钮被点时，系统会以 -ToastActivated 启动一个新进程
         var activated = args.Any(a => a.Contains("-ToastActivated", StringComparison.OrdinalIgnoreCase));
         if (activated)

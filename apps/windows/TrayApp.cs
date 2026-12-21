@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -77,7 +78,10 @@ public sealed class TrayApp : ApplicationContext
             CompleteFromPanel,
             DeleteInboxFromPanel,
             ConvertInboxFromPanel,
+            EditInboxFromPanel,
             EditTaskFromPanel,
+            EditInstanceFromPanel,
+            SkipInstanceFromPanel,
             DeleteTaskFromPanel,
             () => ToastHandler.OpenToday(_state.Server));
         _panel.Hidden += (_, _) => _suppressUntil = DateTime.Now.AddMilliseconds(1500);
@@ -693,6 +697,19 @@ public sealed class TrayApp : ApplicationContext
         UpdateTrayText();
     }
 
+    private async Task EditInboxFromPanel(InboxItemBrief item)
+    {
+        if (string.IsNullOrEmpty(_state.Token) || item.Id <= 0) return;
+        _panel.HidePanel();
+        using var form = new InboxEditForm(item.Content);
+        if (form.ShowDialog() != DialogResult.OK) return;
+        await _api.UpdateInboxAsync(_state.Server, _state.Token, item.Id, form.ContentValue);
+        item.Content = form.ContentValue;
+        item.UpdatedAt = DateTimeOffset.UtcNow.ToString("o");
+        _state.Save();
+        _tray.ShowBalloonTip(1500, "eToe", "已保存速记", ToolTipIcon.Info);
+    }
+
     private async Task ConvertInboxFromPanel(InboxItemBrief item)
     {
         if (string.IsNullOrEmpty(_state.Token)) return;
@@ -724,19 +741,83 @@ public sealed class TrayApp : ApplicationContext
         if (string.IsNullOrEmpty(_state.Token) || item.TaskId <= 0) return;
         _panel.HidePanel();
         var detail = await _api.GetTaskAsync(_state.Server, _state.Token, item.TaskId);
-        using var form = new TaskEditForm(detail);
+        var projects = new List<ProjectBrief>();
+        try
+        {
+            projects = await _api.GetProjectsAsync(_state.Server, _state.Token);
+        }
+        catch
+        {
+            // 项目列表拉取失败时仍可编辑其余字段（保持收件箱）
+        }
+        using var form = new TaskEditForm(detail, projects);
         if (form.ShowDialog() != DialogResult.OK) return;
         var payload = new Dictionary<string, object?>
         {
             ["title"] = form.TitleValue,
             ["startDate"] = form.DateValue,
             ["dueTime"] = form.DueTimeValue,
+            ["remindAt"] = form.RemindAtValue,
+            ["projectId"] = form.ProjectIdValue,
             ["priority"] = form.PriorityValue,
             ["notes"] = form.NotesValue,
             ["tags"] = form.TagsValue,
+            ["kind"] = form.RepeatKindValue,
+            ["rrule"] = form.RruleValue,
+            ["remindOffsets"] = form.RemindOffsetsValue,
+            ["remindMax"] = form.RemindMaxValue,
+            ["checklist"] = form.ChecklistValue,
         };
         await _api.UpdateTaskAsync(_state.Server, _state.Token, detail.Id, payload, detail.Version);
         _tray.ShowBalloonTip(1500, "eToe", "已保存任务", ToolTipIcon.Info);
+        await SyncThenRefreshPanelAsync();
+    }
+
+    private async Task EditInstanceFromPanel(PlanItem item)
+    {
+        if (string.IsNullOrEmpty(_state.Token) || item.InstanceId <= 0) return;
+        _panel.HidePanel();
+        using var form = new InstanceEditForm(item);
+        var result = form.ShowDialog();
+        if (form.SkipRequested || result == DialogResult.Abort)
+        {
+            await SkipInstanceFromPanel(item);
+            return;
+        }
+        if (result != DialogResult.OK) return;
+        if (!DateTime.TryParseExact(
+                $"{form.DateValue} {form.TimeValue}",
+                "yyyy-MM-dd HH:mm",
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.None,
+                out var local))
+        {
+            throw new Exception("日期或时间格式不对");
+        }
+        var offset = TimeZoneInfo.Local.GetUtcOffset(local);
+        var dueAt = new DateTimeOffset(local, offset).ToUniversalTime();
+        await _api.PatchInstanceAsync(
+            _state.Server,
+            _state.Token,
+            item.InstanceId,
+            form.DateValue,
+            dueAt.ToString("o"));
+        item.DueAt = dueAt;
+        item.SnoozeUntil = null;
+        item.MuteUntil = null;
+        _state.Save();
+        _tray.ShowBalloonTip(1500, "eToe", $"已改到 {form.DateValue} {form.TimeValue}", ToolTipIcon.Info);
+        await SyncThenRefreshPanelAsync();
+    }
+
+    private async Task SkipInstanceFromPanel(PlanItem item)
+    {
+        if (string.IsNullOrEmpty(_state.Token) || item.InstanceId <= 0) return;
+        await _api.SkipInstanceAsync(_state.Server, _state.Token, item.InstanceId);
+        _state.Items.Remove(item);
+        _state.Save();
+        UpdateTrayText();
+        _tray.ShowBalloonTip(1500, "eToe", "已跳过这次", ToolTipIcon.Info);
         await SyncThenRefreshPanelAsync();
     }
 

@@ -223,6 +223,34 @@ public sealed class Api
         await PostAsync(server, token, "/inbox", json, ct);
     }
 
+    public async Task UpdateInboxAsync(
+        string server, string token, long id, string content, CancellationToken ct = default)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Patch, BaseOf(server) + $"/api/v1/inbox/{id}");
+        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        var json = JsonSerializer.Serialize(new Dictionary<string, object?> { ["content"] = content });
+        req.Content = new StringContent(json, Encoding.UTF8, "application/json");
+        var resp = await _http.SendAsync(req, ct);
+        if (!resp.IsSuccessStatusCode)
+        {
+            var text = await resp.Content.ReadAsStringAsync(ct);
+            throw new Exception(ErrorMessage(text) ?? $"HTTP {(int)resp.StatusCode}");
+        }
+    }
+
+    /// <summary>仅改这一次：修改实例日期/时刻（dueDate + 可选 dueAt 覆盖）</summary>
+    public async Task PatchInstanceAsync(
+        string server, string token, long id, string dueDate, string? dueAt = null, CancellationToken ct = default)
+    {
+        var payload = new Dictionary<string, object?> { ["dueDate"] = dueDate };
+        if (!string.IsNullOrEmpty(dueAt)) payload["dueAt"] = dueAt;
+        await SendAsync(HttpMethod.Patch, server, token, $"/instances/{id}", JsonSerializer.Serialize(payload), ct);
+    }
+
+    public async Task SkipInstanceAsync(
+        string server, string token, long id, CancellationToken ct = default)
+        => await PostAsync(server, token, $"/instances/{id}/skip", "{}", ct);
+
     public async Task DeleteInboxAsync(
         string server, string token, long id, bool hard = false, CancellationToken ct = default)
     {

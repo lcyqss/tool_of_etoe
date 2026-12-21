@@ -162,6 +162,9 @@ public sealed class TaskDetail
     [JsonPropertyName("id")]
     public long Id { get; set; }
 
+    [JsonPropertyName("projectId")]
+    public long? ProjectId { get; set; }
+
     [JsonPropertyName("title")]
     public string Title { get; set; } = "";
 
@@ -174,6 +177,15 @@ public sealed class TaskDetail
     [JsonPropertyName("tags")]
     public List<string> Tags { get; set; } = new();
 
+    [JsonPropertyName("checklist")]
+    public List<TaskChecklistItem> Checklist { get; set; } = new();
+
+    [JsonPropertyName("kind")]
+    public string Kind { get; set; } = "once";
+
+    [JsonPropertyName("rrule")]
+    public TaskRrule? Rrule { get; set; }
+
     [JsonPropertyName("startDate")]
     public string StartDate { get; set; } = "";
 
@@ -183,8 +195,41 @@ public sealed class TaskDetail
     [JsonPropertyName("remindAt")]
     public string? RemindAt { get; set; }
 
+    [JsonPropertyName("remindOffsets")]
+    public List<int> RemindOffsets { get; set; } = new() { 0 };
+
+    [JsonPropertyName("remindMax")]
+    public int RemindMax { get; set; } = 3;
+
     [JsonPropertyName("version")]
     public int Version { get; set; } = 1;
+}
+
+public sealed class TaskChecklistItem
+{
+    [JsonPropertyName("text")]
+    public string Text { get; set; } = "";
+
+    [JsonPropertyName("done")]
+    public bool Done { get; set; }
+}
+
+public sealed class TaskRrule
+{
+    [JsonPropertyName("type")]
+    public string Type { get; set; } = "daily";
+
+    [JsonPropertyName("interval")]
+    public int? Interval { get; set; }
+
+    [JsonPropertyName("days")]
+    public List<int>? Days { get; set; }
+
+    [JsonPropertyName("day")]
+    public int? Day { get; set; }
+
+    [JsonPropertyName("until")]
+    public string? Until { get; set; }
 }
 
 /// <summary>账号级提醒设置（/api/v1/settings）</summary>
