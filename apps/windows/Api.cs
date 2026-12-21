@@ -104,6 +104,72 @@ public sealed class Api
         }
     }
 
+    private enum StateDecision
+    {
+        Allow,
+        Deny,
+        Wait,
+    }
+
+    /// <summary>
+    /// 弹通知前的核对 + 多端认领：
+    /// 主设备优先模式下，非主设备第一次会收到 wait_primary，短暂等待后带 deferred=1 再确认：
+    /// 主设备已认领则抑制，主设备离线则自己补位。网络失败按允许处理，宁可多响一次也不漏。
+    /// </summary>
+    public async Task<bool> ClaimAndStillPendingAsync(
+        string server, string token, long instanceId, string slot, CancellationToken ct = default)
+    {
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            var decision = await CheckStateAsync(server, token, instanceId, slot, attempt > 0, ct);
+            if (decision == StateDecision.Allow) return true;
+            if (decision != StateDecision.Wait) return false;
+            try
+            {
+                await Task.Delay(1500, ct);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+        return false;
+    }
+
+    private async Task<StateDecision> CheckStateAsync(
+        string server, string token, long instanceId, string slot, bool deferred, CancellationToken ct)
+    {
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(TimeSpan.FromSeconds(3));
+        try
+        {
+            var query = $"/api/v1/instances/{instanceId}/state?claim=1&slot={Uri.EscapeDataString(slot ?? "default")}"
+                + (deferred ? "&deferred=1" : "");
+            using var req = new HttpRequestMessage(HttpMethod.Get, BaseOf(server) + query);
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            var resp = await _http.SendAsync(req, cts.Token);
+            if (!resp.IsSuccessStatusCode) return StateDecision.Allow;
+            var text = await resp.Content.ReadAsStringAsync(cts.Token);
+            using var doc = JsonDocument.Parse(text);
+            var root = doc.RootElement;
+            var status = root.TryGetProperty("status", out var s) ? s.GetString() : "pending";
+            if (status != "pending") return StateDecision.Deny;
+            if (root.TryGetProperty("snoozed", out var sz) && sz.GetBoolean()) return StateDecision.Deny;
+            if (root.TryGetProperty("muted", out var mu) && mu.GetBoolean()) return StateDecision.Deny;
+            if (root.TryGetProperty("allowed", out var allowed) && !allowed.GetBoolean())
+            {
+                var reason = root.TryGetProperty("reason", out var r) ? r.GetString() ?? "" : "";
+                if (!deferred && reason == "wait_primary") return StateDecision.Wait;
+                return StateDecision.Deny;
+            }
+            return StateDecision.Allow;
+        }
+        catch
+        {
+            return StateDecision.Allow;
+        }
+    }
+
     public async Task<(string username, string role)> MeAsync(string server, string token, CancellationToken ct = default)
     {
         using var req = new HttpRequestMessage(HttpMethod.Get, server.TrimEnd('/') + "/api/v1/auth/me");

@@ -37,6 +37,7 @@ CREATE TABLE IF NOT EXISTS device (
   plan_version INTEGER NOT NULL DEFAULT 0,
   last_seen_at TEXT,
   mute_until   TEXT,
+  is_primary   INTEGER NOT NULL DEFAULT 0,
   created_at   TEXT NOT NULL,
   expires_at   TEXT NOT NULL,
   revoked_at   TEXT
@@ -131,6 +132,27 @@ CREATE TABLE IF NOT EXISTS goal (
   deleted_at    TEXT
 );
 
+CREATE TABLE IF NOT EXISTS reminder_claim (
+  user_id     INTEGER NOT NULL,
+  instance_id INTEGER NOT NULL,
+  slot        TEXT NOT NULL,
+  device_id   INTEGER,
+  claimed_at  TEXT NOT NULL,
+  PRIMARY KEY (user_id, instance_id, slot)
+);
+
+CREATE TABLE IF NOT EXISTS reminder_event (
+  id          INTEGER PRIMARY KEY,
+  user_id     INTEGER NOT NULL,
+  instance_id INTEGER,
+  task_title  TEXT,
+  device_id   INTEGER,
+  device_name TEXT,
+  event       TEXT NOT NULL,
+  detail      TEXT,
+  created_at  TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS calendar_subscription (
   user_id          INTEGER PRIMARY KEY REFERENCES user(id),
   token            TEXT NOT NULL UNIQUE,
@@ -215,3 +237,4 @@ CREATE INDEX IF NOT EXISTS ix_focus_user_time ON focus_session(user_id, started_
 CREATE INDEX IF NOT EXISTS ix_block_user_date ON time_block(user_id, deleted_at, date, start_time);
 CREATE INDEX IF NOT EXISTS ix_api_token_user ON api_token(user_id, revoked_at);
 CREATE INDEX IF NOT EXISTS ix_webhook_user ON webhook_endpoint(user_id, deleted_at);
+CREATE INDEX IF NOT EXISTS ix_reminder_event_user_time ON reminder_event(user_id, created_at);

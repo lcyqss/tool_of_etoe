@@ -112,7 +112,7 @@ public final class EtScheduler {
         if (am == null) return;
         for (String s : EtStore.alarmIds(c)) {
             try {
-                am.cancel(fireIntent(c, Integer.parseInt(s), 0, "", "", false, "", true));
+                am.cancel(fireIntent(c, Integer.parseInt(s), 0, "", "", false, "", true, ""));
             } catch (Exception ignored) {}
         }
         EtStore.saveAlarmIds(c, new HashSet<String>());
@@ -182,7 +182,7 @@ public final class EtScheduler {
             if (muteClient != null && muteClient.has("muteUntil") && !muteClient.isNull("muteUntil")) {
                 long until = parseIso(muteClient.optString("muteUntil", ""));
                 if (until > now) {
-                    scheduleOne(am, c, MUTE_END_ID, until, 0, "", "", false, "mute_end", false);
+                    scheduleOne(am, c, MUTE_END_ID, until, 0, "", "", false, "mute_end", false, "");
                     ids.add(String.valueOf(MUTE_END_ID));
                     count++;
                 }
@@ -213,7 +213,8 @@ public final class EtScheduler {
                     int id = notificationId(instanceId, SNOOZE_SLOT);
                     ids.add(String.valueOf(id));
                     // 推迟是用户主动要的，不占「每天最多响 N 次」的额度
-                    scheduleOne(am, c, id, snoozeAt, instanceId, title, body.isEmpty() ? "推迟后的提醒" : body, false, "snooze", canSnooze);
+                    scheduleOne(am, c, id, snoozeAt, instanceId, title, body.isEmpty() ? "推迟后的提醒" : body, false, "snooze", canSnooze,
+                        "snooze:" + (snoozeAt / 60000L));
                     count++;
                 }
             }
@@ -250,7 +251,8 @@ public final class EtScheduler {
                 ids.add(String.valueOf(id));
                 // 「最后一次」按每日提醒额度算，不是按提前量个数
                 boolean isLast = (remindCount + k + 1) >= remindMax;
-                scheduleOne(am, c, id, at, instanceId, text, body, isLast, "auto", canSnooze);
+                scheduleOne(am, c, id, at, instanceId, text, body, isLast, "auto", canSnooze,
+                    "auto:" + offset);
                 count++;
             }
 
@@ -269,7 +271,8 @@ public final class EtScheduler {
                         am, c, id, at, instanceId,
                         "还没完成：" + title,
                         body.isEmpty() ? "已经过了 " + nudgeOffsets.get(k) + " 分钟" : body,
-                        false, "nudge", canSnooze
+                        false, "nudge", canSnooze,
+                        "nudge:" + (8000 + k)
                     );
                     count++;
                 }
@@ -315,7 +318,8 @@ public final class EtScheduler {
             Set<String> ids = EtStore.alarmIds(c);
             ids.add(String.valueOf(id));
             EtStore.saveAlarmIds(c, ids);
-            scheduleOne(am, c, id, at, instanceId, title, "推迟后的提醒", false, "snooze", true);
+            scheduleOne(am, c, id, at, instanceId, title, "推迟后的提醒", false, "snooze", true,
+                "snooze:" + (at / 60000L));
         } catch (Exception ignored) {
         }
     }
@@ -345,7 +349,7 @@ public final class EtScheduler {
         cal.set(java.util.Calendar.MILLISECOND, 0);
         if (cal.getTimeInMillis() <= now) cal.add(java.util.Calendar.DAY_OF_MONTH, 1);
         long at = cal.getTimeInMillis();
-        scheduleOne(am, c, id, at, 0, "", "", false, kind, false);
+        scheduleOne(am, c, id, at, 0, "", "", false, kind, false, "");
         ids.add(String.valueOf(id));
         return 1;
     }
@@ -353,13 +357,13 @@ public final class EtScheduler {
     private static void scheduleOne(
         AlarmManager am, Context c, int id, long at, long instanceId, String title, String body, boolean last
     ) {
-        scheduleOne(am, c, id, at, instanceId, title, body, last, "auto", true);
+        scheduleOne(am, c, id, at, instanceId, title, body, last, "auto", true, "");
     }
 
     private static void scheduleOne(
-        AlarmManager am, Context c, int id, long at, long instanceId, String title, String body, boolean last, String kind, boolean canSnooze
+        AlarmManager am, Context c, int id, long at, long instanceId, String title, String body, boolean last, String kind, boolean canSnooze, String slot
     ) {
-        PendingIntent pi = fireIntent(c, id, instanceId, title, body, last, kind, canSnooze);
+        PendingIntent pi = fireIntent(c, id, instanceId, title, body, last, kind, canSnooze, slot);
         Intent showIntent = new Intent(c, MainActivity.class);
         PendingIntent showPi = PendingIntent.getActivity(
             c, id, showIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
@@ -389,7 +393,7 @@ public final class EtScheduler {
     public static void scheduleRaw(Context c, int id, long at, long instanceId, String title, String body, boolean last, boolean canSnooze) {
         AlarmManager am = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
         if (am == null || at <= System.currentTimeMillis()) return;
-        scheduleOne(am, c, id, at, instanceId, title, body, last, "", canSnooze);
+        scheduleOne(am, c, id, at, instanceId, title, body, last, "", canSnooze, "");
     }
 
     /** 10 秒后弹一条，用来验证「闹钟 + 通知」整条链路 */
@@ -397,7 +401,7 @@ public final class EtScheduler {
         AlarmManager am = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
         if (am == null) return;
         long at = System.currentTimeMillis() + seconds * 1000L;
-        PendingIntent pi = fireIntent(c, 990001, 0, "提醒测试成功", "这条能弹，说明闹钟和通知都通", false, "", true);
+        PendingIntent pi = fireIntent(c, 990001, 0, "提醒测试成功", "这条能弹，说明闹钟和通知都通", false, "", true, "");
         try {
             am.setAlarmClock(new AlarmManager.AlarmClockInfo(at, null), pi);
         } catch (SecurityException e) {
@@ -405,7 +409,7 @@ public final class EtScheduler {
         }
     }
 
-    private static PendingIntent fireIntent(Context c, int id, long instanceId, String title, String body, boolean last, String kind, boolean canSnooze) {
+    private static PendingIntent fireIntent(Context c, int id, long instanceId, String title, String body, boolean last, String kind, boolean canSnooze, String slot) {
         Intent i = new Intent(c, EtFireReceiver.class).setAction(ACTION_FIRE);
         i.putExtra("instanceId", instanceId);
         i.putExtra("title", title);
@@ -413,6 +417,7 @@ public final class EtScheduler {
         i.putExtra("last", last);
         i.putExtra("kind", kind);
         i.putExtra("canSnooze", canSnooze);
+        i.putExtra("slot", slot);
         return PendingIntent.getBroadcast(
             c, id, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );

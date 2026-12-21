@@ -21,10 +21,12 @@ import { addClient, addStream, clientCount, clientCounts } from "./realtime.ts";
 import { backupInfo } from "./backupInfo.ts";
 import { generateRecoveryCodes, generateTotpSecret, normalizeRecoveryCode, otpauthUri, verifyTotp } from "./totp.ts";
 import { dispatchWebhookEvent, deliverTestWebhook, webhookEndpointById, webhookEndpointOut, webhookSecret, WEBHOOK_EVENTS } from "./webhooks.ts";
+import { claimReminder, getReminderPolicy, logReminderEvent } from "./reminders.ts";
 import {
   assertEnabled,
   cookieIsSecure,
   currentUser,
+  deviceIdOf,
   requireAdmin,
   requireUser,
   revokeAll,
@@ -297,11 +299,33 @@ export async function registerRoutes(app: FastifyInstance) {
     const user = requireUser(req);
     const rows = db
       .prepare(
-        "SELECT id, name, platform, app_version, last_seen_at, mute_until, created_at, expires_at, revoked_at FROM device WHERE user_id = ? AND revoked_at IS NULL ORDER BY id",
+        "SELECT id, name, platform, app_version, last_seen_at, mute_until, is_primary, created_at, expires_at, revoked_at FROM device WHERE user_id = ? AND revoked_at IS NULL ORDER BY (is_primary = 1) DESC, id",
       )
       .all(user.id) as unknown as Record<string, unknown>[];
     return rows.map(deviceOut);
 
+  });
+
+  app.post("/api/v1/devices/:id/primary", async (req) => {
+    const user = requireUser(req);
+    const id = Number((req.params as { id: string }).id);
+    const row = db
+      .prepare("SELECT id FROM device WHERE id = ? AND user_id = ? AND revoked_at IS NULL")
+      .get(id, user.id);
+    if (!row) throw new ApiError(404, "NOT_FOUND", "设备不存在");
+    db.exec("BEGIN");
+    try {
+      db.prepare("UPDATE device SET is_primary = CASE WHEN id = ? THEN 1 ELSE 0 END WHERE user_id = ?").run(
+        id,
+        user.id,
+      );
+      db.exec("COMMIT");
+    } catch (err) {
+      db.exec("ROLLBACK");
+      throw err;
+    }
+    bumpPlan(user.id);
+    return { ok: true, primaryDeviceId: id };
   });
 
   app.delete("/api/v1/devices/:id", async (req) => {
@@ -462,7 +486,7 @@ export async function registerRoutes(app: FastifyInstance) {
 
     const devices = db
       .prepare(
-        "SELECT id, name, platform, app_version, last_seen_at, mute_until, created_at, expires_at, revoked_at FROM device WHERE user_id = ? AND revoked_at IS NULL ORDER BY id",
+        "SELECT id, name, platform, app_version, last_seen_at, mute_until, is_primary, created_at, expires_at, revoked_at FROM device WHERE user_id = ? AND revoked_at IS NULL ORDER BY (is_primary = 1) DESC, id",
       )
       .all(user.id) as unknown as Record<string, unknown>[];
     const inbox = db
@@ -1608,7 +1632,7 @@ export async function registerRoutes(app: FastifyInstance) {
     const nowMs = Date.now();
     const snoozeAt = inst.snooze_until ? new Date(inst.snooze_until).getTime() : 0;
     const muteAt = inst.mute_until ? new Date(inst.mute_until).getTime() : 0;
-    return {
+    const base = {
       id: inst.id,
       status: inst.status,
       dueAt: inst.due_at,
@@ -1620,6 +1644,21 @@ export async function registerRoutes(app: FastifyInstance) {
       remindCount: inst.remind_count,
       remindMax: inst.remind_max,
     };
+    const q = (req.query ?? {}) as Record<string, string | undefined>;
+    if (q.claim === "1") {
+      const slot = typeof q.slot === "string" ? q.slot : "default";
+      const deferred = q.deferred === "1" || q.deferred === "true";
+      const claim = claimReminder(
+        user.id,
+        deviceIdOf(user),
+        id,
+        slot,
+        deferred,
+        inst.title_snapshot || inst.task_title,
+      );
+      return { ...base, ...claim };
+    }
+    return base;
   });
 
   app.post("/api/v1/instances/:id/:action", async (req) => {
@@ -1681,6 +1720,15 @@ export async function registerRoutes(app: FastifyInstance) {
             : new Date(Date.now() + minutes * 60_000).toISOString();
         db.prepare("UPDATE task_instance SET mute_until = ?, snooze_until = NULL WHERE id = ?").run(until, id);
         bumpPlan(user.id);
+        if (via === "notification") {
+          logReminderEvent(user.id, {
+            instanceId: id,
+            title: inst.title_snapshot || inst.task_title,
+            deviceId: deviceIdOf(user),
+            event: "action",
+            detail: "mute",
+          });
+        }
         return { ...instanceOut(instanceById(id, user.id)!), mutedUntil: until };
       }
       case "unmute":
@@ -1729,6 +1777,13 @@ export async function registerRoutes(app: FastifyInstance) {
                   acted_kind = NULL
             WHERE id = ?`,
         ).run(next, nowIso(), id);
+        logReminderEvent(user.id, {
+          instanceId: id,
+          title: inst.title_snapshot || inst.task_title,
+          deviceId: deviceIdOf(user),
+          event: "fired",
+          detail: kind,
+        });
         // 计数变了要让其他设备跟着刷新（否则界面上「已提醒 N 次」一直不动）
         bumpPlan(user.id);
         return { ...instanceOut(instanceById(id, user.id)!), remindersLeft: Math.max(0, max - next) };
@@ -1739,6 +1794,17 @@ export async function registerRoutes(app: FastifyInstance) {
 
     bumpPlan(user.id);
     const updated = instanceById(id, user.id)!;
+    if (via === "notification" && ["done", "skip", "snooze"].includes(action)) {
+      const detail =
+        action === "snooze" && typeof body.minutes === "number" ? `snooze ${body.minutes}分钟` : action;
+      logReminderEvent(user.id, {
+        instanceId: id,
+        title: updated.title_snapshot || updated.task_title,
+        deviceId: deviceIdOf(user),
+        event: "action",
+        detail,
+      });
+    }
     if (action === "done" && inst.status !== "done") {
       dispatchWebhookEvent(user.id, "task.completed", {
         instanceId: updated.id,
@@ -1807,7 +1873,93 @@ export async function registerRoutes(app: FastifyInstance) {
         WHERE id = ?`,
     ).run(dueDate, dueAt, nowIso(), inst.due_date, inst.due_date, id);
     bumpPlan(user.id);
-    return instanceOut(instanceById(id, user.id)!);
+    const updated = instanceById(id, user.id)!;
+    if (body.via === "notification") {
+      logReminderEvent(user.id, {
+        instanceId: id,
+        title: updated.title_snapshot || updated.task_title,
+        deviceId: deviceIdOf(user),
+        event: "action",
+        detail: "tomorrow",
+      });
+    }
+    return instanceOut(updated);
+  });
+
+  // ---------- 提醒排障 ----------
+  app.get("/api/v1/reminders/diagnostics", async (req) => {
+    const user = requireUser(req);
+    const q = (req.query ?? {}) as Record<string, string | undefined>;
+    const limit = Math.min(200, Math.max(10, Number(q.limit ?? 80) || 80));
+    const settings = getSettings(user.id);
+    const policy = getReminderPolicy(user.id, user.timezone, settings);
+    const devices = db
+      .prepare(
+        `SELECT id, name, platform, is_primary, last_seen_at
+           FROM device
+          WHERE user_id = ? AND revoked_at IS NULL
+          ORDER BY (is_primary = 1) DESC, id`,
+      )
+      .all(user.id) as unknown as {
+      id: number;
+      name: string;
+      platform: string;
+      is_primary: number;
+      last_seen_at: string | null;
+    }[];
+    const eventRows = db
+      .prepare(
+        `SELECT id, instance_id, task_title, device_id, device_name, event, detail, created_at
+           FROM reminder_event
+          WHERE user_id = ?
+          ORDER BY id DESC
+          LIMIT ?`,
+      )
+      .all(user.id, limit) as unknown as {
+      id: number;
+      instance_id: number | null;
+      task_title: string | null;
+      device_id: number | null;
+      device_name: string | null;
+      event: string;
+      detail: string | null;
+      created_at: string;
+    }[];
+    const countRows = db
+      .prepare(
+        `SELECT event, COUNT(*) AS n
+           FROM reminder_event
+          WHERE user_id = ? AND created_at >= ?
+          GROUP BY event`,
+      )
+      .all(user.id, new Date(Date.now() - 24 * 3600_000).toISOString()) as unknown as {
+      event: string;
+      n: number;
+    }[];
+    const counts24h: Record<string, number> = {};
+    for (const r of countRows) counts24h[r.event] = Number(r.n);
+    return {
+      serverTime: nowIso(),
+      policy,
+      devices: devices.map((d) => ({
+        id: d.id,
+        name: d.name,
+        platform: d.platform,
+        isPrimary: d.is_primary === 1,
+        lastSeenAt: d.last_seen_at,
+      })),
+      events: eventRows.map((e) => ({
+        id: e.id,
+        instanceId: e.instance_id,
+        taskTitle: e.task_title,
+        deviceId: e.device_id,
+        deviceName: e.device_name,
+        event: e.event,
+        detail: e.detail,
+        createdAt: e.created_at,
+      })),
+      counts24h,
+    };
   });
 
   // ---------- 提醒计划 ----------
@@ -1843,6 +1995,7 @@ export async function registerRoutes(app: FastifyInstance) {
     return reply.header("ETag", etag).send({
       planVersion: version,
       client: {
+        reminderPolicy: getReminderPolicy(user.id, user.timezone, settings),
         syncMinutes: syncMinutes(),
         quietHours: settings.quietHours,
         // 通知上「N 分钟后」用哪一档：取用户设置里的第一个

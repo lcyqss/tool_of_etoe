@@ -3102,6 +3102,68 @@ textarea.control {
   gap: 6px;
 }
 
+.device-actions {
+  display: flex;
+  gap: 6px;
+  flex: none;
+}
+.device-primary-badge {
+  margin-left: 4px;
+}
+.diag-policy {
+  line-height: 1.6;
+}
+.diag-events {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+  margin-bottom: 12px;
+}
+.diag-event {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  background: #fff;
+}
+.diag-event:last-child {
+  border-bottom: none;
+}
+.diag-event-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.diag-event-title {
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 320px;
+}
+.diag-event-meta {
+  flex: none;
+  text-align: right;
+}
+.badge.diag-fired {
+  background: #e7f4ec;
+  color: #1f6b3d;
+}
+.badge.diag-suppressed {
+  background: #f1eee8;
+  color: #7a6a55;
+}
+.badge.diag-action {
+  background: #e8effa;
+  color: #295796;
+}
+
 @media (max-width: 640px) {
   .cal-grid {
     min-width: 620px;

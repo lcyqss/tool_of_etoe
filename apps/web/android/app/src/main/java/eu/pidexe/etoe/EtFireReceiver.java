@@ -33,6 +33,7 @@ public class EtFireReceiver extends BroadcastReceiver {
         final boolean report = intent.getBooleanExtra("report", true);
         // kind 为空表示"这次不算数"（比如免打扰压后的重排）
         final String kind = intent.getStringExtra("kind");
+        final String slot = intent.getStringExtra("slot");
 
         final PendingResult pending = goAsync();
         final Context app = context.getApplicationContext();
@@ -55,8 +56,8 @@ public class EtFireReceiver extends BroadcastReceiver {
                 }
                 // 离线队列里还有这条的待补交操作：旧的本地提醒先别响
                 if (instanceId > 0 && EtPendingActions.blocksFire(app, instanceId, nowMs)) return;
-                // 状态核对：完成/跳过/已被推迟/今天不再，都不应该再弹
-                if (instanceId > 0 && !stillWorthFiring(app, instanceId)) return;
+                // 状态核对 + 多端认领：完成/跳过/已被推迟/今天不再，或被其它设备认领了，都不应该再弹
+                if (instanceId > 0 && !stillWorthFiring(app, instanceId, slot)) return;
                 showIt(app, instanceId, title, body, last, canSnooze, kind);
             } finally {
                 pending.finish();
@@ -65,17 +66,41 @@ public class EtFireReceiver extends BroadcastReceiver {
     }
 
     /** 网络失败时返回 true：宁可多响一次，也不要因为没网漏掉提醒 */
-    private static boolean stillWorthFiring(Context app, long instanceId) {
+    private static boolean stillWorthFiring(Context app, long instanceId, String slot) {
+        String safeSlot = (slot == null || slot.isEmpty()) ? "default" : slot;
+        String encoded;
         try {
-            JSONObject st = new JSONObject(
-                EtApi.getQuick(app, "/instances/" + instanceId + "/state", CHECK_TIMEOUT_MS)
-            );
-            if (!"pending".equals(st.optString("status", "pending"))) return false;
-            if (st.optBoolean("snoozed", false) || st.optBoolean("muted", false)) return false;
-            return true;
+            encoded = java.net.URLEncoder.encode(safeSlot, "UTF-8");
         } catch (Exception e) {
-            return true;
+            encoded = "default";
         }
+        for (int attempt = 0; attempt < 2; attempt++) {
+            try {
+                String path = "/instances/" + instanceId + "/state?claim=1&slot=" + encoded
+                    + (attempt > 0 ? "&deferred=1" : "");
+                JSONObject st = new JSONObject(EtApi.getQuick(app, path, CHECK_TIMEOUT_MS));
+                if (!"pending".equals(st.optString("status", "pending"))) return false;
+                if (st.optBoolean("snoozed", false) || st.optBoolean("muted", false)) return false;
+                if (st.has("allowed") && !st.optBoolean("allowed", true)) {
+                    String reason = st.optString("reason", "");
+                    if ("wait_primary".equals(reason) && attempt == 0) {
+                        // 主设备优先：先等一小会儿让主设备认领；主设备离线时自己延迟补位
+                        long deferMs = Math.max(300L, st.optLong("deferMs", 1500L));
+                        try {
+                            Thread.sleep(deferMs);
+                        } catch (InterruptedException ignored) {
+                            return false;
+                        }
+                        continue;
+                    }
+                    return false;
+                }
+                return true;
+            } catch (Exception e) {
+                return true;
+            }
+        }
+        return true;
     }
 
     /** 静默结束时给一条汇总，不逐条补发夜间错过的提醒 */

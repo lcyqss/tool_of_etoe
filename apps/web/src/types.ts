@@ -72,6 +72,8 @@ export interface Settings {
   overduePromptDays: number;
   /** 逾期催促：过点没做再追两次（默认 +30 / +90 分钟，23:00 后不催） */
   overdueNudge: { enabled: boolean; offsets: number[] };
+  /** 多端提醒路由：all 全部设备都响；primary 主设备优先（离线时其它设备延迟补位） */
+  reminderRouting: "all" | "primary";
 }
 
 export interface Device {
@@ -80,6 +82,7 @@ export interface Device {
   platform: "android" | "windows";
   lastSeenAt: string;
   planVersion: number;
+  isPrimary: boolean;
 }
 
 /** 目标任务：数值型进度（读完 N 本书、跑 N 公里等） */

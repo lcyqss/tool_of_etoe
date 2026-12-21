@@ -707,7 +707,7 @@ public sealed class TrayApp : ApplicationContext
         if (IsMuted(now)) return;
         if (InQuiet(now)) return;
 
-        var due = new List<(PlanItem item, int offset, bool last)>();
+        var due = new List<(PlanItem item, int offset, bool last, string slot, string kind)>();
         var pendingActions = PendingActions.Snapshot();
 
         foreach (var item in _state.Items)
@@ -725,8 +725,7 @@ public sealed class TrayApp : ApplicationContext
                     var localKey = $"localsnooze:{item.InstanceId}:{localUntil:yyyyMMddHHmm}";
                     if (_state.Fired.Contains(localKey)) continue;
                     _state.Fired.Add(localKey);
-                    due.Add((item, 0, false));
-                    _ = ReportRemindedAsync(item.InstanceId, "snooze");
+                    due.Add((item, 0, false, $"snooze:{localUntil.ToUnixTimeSeconds() / 60}", "snooze"));
                 }
                 continue; // 离线推迟生效前不跑旧的提前量/催促
             }
@@ -743,9 +742,7 @@ public sealed class TrayApp : ApplicationContext
                     if (!_state.Fired.Contains(snoozeKey))
                     {
                         _state.Fired.Add(snoozeKey);
-                        due.Add((item, 0, false));
-                        // 推迟后的提醒也计入"响过几次"，但不占额度
-                        _ = ReportRemindedAsync(item.InstanceId, "snooze");
+                        due.Add((item, 0, false, $"snooze:{until.ToUnixTimeSeconds() / 60}", "snooze"));
                     }
                 }
             }
@@ -768,8 +765,7 @@ public sealed class TrayApp : ApplicationContext
                 firedNow++;
                 // 「最后一次」看的是每日提醒额度，不是提前量个数：只设了「到点」时额度还剩 2 次，不该标成最后一次
                 var isLastAllowed = item.RemindCount + firedNow >= item.RemindMax;
-                due.Add((item, offset, isLastAllowed));
-                _ = ReportRemindedAsync(item.InstanceId);
+                due.Add((item, offset, isLastAllowed, $"auto:{offset}", "auto"));
             }
 
             // 逾期催促：过点没做再追两次（默认 +30 / +90 分钟）。
@@ -788,9 +784,7 @@ public sealed class TrayApp : ApplicationContext
                     var key = $"nudge:{item.InstanceId}:{minutes}:{at:yyyyMMddHHmm}";
                     if (_state.Fired.Contains(key)) continue;
                     _state.Fired.Add(key);
-                    due.Add((item, NudgeBase + k, false));
-                    // 催促也算"响过一次"，但不占每日额度
-                    _ = ReportRemindedAsync(item.InstanceId, "nudge");
+                    due.Add((item, NudgeBase + k, false, $"nudge:{NudgeBase + k}", "nudge"));
                 }
             }
         }
@@ -800,11 +794,12 @@ public sealed class TrayApp : ApplicationContext
 
         if (due.Count == 1)
         {
-            ShowToast(due[0].item, due[0].offset, due[0].last);
+            ShowToast(due[0].item, due[0].offset, due[0].last, due[0].slot, due[0].kind);
         }
         else
         {
             // 睡眠/离线期间错过一堆：合并成一条，别连弹
+            foreach (var d in due) _ = ReportRemindedAsync(d.item.InstanceId, d.kind);
             var first = due[0].item;
             new ToastContentBuilder()
                 .AddArgument("action", "open")
@@ -815,15 +810,17 @@ public sealed class TrayApp : ApplicationContext
         }
     }
 
-    private async void ShowToast(PlanItem item, int offset, bool last)
+    private async void ShowToast(PlanItem item, int offset, bool last, string slot, string kind)
     {
-        // 弹之前先核对：别的设备可能已经完成/推迟/静音了，那就不弹。
-        // 网络不通时按原来的来（StillPendingAsync 内部吞掉异常返回 true）
-        if (!await _api.StillPendingAsync(_state.Server, _state.Token ?? "", item.InstanceId))
+        // 弹之前先核对并认领：别的设备可能已经完成/推迟/静音，或主设备已先响铃。
+        // 网络不通时按原来的来（内部吞掉异常返回 true）
+        if (!await _api.ClaimAndStillPendingAsync(_state.Server, _state.Token ?? "", item.InstanceId, slot))
         {
             // 调用方已经记过 Fired，这里直接跳过即可
             return;
         }
+        // 确认要响之后才上报「已提醒一次」，避免被抑制时也记到服务端
+        _ = ReportRemindedAsync(item.InstanceId, kind);
         var isNudge = offset >= NudgeBase;
         var nudgeMinutes = isNudge ? _nudgeRule.Offsets.ElementAtOrDefault(offset - NudgeBase) : 0;
         var title = isNudge

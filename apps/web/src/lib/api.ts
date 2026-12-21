@@ -185,8 +185,54 @@ export interface ApiDevice {
   platform: "android" | "windows";
   appVersion: string | null;
   lastSeenAt: string | null;
+  isPrimary?: boolean;
   createdAt: string;
   expiresAt: string;
+}
+
+export interface ApiReminderPolicy {
+  version: number;
+  timezone: string;
+  quietHours: { enabled: boolean; from: string; to: string };
+  snooze: { defaultMinutes: number; options: number[] };
+  digest: {
+    morning: { enabled: boolean; time: string };
+    evening: { enabled: boolean; time: string };
+  };
+  allDayRemindAt: string;
+  overdueNudge: { enabled: boolean; offsets: number[] };
+  overduePromptDays: number;
+  globalMuteUntil: string | null;
+  routing: {
+    mode: "all" | "primary";
+    primaryDeviceId: number | null;
+    deferMs: number;
+    claimWindowSeconds: number;
+  };
+  localAlarmFirst: boolean;
+}
+
+export interface ApiReminderDiagnostics {
+  serverTime: string;
+  policy: ApiReminderPolicy;
+  devices: {
+    id: number;
+    name: string;
+    platform: string;
+    isPrimary: boolean;
+    lastSeenAt: string | null;
+  }[];
+  events: {
+    id: number;
+    instanceId: number | null;
+    taskTitle: string | null;
+    deviceId: number | null;
+    deviceName: string | null;
+    event: string;
+    detail: string | null;
+    createdAt: string;
+  }[];
+  counts24h: Record<string, number>;
 }
 
 export interface ApiAdminUser {
@@ -592,6 +638,10 @@ export const api = {
     }),
   devices: () => request<ApiDevice[]>("/devices"),
   removeDevice: (id: number) => request<{ ok: true }>(`/devices/${id}`, { method: "DELETE" }),
+  setDevicePrimary: (id: number) =>
+    request<{ ok: true; primaryDeviceId: number }>(`/devices/${id}/primary`, { method: "POST", body: "{}" }),
+  reminderDiagnostics: (limit = 80) =>
+    request<ApiReminderDiagnostics>(`/reminders/diagnostics?limit=${limit}`),
   clearData: (scope: "tasks" | "archived", confirm: string) =>
     request<{ ok: true; removed: { tasks: number; instances: number; projects: number } }>("/me/clear", {
       method: "POST",

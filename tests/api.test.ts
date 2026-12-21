@@ -980,6 +980,114 @@ test("日历订阅：令牌地址、免头 ICS、时间块导出与 UNTIL 修正
   assert.match(exportIcs.text, /SUMMARY:订阅时间块/);
 });
 
+test("统一 ReminderPolicy、主设备优先与通知排障事件", async () => {
+  const c = new Client();
+  assert.equal((await c.post("/auth/login", { username: "tzuser", password: "password123" })).status, 200);
+  assert.equal((await c.patch("/settings", { reminderRouting: "bad" })).status, 400);
+
+  const loginA = await new Client().post("/auth/login", {
+    username: "tzuser",
+    password: "password123",
+    device: { name: "主手机", platform: "android" },
+  });
+  assert.equal(loginA.status, 200, loginA.text);
+  const loginB = await new Client().post("/auth/login", {
+    username: "tzuser",
+    password: "password123",
+    device: { name: "备用电脑", platform: "windows" },
+  });
+  assert.equal(loginB.status, 200, loginB.text);
+  const tokenA = loginA.data.device.token as string;
+  const idA = loginA.data.device.id as number;
+  const tokenB = loginB.data.device.token as string;
+  const idB = loginB.data.device.id as number;
+  const a = new Client();
+  a.bearer = tokenA;
+  const b = new Client();
+  b.bearer = tokenB;
+
+  assert.equal((await admin.post(`/devices/${idA}/primary`, {})).status, 404);
+  const primary = await c.post(`/devices/${idA}/primary`, {});
+  assert.equal(primary.status, 200, primary.text);
+  assert.equal(primary.data.primaryDeviceId, idA);
+  const devices = await c.get("/devices");
+  assert.equal(devices.data.find((d: any) => d.id === idA).isPrimary, true);
+  assert.equal(devices.data.find((d: any) => d.id === idB).isPrimary, false);
+  assert.equal((await c.patch("/settings", { reminderRouting: "primary" })).status, 200);
+
+  const plan = await c.get("/plan");
+  assert.equal(plan.status, 200);
+  const policy = plan.data.client.reminderPolicy;
+  assert.equal(policy.version, 1);
+  assert.equal(policy.routing.mode, "primary");
+  assert.equal(policy.routing.primaryDeviceId, idA);
+  assert.equal(policy.routing.deferMs, 1500);
+  assert.equal(policy.routing.claimWindowSeconds, 300);
+  assert.equal(policy.localAlarmFirst, true);
+  assert.ok(policy.quietHours && policy.snooze && policy.digest && policy.overdueNudge);
+  assert.ok(policy.snooze.options.length >= 1);
+
+  const today = (await bootstrap(c)).today as string;
+  const task = await createTask(c, { title: "主设备优先测试", startDate: today });
+  const inst = await findInstance(c, task.id);
+  const slot = encodeURIComponent("auto:test-slot");
+
+  // 非主设备先等主设备；主设备认领后非主设备被抑制
+  const r1 = await b.get(`/instances/${inst.id}/state?claim=1&slot=${slot}`);
+  assert.equal(r1.status, 200, r1.text);
+  assert.equal(r1.data.allowed, false);
+  assert.equal(r1.data.reason, "wait_primary");
+  assert.equal(r1.data.deferMs, 1500);
+  const r2 = await a.get(`/instances/${inst.id}/state?claim=1&slot=${slot}`);
+  assert.equal(r2.status, 200, r2.text);
+  assert.equal(r2.data.allowed, true);
+  const r3 = await b.get(`/instances/${inst.id}/state?claim=1&deferred=1&slot=${slot}`);
+  assert.equal(r3.status, 200, r3.text);
+  assert.equal(r3.data.allowed, false);
+  assert.equal(r3.data.reason, "claimed_by_other");
+  const r4 = await a.get(`/instances/${inst.id}/state?claim=1&slot=${slot}`);
+  assert.equal(r4.status, 200);
+  assert.equal(r4.data.allowed, true);
+
+  // 未带 claim 参数的原有 /state 行为保持
+  const plain = await a.get(`/instances/${inst.id}/state`);
+  assert.equal(plain.status, 200);
+  assert.equal(plain.data.status, "pending");
+  assert.equal(plain.data.allowed, undefined);
+
+  // 切回全部设备模式：非主设备不再等待/被抑制
+  assert.equal((await c.patch("/settings", { reminderRouting: "all" })).status, 200);
+  const r5 = await b.get(`/instances/${inst.id}/state?claim=1&slot=${slot}`);
+  assert.equal(r5.status, 200);
+  assert.equal(r5.data.allowed, true);
+
+  // 事件记录：抑制、响铃、通知操作
+  assert.equal((await a.post(`/instances/${inst.id}/reminded`, { kind: "auto" })).status, 200);
+  assert.equal(
+    (await a.post(`/instances/${inst.id}/done`, { by: "android", via: "notification" })).status,
+    200,
+  );
+
+  const diag = await c.get("/reminders/diagnostics?limit=20");
+  assert.equal(diag.status, 200, diag.text);
+  assert.equal(diag.data.policy.routing.mode, "all");
+  assert.equal(diag.data.devices.find((d: any) => d.id === idA).isPrimary, true);
+  const events = diag.data.events as any[];
+  const suppressed = events.find((e) => e.event === "suppressed" && e.taskTitle === "主设备优先测试");
+  assert.ok(suppressed, "应记录被主设备抑制的事件");
+  assert.equal(suppressed.deviceName, "备用电脑");
+  assert.match(suppressed.detail, /主手机/);
+  const fired = events.find((e) => e.event === "fired" && e.taskTitle === "主设备优先测试");
+  assert.ok(fired, "应记录响铃事件");
+  assert.equal(fired.deviceName, "主手机");
+  assert.equal(fired.detail, "auto");
+  const action = events.find((e) => e.event === "action" && e.taskTitle === "主设备优先测试");
+  assert.ok(action, "应记录通知操作事件");
+  assert.equal(action.detail, "done");
+  assert.equal(diag.data.counts24h.fired >= 1, true);
+  assert.equal((await new Client().get("/reminders/diagnostics")).status, 401);
+});
+
 test("任务校验、kind/rrule 一致性与乐观锁", async () => {
   const today = (await bootstrap(admin)).today as string;
 

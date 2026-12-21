@@ -22,6 +22,7 @@ import { FocusTimer } from "./components/FocusTimer";
 import { TokenPanel } from "./components/TokenPanel";
 import { WebhookPanel } from "./components/WebhookPanel";
 import { CalendarSubscriptionPanel } from "./components/CalendarSubscriptionPanel";
+import { ReminderDiagnosticsPanel } from "./components/ReminderDiagnosticsPanel";
 import { ProjectDialog } from "./components/ProjectDialog";
 import { isNative } from "./native";
 import { bucketToday, nextOccurrence, remindLabel, repeatLabel } from "./lib/recurrence";
@@ -1912,6 +1913,16 @@ function SettingsView() {
     }
   }
 
+  async function setPrimaryDevice(id: string): Promise<void> {
+    try {
+      await api.setDevicePrimary(Number(id));
+      notify("已设为主设备；多端提醒路由为主设备优先时由它先响铃");
+      await reload();
+    } catch (e) {
+      notify(e instanceof Error ? e.message : "设置失败");
+    }
+  }
+
   function saveBlob(text: string, type: string, filename: string) {
     const blob = new Blob([text], { type });
     const a = document.createElement("a");
@@ -2058,6 +2069,31 @@ function SettingsView() {
             />
             <span>开启</span>
           </label>
+        </div>
+
+        <div className="setting-row">
+          <div>
+            <div className="setting-title">多端提醒路由</div>
+            <div className="hint">
+              {state.settings.reminderRouting === "primary"
+                ? "主设备优先：多台设备同时在线时只让主设备响铃；主设备离线约 1.5 秒后其它设备自动补位，避免漏提醒"
+                : "全部设备都响：手机和电脑各自提醒，并自动去重（通知栏操作首次选择优先）"}
+            </div>
+          </div>
+          <div className="chips routing-chips">
+            <button
+              className={`chip${state.settings.reminderRouting !== "primary" ? " on" : ""}`}
+              onClick={() => updateSettings({ reminderRouting: "all" })}
+            >
+              全部设备
+            </button>
+            <button
+              className={`chip${state.settings.reminderRouting === "primary" ? " on" : ""}`}
+              onClick={() => updateSettings({ reminderRouting: "primary" })}
+            >
+              主设备优先
+            </button>
+          </div>
         </div>
 
         <div className="setting-row">
@@ -2252,12 +2288,22 @@ function SettingsView() {
                 <div className="setting-title">
                   {d.name}
                   <em className="badge">{d.platform === "android" ? "手机" : "电脑"}</em>
+                  {d.isPrimary && (
+                    <em className="badge high device-primary-badge">主设备</em>
+                  )}
                 </div>
                 <div className="hint">{d.lastSeenAt ? `最后活跃 ${new Date(d.lastSeenAt).toLocaleString("zh-CN")}` : "从未同步"}</div>
               </div>
-              <button className="ghost sm danger" onClick={() => void removeDevice(d.id)}>
-                移除
-              </button>
+              <div className="device-actions">
+                {!d.isPrimary && (
+                  <button className="ghost sm" onClick={() => void setPrimaryDevice(d.id)}>
+                    设为主设备
+                  </button>
+                )}
+                <button className="ghost sm danger" onClick={() => void removeDevice(d.id)}>
+                  移除
+                </button>
+              </div>
             </div>
           ))
         )}
@@ -2266,6 +2312,7 @@ function SettingsView() {
       <TokenPanel />
       <WebhookPanel />
       <CalendarSubscriptionPanel />
+      <ReminderDiagnosticsPanel refreshKey={settingsSavedAt} />
 
       <section>
         <h3>账号</h3>

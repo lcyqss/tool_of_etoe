@@ -39,6 +39,7 @@ const EMPTY_STATE: AppState = {
     snoozeOptions: [10, 30, 60],
     overduePromptDays: 7,
     overdueNudge: { enabled: true, offsets: [30, 90] },
+    reminderRouting: "all",
   },
   devices: [],
   planVersion: 0,
@@ -137,6 +138,10 @@ function loadSnapshot(): Snapshot | null {
     if (!o || !o.state || !Array.isArray(o.state.tasks) || !Array.isArray(o.state.instances) || !o.me) return null;
     if (!Array.isArray(o.state.inbox)) o.state.inbox = [];
     if (!Array.isArray(o.state.goals)) o.state.goals = [];
+    if (Array.isArray(o.state.devices)) {
+      o.state.devices = o.state.devices.map((d) => ({ ...d, isPrimary: !!d.isPrimary }));
+    }
+    if (o.state.settings && !o.state.settings.reminderRouting) o.state.settings.reminderRouting = "all";
     if (typeof o.me.timezone !== "string" || !o.me.timezone) o.me.timezone = "Asia/Shanghai";
     return o;
   } catch {
@@ -380,6 +385,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         platform: d.platform,
         lastSeenAt: d.lastSeenAt ?? "",
         planVersion: instances.planVersion,
+        isPrimary: !!d.isPrimary,
       })),
       planVersion: instances.planVersion,
       lastSyncedAt: syncedAt,

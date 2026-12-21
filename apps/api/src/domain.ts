@@ -144,6 +144,8 @@ export const DEFAULT_SETTINGS = {
   // 逾期催促：过点没做就再追两次（+30 / +90 分钟），
   // 不占用"每天最多响几次"的额度，23:00 之后不再催
   overdueNudge: { enabled: true, offsets: [30, 90] },
+  // 多端提醒路由：all 全部设备都响；primary 主设备优先（主设备离线时其它设备延迟补位）
+  reminderRouting: "all" as "all" | "primary",
 };
 
 export type Settings = typeof DEFAULT_SETTINGS;
@@ -213,6 +215,7 @@ export function deviceOut(d: Record<string, unknown>) {
     appVersion: d.app_version,
     lastSeenAt: d.last_seen_at,
     muteUntil: d.mute_until,
+    isPrimary: d.is_primary === 1 || d.is_primary === true,
     createdAt: d.created_at,
     expiresAt: d.expires_at,
   };
@@ -257,6 +260,7 @@ const SETTING_KEYS = [
   "snoozeOptions",
   "overduePromptDays",
   "overdueNudge",
+  "reminderRouting",
 ] as const;
 
 /** 白名单校验并归一化设置补丁：拒绝未知字段，嵌套结构按当前值合并后校验 */
@@ -324,6 +328,13 @@ export function normalizeSettingsPatch(input: unknown, current: Settings): Parti
       next.offsets = positiveIntArrayField(v.offsets, "overdueNudge.offsets", 3, 0).sort((a, b) => a - b);
     }
     out.overdueNudge = next;
+  }
+
+  if (input.reminderRouting !== undefined) {
+    if (input.reminderRouting !== "all" && input.reminderRouting !== "primary") {
+      throw bad("多端提醒路由只能是 all 或 primary", "reminderRouting");
+    }
+    out.reminderRouting = input.reminderRouting;
   }
 
   return out;

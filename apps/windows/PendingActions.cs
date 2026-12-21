@@ -121,7 +121,7 @@ public static class PendingActions
                 break;
             case "tomorrow":
                 await api.PatchAsync(state.Server, state.Token, $"/instances/{a.InstanceId}",
-                    $"{{\"dueDate\":\"{a.DueDate}\"}}");
+                    $"{{\"dueDate\":\"{a.DueDate}\",\"via\":\"notification\"}}");
                 break;
         }
     }

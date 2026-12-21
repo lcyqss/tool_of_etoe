@@ -205,6 +205,35 @@ function initCalendarSubscriptionTable(): void {
   `);
 }
 
+function initReminderReliability(): void {
+  const cols = db.prepare("PRAGMA table_info(device)").all() as unknown as { name: string }[];
+  if (!cols.some((c) => c.name === "is_primary")) {
+    db.exec("ALTER TABLE device ADD COLUMN is_primary INTEGER NOT NULL DEFAULT 0");
+  }
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS reminder_claim (
+      user_id     INTEGER NOT NULL,
+      instance_id INTEGER NOT NULL,
+      slot        TEXT NOT NULL,
+      device_id   INTEGER,
+      claimed_at  TEXT NOT NULL,
+      PRIMARY KEY (user_id, instance_id, slot)
+    );
+    CREATE TABLE IF NOT EXISTS reminder_event (
+      id          INTEGER PRIMARY KEY,
+      user_id     INTEGER NOT NULL,
+      instance_id INTEGER,
+      task_title  TEXT,
+      device_id   INTEGER,
+      device_name TEXT,
+      event       TEXT NOT NULL,
+      detail      TEXT,
+      created_at  TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS ix_reminder_event_user_time ON reminder_event(user_id, created_at);
+  `);
+}
+
 function runMigrations(): void {
   db.exec("CREATE TABLE IF NOT EXISTS schema_migration (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)");
   const appliedRows = db.prepare("SELECT version FROM schema_migration").all() as unknown as { version: number }[];
@@ -219,6 +248,7 @@ function runMigrations(): void {
     { version: 7, name: "api-tokens", up: initApiTokenTable },
     { version: 8, name: "webhooks", up: initWebhookTable },
     { version: 9, name: "calendar-subscriptions", up: initCalendarSubscriptionTable },
+    { version: 10, name: "reminder-reliability", up: initReminderReliability },
   ];
   for (const m of migrations) {
     if (applied.has(m.version)) continue;

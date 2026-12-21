@@ -158,6 +158,14 @@ test("核心日常流程：初始化 → 快记 → 单次改期 → 完成 → 
   await expect(page.locator(".settings")).toContainText("日历订阅");
   await page.getByRole("button", { name: "生成订阅地址" }).click();
   await expect(page.locator(".calendar-sub-url")).toContainText("/api/v1/calendar.ics?token=cal_");
+  // 8.4 多端提醒路由与提醒排障：切到主设备优先后策略面板同步更新
+  await expect(page.locator(".settings")).toContainText("多端提醒路由");
+  await expect(page.locator(".settings")).toContainText("提醒排障");
+  await expect(page.locator(".diag-routing")).toContainText("全部设备都会提醒");
+  await page.locator(".routing-chips").getByRole("button", { name: "主设备优先" }).click();
+  await expect(page.locator(".diag-routing")).toContainText("主设备优先", { timeout: 10_000 });
+  await page.locator(".routing-chips").getByRole("button", { name: "全部设备" }).click();
+  await expect(page.locator(".diag-routing")).toContainText("全部设备都会提醒", { timeout: 10_000 });
 
   // 9. PWA 离线：等待 Service Worker 就绪并接管页面，断网刷新仍能打开并显示缓存快照
   await page.evaluate(async () => {

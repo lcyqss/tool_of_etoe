@@ -79,6 +79,12 @@ export function currentUser(req: FastifyRequest): UserRow | null {
   return row;
 }
 
+/** 当前请求是否来自设备令牌；是则返回 device id，否则 null（Web Cookie / API 令牌） */
+export function deviceIdOf(user: UserRow): number | null {
+  const v = (user as unknown as { device_id?: unknown }).device_id;
+  return typeof v === "number" ? v : null;
+}
+
 /** 被停用的账号即使还拿着有效令牌也不能用 */
 export function assertEnabled(user: UserRow): void {
   if (user.status === "disabled") {
