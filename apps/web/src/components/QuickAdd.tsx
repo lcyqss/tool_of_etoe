@@ -6,9 +6,10 @@ import { remindLabel, repeatLabel } from "../lib/recurrence";
 import type { Task } from "../types";
 
 export function QuickAdd({ onClose, initial = "" }: { onClose: () => void; initial?: string }) {
-  const { saveTask, today, state } = useStore();
+  const { saveTask, addInboxItem, today, state } = useStore();
   const [text, setText] = useState(initial);
   const [shake, setShake] = useState(false);
+  const [busy, setBusy] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -22,7 +23,26 @@ export function QuickAdd({ onClose, initial = "" }: { onClose: () => void; initi
     ? state.projects.find((p) => p.name.toLowerCase() === parsed.project!.toLowerCase()) ?? null
     : null;
 
+  async function captureInbox() {
+    const raw = text.trim();
+    if (!raw || busy) {
+      setShake(true);
+      window.setTimeout(() => setShake(false), 400);
+      return;
+    }
+    setBusy(true);
+    try {
+      await addInboxItem(raw);
+      onClose();
+    } catch {
+      /* 错误已通过 toast 提示，保持打开 */
+    } finally {
+      setBusy(false);
+    }
+  }
+
   function submit() {
+    if (busy) return;
     if (!hasTitle) {
       setShake(true);
       window.setTimeout(() => setShake(false), 400);
@@ -63,7 +83,7 @@ export function QuickAdd({ onClose, initial = "" }: { onClose: () => void; initi
           <input
             ref={inputRef}
             value={text}
-            placeholder="明天 9点 交周报 @工作 #汇报 提前1小时"
+            placeholder="快记一句话：明天 9点 交周报 @工作 #汇报 提前1小时"
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.nativeEvent.isComposing) submit();
@@ -101,10 +121,15 @@ export function QuickAdd({ onClose, initial = "" }: { onClose: () => void; initi
             )}
         </div>
         <div className="quick-foot">
-          <span className="hint">Enter 创建 · Esc 取消</span>
-          <button className="primary sm" onClick={submit}>
-            添加
-          </button>
+          <span className="hint">Enter 添加任务 · Esc 取消</span>
+          <div className="inline">
+            <button className="ghost sm" disabled={busy || !text.trim()} onClick={() => void captureInbox()}>
+              记到收集箱
+            </button>
+            <button className="primary sm" disabled={busy} onClick={submit}>
+              添加任务
+            </button>
+          </div>
         </div>
       </div>
     </div>

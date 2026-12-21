@@ -53,7 +53,7 @@ public sealed class SettingsForm : Form
         StartPosition = FormStartPosition.CenterScreen;
         MaximizeBox = false;
         MinimizeBox = false;
-        ClientSize = new Size(470, 745);
+        ClientSize = new Size(470, 660);
         Font = new Font("Microsoft YaHei UI", 9F);
         BackColor = Color.FromArgb(0xFB, 0xFA, 0xF7);
 
@@ -83,17 +83,65 @@ public sealed class SettingsForm : Form
         UpdateServerHint();
         _autostart.Checked = Autostart.IsEnabled();
 
-        var table = new TableLayoutPanel
+        TableLayoutPanel MakeTable()
+        {
+            var t = new TableLayoutPanel
+            {
+                Location = new Point(0, 46),
+                Size = new Size(ClientSize.Width, ClientSize.Height - 92),
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom,
+                ColumnCount = 2,
+                AutoScroll = true,
+                Padding = new Padding(18, 4, 12, 0),
+                Visible = false,
+            };
+            t.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 92));
+            t.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            return t;
+        }
+        var reminderTable = MakeTable();
+        var accountTable = MakeTable();
+        var connectionTable = MakeTable();
+        var helpTable = MakeTable();
+        var tableList = new[] { reminderTable, accountTable, connectionTable, helpTable };
+
+        var tabBar = new FlowLayoutPanel
         {
             Location = new Point(0, 0),
-            Size = new Size(ClientSize.Width, ClientSize.Height - 48),
-            Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom,
-            ColumnCount = 2,
-            AutoScroll = true,
-            Padding = new Padding(18, 10, 12, 0),
+            Size = new Size(ClientSize.Width, 44),
+            Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+            FlowDirection = FlowDirection.LeftToRight,
+            Padding = new Padding(14, 8, 12, 4),
+            BackColor = Color.FromArgb(0xFB, 0xFA, 0xF7),
         };
-        table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 76));
-        table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        var tabButtons = new List<Button>();
+        void ShowTab(int index)
+        {
+            for (var i = 0; i < tableList.Length; i++) tableList[i].Visible = i == index;
+            for (var i = 0; i < tabButtons.Count; i++)
+            {
+                tabButtons[i].BackColor = i == index ? Color.FromArgb(0x1F, 0x6F, 0x5C) : Color.FromArgb(0xEB, 0xE9, 0xE2);
+                tabButtons[i].ForeColor = i == index ? Color.White : Color.FromArgb(0x57, 0x54, 0x4C);
+            }
+        }
+        foreach (var (label, idx) in new[] { ("提醒", 0), ("账号与提醒策略", 1), ("连接与启动", 2), ("帮助与更新", 3) })
+        {
+            var idxLocal = idx;
+            var tab = new Button
+            {
+                Text = label,
+                AutoSize = true,
+                Height = 28,
+                FlatStyle = FlatStyle.Flat,
+                Margin = new Padding(0, 0, 6, 0),
+                Padding = new Padding(4, 0, 4, 0),
+                Cursor = Cursors.Hand,
+            };
+            tab.FlatAppearance.BorderSize = 0;
+            tab.Click += (_, _) => ShowTab(idxLocal);
+            tabButtons.Add(tab);
+            tabBar.Controls.Add(tab);
+        }
 
         var buttons = new FlowLayoutPanel
         {
@@ -108,16 +156,18 @@ public sealed class SettingsForm : Form
         save.Click += async (_, _) => await SaveAsync(save);
         buttons.Controls.Add(save);
         buttons.Controls.Add(cancel);
-        Controls.Add(table);
+        Controls.Add(tabBar);
+        foreach (var t in tableList) Controls.Add(t);
         Controls.Add(buttons);
+        ShowTab(0);
 
         AcceptButton = save;
         CancelButton = cancel;
 
         // ---------- 账号 ----------
-        Section(table, "账号");
-        Row(table, "用户名", _userValue);
-        Row(table, "服务器", _serverValue);
+        Section(accountTable, "账号");
+        Row(accountTable, "用户名", _userValue);
+        Row(accountTable, "服务器", _serverValue);
         var logout = new Button { Text = "退出登录", AutoSize = true, Height = 28 };
         logout.Click += (_, _) =>
         {
@@ -126,14 +176,14 @@ public sealed class SettingsForm : Form
             DialogResult = DialogResult.Retry; // Retry 约定为"退出登录"
             Close();
         };
-        Row(table, "", logout);
+        Row(accountTable, "", logout);
 
         // ---------- 提醒 ----------
-        Section(table, "提醒");
-        Row(table, "", _notify);
+        Section(reminderTable, "提醒");
+        Row(reminderTable, "", _notify);
 
-        Row(table, "", _quietFollow);
-        Hint(table, "勾选时，下面的免打扰修改会保存到账号（与网页同步）；取消勾选只在本机覆盖，不改账号设置");
+        Row(reminderTable, "", _quietFollow);
+        Hint(reminderTable, "勾选时，下面的免打扰修改会保存到账号（与网页同步）；取消勾选只在本机覆盖，不改账号设置");
 
         var quietRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 3, 0, 3) };
         quietRow.Controls.Add(_quiet);
@@ -141,16 +191,16 @@ public sealed class SettingsForm : Form
         quietRow.Controls.Add(_quietFrom);
         quietRow.Controls.Add(new Label { Text = "至", AutoSize = true, Margin = new Padding(8, 6, 8, 0) });
         quietRow.Controls.Add(_quietTo);
-        Row(table, "", quietRow);
-        Hint(table, "免打扰期间到点的提醒会压后，解除后合并成一条");
+        Row(reminderTable, "", quietRow);
+        Hint(reminderTable, "免打扰期间到点的提醒会压后，解除后合并成一条");
 
         // ---------- 账号提醒策略 ----------
-        Section(table, "账号提醒策略");
-        Hint(table, "以下设置保存到账号，网页 / Android / Windows 都会按它执行（需要联网）");
+        Section(accountTable, "账号提醒策略");
+        Hint(accountTable, "以下设置保存到账号，网页 / Android / Windows 都会按它执行（需要联网）");
         _routing.Items.AddRange(new object[] { "全部设备都响", "主设备优先（主设备离线自动补位）" });
         _routing.SelectedIndex = 0;
-        Row(table, "多端提醒路由", _routing);
-        Hint(table, "主设备优先需先在网页「设置 → 设备」里指定主设备；未指定时等同全部设备");
+        Row(accountTable, "多端提醒路由", _routing);
+        Hint(accountTable, "主设备优先需先在网页「设置 → 设备」里指定主设备；未指定时等同全部设备");
         foreach (var minutes in new[] { 5, 10, 30, 60, 120 })
         {
             var cb = new CheckBox
@@ -163,37 +213,43 @@ public sealed class SettingsForm : Form
             _snoozeBoxes[minutes] = cb;
             _snoozePanel.Controls.Add(cb);
         }
-        Row(table, "推迟档位", _snoozePanel);
-        Hint(table, "最多勾选 3 档，最短的一档为默认推迟时长；Windows Toast 会直接列出各档按钮");
-        Row(table, "", _overdueNudge);
-        Row(table, "", _policyStatus);
+        Row(accountTable, "推迟档位", _snoozePanel);
+        Hint(accountTable, "最多勾选 3 档，最短的一档为默认推迟时长；Windows Toast 会直接列出各档按钮");
+        Row(accountTable, "", _overdueNudge);
+        Row(accountTable, "", _policyStatus);
 
         // ---------- 同步 ----------
-        Section(table, "同步");
-        Hint(table, "平时靠长连接实时更新（改动基本立刻可见），下面只是断线时的兜底周期。");
-        Row(table, "", _serverHint);
-        Row(table, "", _lastSync);
+        Section(connectionTable, "同步");
+        Hint(connectionTable, "平时靠长连接实时更新（改动基本立刻可见），下面只是断线时的兜底周期。");
+        Row(connectionTable, "", _serverHint);
+        Row(connectionTable, "", _lastSync);
         var syncNowBtn = new Button { Text = "立即同步", AutoSize = true, Height = 28 };
         syncNowBtn.Click += (_, _) =>
         {
             _syncNow();
             _lastSync.Text = "同步中…";
         };
-        Row(table, "", syncNowBtn);
+        Row(connectionTable, "", syncNowBtn);
 
         // ---------- 启动 ----------
-        Section(table, "启动");
-        Row(table, "", _autostart);
+        Section(connectionTable, "启动");
+        Row(connectionTable, "", _autostart);
 
         // ---------- 关于 ----------
-        Section(table, "关于");
-        Hint(table, "eToe Windows 客户端 · 提醒在本地触发，断网也能响");
-        Row(table, "", new Label
+        Section(helpTable, "关于");
+        Hint(helpTable, "eToe Windows 客户端 · 提醒在本地触发，断网也能响");
+        Row(helpTable, "", new Label
         {
             Text = $"版本 {typeof(SettingsForm).Assembly.GetName().Version?.ToString(3) ?? "0.1.0"}",
             AutoSize = true,
             ForeColor = Color.FromArgb(0xA0, 0x9C, 0x92),
         });
+        Section(helpTable, "完整功能");
+        Hint(helpTable, "日历、目标、复盘、回收站、自动化令牌、Webhook、CalDAV 与导入导出请在网页版管理。");
+        var openWeb = new Button { Text = "打开网页版", AutoSize = true, Height = 28 };
+        openWeb.Click += (_, _) => ToastHandler.OpenToday(_state.Server);
+        Row(helpTable, "", openWeb);
+        Hint(helpTable, "托盘面板支持今日清单、快记、收集箱速记编辑与转任务；右键任务可编辑、仅改这一次、跳过或删除。");
 
         Load += async (_, _) =>
         {

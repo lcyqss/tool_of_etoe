@@ -30,6 +30,7 @@ public sealed class TaskPanel : Form
     private readonly Func<PlanItem, Task> _onEditInstance;
     private readonly Func<PlanItem, Task> _onSkipInstance;
     private readonly Func<PlanItem, Task> _onDeleteTask;
+    private readonly Action _onQuickAdd;
     private readonly Action _onOpenWeb;
     private readonly System.Windows.Forms.Timer _hideTimer;
     private readonly ContextMenuStrip _rowMenu;
@@ -53,6 +54,7 @@ public sealed class TaskPanel : Form
         Func<PlanItem, Task> onEditInstance,
         Func<PlanItem, Task> onSkipInstance,
         Func<PlanItem, Task> onDeleteTask,
+        Action onQuickAdd,
         Action onOpenWeb)
     {
         _getItems = getItems;
@@ -65,6 +67,7 @@ public sealed class TaskPanel : Form
         _onEditInstance = onEditInstance;
         _onSkipInstance = onSkipInstance;
         _onDeleteTask = onDeleteTask;
+        _onQuickAdd = onQuickAdd;
         _onOpenWeb = onOpenWeb;
 
         FormBorderStyle = FormBorderStyle.None;
@@ -248,6 +251,23 @@ public sealed class TaskPanel : Form
         };
         Controls.Add(inboxTab);
 
+        var quick = new Label
+        {
+            Text = "＋快记",
+            Font = new Font("Microsoft YaHei UI", 8.5F),
+            ForeColor = Color.FromArgb(0x1F, 0x6F, 0x5C),
+            AutoSize = true,
+            Cursor = Cursors.Hand,
+            BackColor = Color.Transparent,
+        };
+        quick.Location = new Point(PanelWidth / 2 - quick.PreferredWidth / 2, y + 2);
+        quick.Click += (_, _) =>
+        {
+            HidePanel();
+            _onQuickAdd();
+        };
+        Controls.Add(quick);
+
         y += HeaderHeight;
         Controls.Add(Separator(y));
         y += 6;
@@ -312,7 +332,7 @@ public sealed class TaskPanel : Form
 
         var foot = new Label
         {
-            Text = "打开今日 ›",
+            Text = "打开网页管理 ›",
             Font = new Font("Microsoft YaHei UI", 8.5F),
             ForeColor = Color.FromArgb(0x1F, 0x6F, 0x5C),
             Location = new Point(Pad, y + 4),
@@ -375,8 +395,8 @@ public sealed class TaskPanel : Form
             Text = item.Content,
             Font = new Font("Microsoft YaHei UI", 9F),
             ForeColor = Color.FromArgb(0x1C, 0x1B, 0x18),
-            Location = new Point(Pad, 9),
-            Width = PanelWidth - Pad - 130,
+            Location = new Point(Pad, 8),
+            Width = PanelWidth - Pad - 142,
             Height = 20,
             AutoEllipsis = true,
             BackColor = Color.Transparent,
@@ -388,11 +408,12 @@ public sealed class TaskPanel : Form
             Text = "编辑",
             Font = new Font("Microsoft YaHei UI", 8.5F),
             ForeColor = Color.FromArgb(0x1F, 0x6F, 0x5C),
-            AutoSize = true,
+            Size = new Size(38, 22),
+            Location = new Point(PanelWidth - Pad - 124, 7),
+            TextAlign = ContentAlignment.MiddleCenter,
             Cursor = Cursors.Hand,
-            BackColor = Color.Transparent,
+            BackColor = Color.FromArgb(0xEA, 0xF2, 0xEF),
         };
-        edit.Location = new Point(PanelWidth - Pad - 112, 10);
         edit.Click += async (_, _) =>
         {
             await RunRowActionAsync(() => _onEditInbox(item));
@@ -403,11 +424,12 @@ public sealed class TaskPanel : Form
             Text = "转为任务",
             Font = new Font("Microsoft YaHei UI", 8.5F),
             ForeColor = Color.FromArgb(0x1F, 0x6F, 0x5C),
-            AutoSize = true,
+            Size = new Size(56, 22),
+            Location = new Point(PanelWidth - Pad - 82, 7),
+            TextAlign = ContentAlignment.MiddleCenter,
             Cursor = Cursors.Hand,
-            BackColor = Color.Transparent,
+            BackColor = Color.FromArgb(0xEA, 0xF2, 0xEF),
         };
-        convert.Location = new Point(PanelWidth - Pad - 78, 10);
         convert.Click += async (_, _) =>
         {
             await RunRowActionAsync(() => _onConvertInbox(item));
@@ -418,11 +440,12 @@ public sealed class TaskPanel : Form
             Text = "×",
             Font = new Font("Microsoft YaHei UI", 10.5F),
             ForeColor = Color.FromArgb(0xB4, 0x23, 0x18),
-            AutoSize = true,
+            Size = new Size(22, 22),
+            Location = new Point(PanelWidth - Pad - 22, 7),
+            TextAlign = ContentAlignment.MiddleCenter,
             Cursor = Cursors.Hand,
-            BackColor = Color.Transparent,
+            BackColor = Color.FromArgb(0xFD, 0xEC, 0xEA),
         };
-        remove.Location = new Point(PanelWidth - Pad - 16, 6);
         remove.Click += async (_, _) =>
         {
             await RunRowActionAsync(() => _onDeleteInbox(item));
@@ -482,8 +505,8 @@ public sealed class TaskPanel : Form
                     : $"{item.DueAt.ToLocalTime():HH:mm}";
         var timeFont = new Font("Microsoft YaHei UI", 8.5F);
 
-        const int timeW = 118;
-        var timeX = PanelWidth - Pad - timeW;
+        const int timeW = 112;
+        var timeX = PanelWidth - Pad - 20 - timeW;
         var time = new Label
         {
             Text = timeText,
@@ -509,12 +532,41 @@ public sealed class TaskPanel : Form
             BackColor = Color.Transparent,
         };
 
+        var menu = new Label
+        {
+            Text = "⋯",
+            Font = new Font("Microsoft YaHei UI", 11F),
+            ForeColor = Color.FromArgb(0x9C, 0x98, 0x8E),
+            Location = new Point(PanelWidth - Pad - 20, 5),
+            Size = new Size(20, 24),
+            TextAlign = ContentAlignment.MiddleCenter,
+            Cursor = Cursors.Hand,
+            BackColor = Color.Transparent,
+        };
+        _tip.SetToolTip(menu, "编辑 / 仅改这一次 / 跳过 / 删除");
+
         row.Controls.Add(circle);
         row.Controls.Add(title);
         row.Controls.Add(time);
+        row.Controls.Add(menu);
 
         void Wire(Control c)
         {
+            if (c == menu)
+            {
+                c.MouseEnter += (_, _) => row.BackColor = Color.FromArgb(0xF6, 0xF5, 0xF2);
+                c.MouseLeave += (_, _) =>
+                {
+                    if (!row.ClientRectangle.Contains(row.PointToClient(Cursor.Position)))
+                        row.BackColor = Color.White;
+                };
+                c.Click += (_, _) =>
+                {
+                    _menuItem = item;
+                    _rowMenu.Show(c, new Point(-118, c.Height));
+                };
+                return;
+            }
             c.MouseEnter += (_, _) => row.BackColor = Color.FromArgb(0xF6, 0xF5, 0xF2);
             c.MouseLeave += (_, _) =>
             {

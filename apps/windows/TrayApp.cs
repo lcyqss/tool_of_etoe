@@ -83,6 +83,7 @@ public sealed class TrayApp : ApplicationContext
             EditInstanceFromPanel,
             SkipInstanceFromPanel,
             DeleteTaskFromPanel,
+            OpenQuickAdd,
             () => ToastHandler.OpenToday(_state.Server));
         _panel.Hidden += (_, _) => _suppressUntil = DateTime.Now.AddMilliseconds(1500);
 

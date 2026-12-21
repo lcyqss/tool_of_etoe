@@ -45,6 +45,7 @@ internal static class PanelPreview
                 _ => Task.CompletedTask,
                 _ => Task.CompletedTask,
                 _ => Task.CompletedTask,
+                () => { },
                 () => { });
             panel.StartPosition = FormStartPosition.Manual;
             panel.Location = new Point(-6000, -6000); // 屏幕外，不打扰用户

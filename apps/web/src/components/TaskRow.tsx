@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Row } from "../types";
 import { useStore } from "../store";
 import { isOverdue, repeatLabel } from "../lib/recurrence";
@@ -29,13 +29,31 @@ export function TaskRow({
   selected?: boolean;
   /** 可选的轻盈行内操作（例如即将到来视图的改期/跳过） */
   action?: ReactNode;
-  /** 点击行尾「⋯」：打开仅改这一次的实例编辑；不传则等同 onOpen */
+  /** 改期（只改这一次）打开的实例编辑；不传则等同 onOpen */
   onMore?: () => void;
 }) {
-  const { toggle, today, mute } = useStore();
+  const { toggle, today, mute, skip, archiveTask } = useStore();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
   const { inst, task, project } = row;
   const done = inst.status === "done";
   const skipped = inst.status === "skipped";
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onDown = (e: PointerEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+        setConfirmDelete(false);
+      }
+    };
+    document.addEventListener("pointerdown", onDown);
+    return () => document.removeEventListener("pointerdown", onDown);
+  }, [menuOpen]);
+  const closeMenu = () => {
+    setMenuOpen(false);
+    setConfirmDelete(false);
+  };
   const overdue = isOverdue(row);
   const checklistDone = task.checklist.filter((c) => c.done).length;
   const remindersLeft = Math.max(0, task.remindMax - inst.remindCount);
@@ -130,9 +148,80 @@ export function TaskRow({
             <Bell size={14} className="bell" />
           </button>
         )}
-        <button className="icon-btn" onClick={onMore ?? onOpen} aria-label="仅改这一次" title="仅改这一次 / 更多">
-          <Dots size={16} />
-        </button>
+        <div className="row-menu-wrap" ref={menuRef}>
+          <button
+            className="icon-btn row-more-btn"
+            onClick={(e) => {
+              e.stopPropagation();
+              setMenuOpen((v) => !v);
+              setConfirmDelete(false);
+            }}
+            aria-label="更多操作"
+            title="更多操作"
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
+          >
+            <Dots size={16} />
+          </button>
+          {menuOpen && (
+            <div className="row-menu" role="menu" onClick={(e) => e.stopPropagation()}>
+              <button
+                role="menuitem"
+                onClick={() => {
+                  closeMenu();
+                  onOpen();
+                }}
+              >
+                编辑任务
+              </button>
+              <button
+                role="menuitem"
+                onClick={() => {
+                  closeMenu();
+                  (onMore ?? onOpen)();
+                }}
+              >
+                改期（只改这一次）
+              </button>
+              {inst.status === "pending" && (
+                <button
+                  role="menuitem"
+                  onClick={() => {
+                    closeMenu();
+                    skip(inst.id);
+                  }}
+                >
+                  跳过这次
+                </button>
+              )}
+              {inst.status !== "pending" && (
+                <button
+                  role="menuitem"
+                  onClick={() => {
+                    closeMenu();
+                    toggle(inst.id);
+                  }}
+                >
+                  恢复为待办
+                </button>
+              )}
+              <button
+                role="menuitem"
+                className={`danger${confirmDelete ? " armed" : ""}`}
+                onClick={() => {
+                  if (!confirmDelete) {
+                    setConfirmDelete(true);
+                    return;
+                  }
+                  closeMenu();
+                  void archiveTask(task.id);
+                }}
+              >
+                {confirmDelete ? "确认删除？" : "删除任务"}
+              </button>
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

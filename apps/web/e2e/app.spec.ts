@@ -11,8 +11,8 @@ test("核心日常流程：初始化 → 快记 → 单次改期 → 完成 → 
   await page.locator(".auth-card button[type=submit]").click();
   await expect(page.locator(".sidebar")).toBeVisible();
 
-  // 2. 收集箱：速记一条，再一键转为任务
-  await page.locator(".sidebar .nav", { hasText: "收件箱" }).click();
+  // 2. 收集箱：速记一条，再一键转为任务；快记弹窗也可直接「记到收集箱」
+  await page.locator(".sidebar .nav", { hasText: "收集箱" }).click();
   await expect(page.locator(".inbox-capture")).toBeVisible();
   await page.locator(".inbox-capture textarea").fill("收件箱速记测试");
   await page.locator(".inbox-capture button", { hasText: "记下" }).click();
@@ -21,6 +21,14 @@ test("核心日常流程：初始化 → 快记 → 单次改期 → 完成 → 
   await inboxItem.getByRole("button", { name: "转为任务" }).click();
   await expect(inboxItem).toBeHidden();
   await expect(page.locator(".line-title", { hasText: "收件箱速记测试" })).toBeVisible();
+  await page.locator(".quick-btn").click();
+  await page.locator(".quick input").fill("快记收集箱测试");
+  await page.getByRole("button", { name: "记到收集箱" }).click();
+  await expect(page.locator(".quick")).toBeHidden();
+  const quickInboxItem = page.locator(".inbox-item", { hasText: "快记收集箱测试" });
+  await expect(quickInboxItem).toBeVisible();
+  await quickInboxItem.getByRole("button", { name: "删除" }).click();
+  await expect(quickInboxItem).toBeHidden();
 
   // 3. 顶栏可见「快记」：创建明天的任务
   await page.locator(".quick-btn").click();
@@ -29,12 +37,15 @@ test("核心日常流程：初始化 → 快记 → 单次改期 → 完成 → 
   await page.locator(".quick input").press("Enter");
   await expect(page.locator(".quick")).toBeHidden();
 
-  // 3. 接下来 7 天视图能看到明天任务
-  await page.locator(".sidebar .nav", { hasText: "接下来 7 天" }).click();
+  // 3. 今日页「接下来 7 天」标签能看到明天任务
+  await page.locator(".sidebar .nav", { hasText: "今日" }).click();
+  await page.locator(".page-tabs button", { hasText: "接下来 7 天" }).click();
   await expect(page.locator(".row-title", { hasText: "测试任务" })).toBeVisible();
 
-  // 4. 行尾 ⋯ 打开「仅改这一次」，改到今天
-  await page.locator('.row:has-text("测试任务") button[aria-label="仅改这一次"]').click();
+  // 4. 行尾操作菜单 →「改期（只改这一次）」，改到今天
+  await page.locator('.row:has-text("测试任务") button[aria-label="更多操作"]').click();
+  await expect(page.locator(".row-menu")).toBeVisible();
+  await page.locator(".row-menu").getByRole("menuitem", { name: "改期（只改这一次）" }).click();
   await expect(page.getByRole("heading", { name: "仅改这一次" })).toBeVisible();
   await page.getByRole("button", { name: "改到今天" }).click();
   await expect(page.getByRole("heading", { name: "仅改这一次" })).toBeHidden();
@@ -51,6 +62,7 @@ test("核心日常流程：初始化 → 快记 → 单次改期 → 完成 → 
   await expect(page.locator(".row-title", { hasText: "测试任务-版本改" })).toBeVisible();
   await page.locator('.row:has-text("测试任务-版本改") .row-body').click();
   await expect(page.locator(".drawer")).toBeVisible();
+  await page.getByRole("button", { name: /更多选项/ }).click();
   await page.getByRole("button", { name: "查看历史版本" }).click();
   await expect(page.locator(".task-history-list")).toBeVisible();
   await expect(page.locator(".task-revision", { hasText: "修改：标题" })).toBeVisible();
@@ -147,11 +159,10 @@ test("核心日常流程：初始化 → 快记 → 单次改期 → 完成 → 
   await page.locator(".palette-input input").press("Escape");
   await expect(page.locator(".palette")).toBeHidden();
 
-  // 7. 回顾页能看到今天的完成记录，并能生成周报预览
+  // 7. 回顾页合并为「复盘报告 / 数据统计 / 历史记录」三个标签
   await page.locator(".sidebar .nav", { hasText: "回顾" }).click();
-  await expect(page.locator(".day-date", { hasText: "回顾" })).toBeVisible();
-  await expect(page.locator(".row-title", { hasText: "今日任务" }).first()).toBeVisible();
-  await page.getByRole("button", { name: "生成周报" }).click();
+  await expect(page.locator(".review-landing")).toBeVisible();
+  await page.getByRole("button", { name: "生成复盘报告" }).click();
   await expect(page.locator(".review-modal")).toBeVisible();
   await expect(page.locator(".review-md")).toContainText("eToe 复盘报告");
   await expect(page.locator(".review-md")).toContainText("完成清单");
@@ -163,6 +174,11 @@ test("核心日常流程：初始化 → 快记 → 单次改期 → 完成 → 
   await expect(page.locator(".review-modal h3")).toContainText("双周报");
   await page.locator(".review-modal button[aria-label='关闭']").click();
   await expect(page.locator(".review-modal")).toBeHidden();
+  await page.locator(".page-tabs button", { hasText: "数据统计" }).click();
+  await expect(page.locator(".stats")).toBeVisible();
+  await page.locator(".page-tabs button", { hasText: "历史记录" }).click();
+  await expect(page.locator(".day-date", { hasText: "历史记录" })).toBeVisible();
+  await expect(page.locator(".row-title", { hasText: "今日任务" }).first()).toBeVisible();
 
   // 7.5 目标任务：新建目标并 +1 更新进度
   await page.locator(".sidebar .nav", { hasText: "目标" }).click();
@@ -193,14 +209,18 @@ test("核心日常流程：初始化 → 快记 → 单次改期 → 完成 → 
   await page.locator('.focus-modal button[aria-label="关闭专注"]').click();
   await expect(page.locator(".focus-modal")).toBeHidden();
 
-  // 8. 设置页能看到导入恢复、合并/覆盖模式与自动备份状态
+  // 8. 设置页分组：默认「提醒与时间」，时区与本机一致；数据 / 自动化 / 同步分组各自独立
   await page.locator(".sidebar .nav", { hasText: "设置" }).click();
-  await expect(page.getByText("导入恢复")).toBeVisible();
-  await expect(page.getByText("自动备份")).toBeVisible();
-  // 首次初始化采用当前设备时区，设置页时区下拉框与之保持一致
+  await expect(page.locator(".settings-tabs")).toBeVisible();
+  await expect(page.locator(".settings-tabs button", { hasText: "提醒与时间" })).toHaveClass(/on/);
   const deviceTz = await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
   await expect(page.locator(".timezone-select")).toHaveValue(deviceTz);
-  // 8.1 自动化与令牌：生成 Webhook 令牌并显示一次性地址
+  // 8.0 数据分组：导入恢复与自动备份状态
+  await page.locator(".settings-tabs button", { hasText: "数据" }).click();
+  await expect(page.getByText("导入恢复")).toBeVisible();
+  await expect(page.getByText("自动备份")).toBeVisible();
+  // 8.1 自动化与集成：生成 Webhook 令牌并显示一次性地址
+  await page.locator(".settings-tabs button", { hasText: "自动化与集成" }).click();
   await expect(page.locator(".settings")).toContainText("自动化与令牌");
   await page.locator(".token-name-input").fill("E2E 快捷指令");
   await page.locator(".token-create .chip", { hasText: "Webhook 收集" }).click();
@@ -249,13 +269,16 @@ test("核心日常流程：初始化 → 快记 → 单次改期 → 完成 → 
   await expect(page.locator(".caldav-url")).toContainText("/api/v1/caldav/");
   await page.getByRole("button", { name: "生成订阅地址" }).click();
   await expect(page.locator(".calendar-sub-url")).toContainText("/api/v1/calendar.ics?token=cal_");
-  // 8.4 多端提醒路由与提醒排障：切到主设备优先后策略面板同步更新
+  // 8.4 多端提醒路由（提醒与时间）与提醒排障（同步与设备）：切到主设备优先后策略面板同步更新
+  await page.locator(".settings-tabs button", { hasText: "提醒与时间" }).click();
   await expect(page.locator(".settings")).toContainText("多端提醒路由");
-  await expect(page.locator(".settings")).toContainText("提醒排障");
-  await expect(page.locator(".diag-routing")).toContainText("全部设备都会提醒");
   await page.locator(".routing-chips").getByRole("button", { name: "主设备优先" }).click();
+  await page.locator(".settings-tabs button", { hasText: "同步与设备" }).click();
+  await expect(page.locator(".settings")).toContainText("提醒排障");
   await expect(page.locator(".diag-routing")).toContainText("主设备优先", { timeout: 10_000 });
+  await page.locator(".settings-tabs button", { hasText: "提醒与时间" }).click();
   await page.locator(".routing-chips").getByRole("button", { name: "全部设备" }).click();
+  await page.locator(".settings-tabs button", { hasText: "同步与设备" }).click();
   await expect(page.locator(".diag-routing")).toContainText("全部设备都会提醒", { timeout: 10_000 });
 
   // 8.5 回收站：任务/项目/目标/时间块/速记统一展示，恢复、彻底删除与清空
@@ -299,6 +322,12 @@ test("核心日常流程：初始化 → 快记 → 单次改期 → 完成 → 
   });
   await page.locator(".sidebar .nav", { hasText: "回收站" }).click();
   await expect(page.locator(".trash-view")).toBeVisible();
+  // 先清掉前面验证「快记记到收集箱」时删除的速记，让回收站回到 5 项
+  const earlyInboxRow = page.locator(".trash-row", { hasText: "快记收集箱测试" });
+  await expect(earlyInboxRow).toBeVisible();
+  await earlyInboxRow.getByRole("button", { name: "彻底删除" }).click();
+  await earlyInboxRow.getByRole("button", { name: "确认删除" }).click();
+  await expect(earlyInboxRow).toBeHidden();
   await expect(page.locator(".trash-view .list-count")).toContainText("回收站共 5 项");
   await expect(page.locator(".trash-row")).toHaveCount(5);
   for (const title of ["E2E回收任务", "E2E回收项目", "E2E回收目标", "E2E回收时间块", "E2E回收速记"]) {
@@ -387,7 +416,7 @@ test("核心日常流程：初始化 → 快记 → 单次改期 → 完成 → 
   await expect(page.locator(".offline-banner")).toContainText("待同步");
 
   // 10.1 离线收集箱：新增两条（本地临时 ID 标记待同步）、编辑、删除未同步条目，并把离线速记直接转为任务
-  await page.locator(".sidebar .nav", { hasText: "收件箱" }).click();
+  await page.locator(".sidebar .nav", { hasText: "收集箱" }).click();
   await expect(page.locator(".inbox-capture")).toBeVisible();
   await page.locator(".inbox-capture textarea").fill("离线速记甲");
   await page.locator(".inbox-capture button", { hasText: "记下" }).click();
@@ -471,10 +500,27 @@ test("核心日常流程：初始化 → 快记 → 单次改期 → 完成 → 
   await page.reload();
   await expect(page.locator('.row:has-text("测试任务-离线改")')).toHaveClass(/is-done/, { timeout: 10_000 });
   // 刷新后服务端已有离线收集箱与离线专注记录
-  await page.locator(".sidebar .nav", { hasText: "收件箱" }).click();
+  await page.locator(".sidebar .nav", { hasText: "收集箱" }).click();
   await expect(page.locator(".inbox-item", { hasText: "离线速记甲-改" })).toHaveCount(0);
   await expect(page.locator(".inbox-item", { hasText: "离线速记乙" })).toHaveCount(0);
   await page.locator(".focus-btn").click();
   await expect(page.locator(".focus-today")).toContainText("2 次", { timeout: 10_000 });
   await page.locator('.focus-modal button[aria-label="关闭专注"]').click();
+
+  // 11. 移动端布局：底部导航替代侧栏抽屉 + 悬浮快记 + 更多底部面板
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.locator(".bottom-nav")).toBeVisible();
+  await expect(page.locator(".sidebar")).toBeHidden();
+  await page.locator(".bottom-nav button", { hasText: "收集箱" }).click();
+  await expect(page.locator(".inbox-capture")).toBeVisible();
+  await page.locator(".mobile-fab").click();
+  await expect(page.locator(".quick")).toBeVisible();
+  await page.locator(".quick input").press("Escape");
+  await expect(page.locator(".quick")).toBeHidden();
+  await page.locator(".bottom-nav button", { hasText: "更多" }).click();
+  await expect(page.locator(".more-sheet")).toBeVisible();
+  await page.locator(".more-sheet").getByRole("button", { name: "设置", exact: true }).click();
+  await expect(page.locator(".settings-tabs")).toBeVisible();
+  await page.locator(".settings-tabs button", { hasText: "自动化与集成" }).click();
+  await expect(page.locator(".settings")).toContainText("自动化与令牌");
 });

@@ -34,14 +34,12 @@ import { parseQuickAdd } from "./lib/quickparse";
 type View =
   | { kind: "today" }
   | { kind: "calendar" }
-  | { kind: "upcoming" }
   | { kind: "inbox" }
   | { kind: "goals" }
   | { kind: "project"; id: number }
   | { kind: "tag"; name: string }
   | { kind: "trash" }
   | { kind: "history" }
-  | { kind: "stats" }
   | { kind: "admin" }
   | { kind: "settings" };
 
@@ -71,13 +69,20 @@ function Shell() {
   const [phoneOpen, setPhoneOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [quickSeed, setQuickSeed] = useState("");
-  const [navOpen, setNavOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [todayTab, setTodayTab] = useState<"today" | "upcoming">("today");
   const [projectDialog, setProjectDialog] = useState<Project | "new" | null>(null);
 
-  // 窄屏抽屉：切换视图后自动收起
+  // 手机端「更多」面板：切换视图后自动收起
   useEffect(() => {
-    setNavOpen(false);
+    setMoreOpen(false);
   }, [view]);
+
+  // 再次点击侧栏/底部「今日」时回到「今天」标签，而不是停留在接下来 7 天
+  const navigate = (v: View) => {
+    if (v.kind === "today") setTodayTab("today");
+    setView(v);
+  };
 
   // 安卓返回键：先关弹层，再回今日，最后才退出
   const backRef = useRef<() => boolean>(() => false);
@@ -86,8 +91,8 @@ function Shell() {
       setPaletteOpen(false);
       return true;
     }
-    if (navOpen) {
-      setNavOpen(false);
+    if (moreOpen) {
+      setMoreOpen(false);
       return true;
     }
     if (quick) {
@@ -172,9 +177,8 @@ function Shell() {
       const hh = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
       setEditing({ ...emptyTask(state.settings.allDayRemindAt), dueTime: hh, startDate: todayKey() });
     }
-    if (demo === "nav") setNavOpen(true);
     if (demo === "admin") setView({ kind: "admin" });
-    if (demo === "stats") setView({ kind: "stats" });
+    if (demo === "stats" || demo === "history") setView({ kind: "history" });
     if (demo === "settings") setView({ kind: "settings" });
     if (demo === "trash" || demo === "archive") setView({ kind: "trash" });
     if (demo === "inbox") setView({ kind: "inbox" });
@@ -188,44 +192,36 @@ function Shell() {
       ? "今日"
       : view.kind === "calendar"
         ? "日历"
-        : view.kind === "upcoming"
-          ? "接下来 7 天"
-          : view.kind === "inbox"
-            ? "收件箱"
-            : view.kind === "goals"
-              ? "目标"
-              : view.kind === "project"
-                ? state.projects.find((p) => p.id === view.id)?.name ?? "项目"
-                : view.kind === "tag"
-                  ? `#${view.name}`
-                  : view.kind === "trash"
-                    ? "回收站"
-                    : view.kind === "history"
-                      ? "回顾"
-                      : view.kind === "stats"
-                        ? "统计"
-                        : view.kind === "admin"
-                          ? "管理员"
-                          : "设置";
+        : view.kind === "inbox"
+          ? "收集箱"
+          : view.kind === "goals"
+            ? "目标"
+            : view.kind === "project"
+              ? state.projects.find((p) => p.id === view.id)?.name ?? "项目"
+              : view.kind === "tag"
+                ? `#${view.name}`
+                : view.kind === "trash"
+                  ? "回收站"
+                  : view.kind === "history"
+                    ? "回顾"
+                    : view.kind === "admin"
+                      ? "管理员"
+                      : "设置";
 
   return (
-    <div className={`app${navOpen ? " nav-open" : ""}`}>
+    <div className="app">
       <Sidebar
         view={view}
-        setView={setView}
+        setView={navigate}
         rows={rows}
         onNew={() => setEditing(emptyTask(state.settings.allDayRemindAt))}
         onNewProject={() => setProjectDialog("new")}
         onEditProject={(p) => setProjectDialog(p)}
       />
-      {navOpen && <div className="nav-backdrop" onClick={() => setNavOpen(false)} />}
 
       <main className="main">
         <header className="topbar">
           <div className="topbar-left">
-            <button className="ghost nav-toggle" onClick={() => setNavOpen(true)} aria-label="打开菜单">
-              <Menu size={18} />
-            </button>
             <h1>{title}</h1>
           </div>
           <div className="topbar-right">
@@ -235,13 +231,17 @@ function Shell() {
               <kbd>Ctrl P</kbd>
             </button>
             <FocusTimer />
-            <button className="ghost quick-btn" onClick={() => setQuick(true)} title="快速添加（Ctrl+K）" aria-label="快速添加">
-              <Zap size={15} />
-              快记
-            </button>
-            <button className="primary" onClick={() => setEditing(emptyTask(state.settings.allDayRemindAt))}>
+            <button
+              className="ghost new-task-btn"
+              onClick={() => setEditing(emptyTask(state.settings.allDayRemindAt))}
+              title="新建任务（N）"
+            >
               <Plus size={15} />
               新建
+            </button>
+            <button className="primary quick-btn" onClick={() => setQuick(true)} title="快记（Ctrl+K）" aria-label="快记">
+              <Zap size={15} />
+              快记
             </button>
           </div>
         </header>
@@ -261,13 +261,15 @@ function Shell() {
 
         <div className="content">
           {view.kind === "today" && (
-            <TodayView onOpen={setEditing} onOpenInstance={setEditingInst} query="" />
+            <TodayPage
+              tab={todayTab}
+              onTabChange={setTodayTab}
+              onOpen={setEditing}
+              onOpenInstance={setEditingInst}
+            />
           )}
           {view.kind === "calendar" && (
             <CalendarView onOpen={setEditing} onOpenInstance={setEditingInst} />
-          )}
-          {view.kind === "upcoming" && (
-            <UpcomingView onOpen={setEditing} onOpenInstance={setEditingInst} query="" />
           )}
           {view.kind === "inbox" && <InboxView onOpen={setEditing} />}
           {view.kind === "goals" && <GoalsView />}
@@ -288,12 +290,56 @@ function Shell() {
             />
           )}
           {view.kind === "trash" && <TrashView onOpenTask={setEditing} />}
-          {view.kind === "history" && <HistoryView onOpen={setEditing} />}
-          {view.kind === "stats" && <StatsView />}
+          {view.kind === "history" && <ReviewPage onOpen={setEditing} />}
           {view.kind === "admin" && <AdminView />}
           {view.kind === "settings" && <SettingsView />}
         </div>
       </main>
+
+      <nav className="bottom-nav" aria-label="主导航">
+        <button className={view.kind === "today" ? "on" : ""} onClick={() => navigate({ kind: "today" })}>
+          <Calendar size={18} />
+          <span>今日</span>
+        </button>
+        <button className={view.kind === "calendar" ? "on" : ""} onClick={() => navigate({ kind: "calendar" })}>
+          <CalendarDays size={18} />
+          <span>日历</span>
+        </button>
+        <button className={view.kind === "inbox" ? "on" : ""} onClick={() => navigate({ kind: "inbox" })}>
+          <Inbox size={18} />
+          <span>收集箱</span>
+        </button>
+        <button className={view.kind === "history" ? "on" : ""} onClick={() => navigate({ kind: "history" })}>
+          <HistoryIcon size={18} />
+          <span>回顾</span>
+        </button>
+        <button
+          className={["goals", "project", "tag", "trash", "settings", "admin"].includes(view.kind) ? "on" : ""}
+          onClick={() => setMoreOpen(true)}
+        >
+          <Menu size={18} />
+          <span>更多</span>
+        </button>
+      </nav>
+      <button className="mobile-fab primary" onClick={() => setQuick(true)} aria-label="快记">
+        <Zap size={18} />
+        <span>快记</span>
+      </button>
+      {moreOpen && (
+        <MoreSheet
+          view={view}
+          setView={navigate}
+          onClose={() => setMoreOpen(false)}
+          onNewProject={() => {
+            setMoreOpen(false);
+            setProjectDialog("new");
+          }}
+          onEditProject={(p) => {
+            setMoreOpen(false);
+            setProjectDialog(p);
+          }}
+        />
+      )}
 
       {editing && <TaskDrawer task={editing} onClose={() => setEditing(null)} />}
       {editingInst && <InstanceDialog row={editingInst} onClose={() => setEditingInst(null)} />}
@@ -314,7 +360,13 @@ function Shell() {
           }}
           onNavigate={(kind) => {
             setPaletteOpen(false);
-            setView({ kind } as View);
+            if (kind === "history") navigate({ kind: "history" });
+            else if (kind === "today") navigate({ kind: "today" });
+            else if (kind === "calendar") navigate({ kind: "calendar" });
+            else if (kind === "inbox") navigate({ kind: "inbox" });
+            else if (kind === "goals") navigate({ kind: "goals" });
+            else if (kind === "trash") navigate({ kind: "trash" });
+            else navigate({ kind: "settings" });
           }}
         />
       )}
@@ -359,6 +411,8 @@ function Sidebar({
   onEditProject: (p: Project) => void;
 }) {
   const { state, me, today } = useStore();
+  const [projectsOpen, setProjectsOpen] = useState(true);
+  const [tagsOpen, setTagsOpen] = useState(true);
 
   const todayCount = rows.filter(
     (r) => r.inst.status === "pending" && r.inst.dueDate <= today,
@@ -411,14 +465,9 @@ function Sidebar({
           <CalendarDays size={16} />
           日历
         </button>
-        <button className={`nav${view.kind === "upcoming" ? " on" : ""}`} onClick={() => setView({ kind: "upcoming" })}>
-          <Clock size={16} />
-          接下来 7 天
-          {upcomingCount > 0 && <span className="count">{upcomingCount}</span>}
-        </button>
         <button className={`nav${active("inbox") ? " on" : ""}`} onClick={() => setView({ kind: "inbox" })}>
           <Inbox size={16} />
-          收件箱
+          收集箱
           {inboxCount > 0 && <span className="count">{inboxCount}</span>}
         </button>
         <button className={`nav${view.kind === "goals" ? " on" : ""}`} onClick={() => setView({ kind: "goals" })}>
@@ -428,52 +477,83 @@ function Sidebar({
             <span className="count">{state.goals.filter((g) => g.status === "active").length}</span>
           )}
         </button>
+        <button className={`nav${view.kind === "history" ? " on" : ""}`} onClick={() => setView({ kind: "history" })}>
+          <HistoryIcon size={16} />
+          回顾
+        </button>
 
         <div className="nav-group">
-          <span>项目</span>
-          <button className="icon-btn tiny" onClick={onNewProject} aria-label="新建项目">
+          <button
+            className="nav-group-toggle"
+            onClick={() => setProjectsOpen((v) => !v)}
+            aria-expanded={projectsOpen}
+          >
+            <Chevron size={12} className={projectsOpen ? "rot" : ""} />
+            <span>项目</span>
+          </button>
+          <button
+            className="icon-btn tiny"
+            onClick={() => {
+              setProjectsOpen(true);
+              onNewProject();
+            }}
+            aria-label="新建项目"
+          >
             <Plus size={14} />
           </button>
         </div>
 
-        {state.projects.map((p) => {
-          const n = state.tasks.filter((t) => t.status === "active" && t.projectId === p.id).length;
-          return (
-            <div key={p.id} className="nav-row">
-              <button
-                className={`nav sub${active("project", p.id) ? " on" : ""}`}
-                onClick={() => setView({ kind: "project", id: p.id })}
-                title={p.name}
-              >
-                <i className="dot" style={{ background: p.color }} />
-                <span className="nav-text">{p.name}</span>
-                <span className="count">{n}</span>
-              </button>
-              <button
-                className="proj-more"
-                onClick={() => onEditProject(p)}
-                title="项目设置（改名 / 换色 / 删除）"
-                aria-label="项目设置"
-              >
-                ⋯
-              </button>
-            </div>
-          );
-        })}
+        {projectsOpen &&
+          state.projects.map((p) => {
+            const n = state.tasks.filter((t) => t.status === "active" && t.projectId === p.id).length;
+            return (
+              <div key={p.id} className="nav-row">
+                <button
+                  className={`nav sub${active("project", p.id) ? " on" : ""}`}
+                  onClick={() => setView({ kind: "project", id: p.id })}
+                  title={p.name}
+                >
+                  <i className="dot" style={{ background: p.color }} />
+                  <span className="nav-text">{p.name}</span>
+                  <span className="count">{n}</span>
+                </button>
+                <button
+                  className="proj-more"
+                  onClick={() => onEditProject(p)}
+                  title="项目设置（改名 / 换色 / 删除）"
+                  aria-label="项目设置"
+                >
+                  ⋯
+                </button>
+              </div>
+            );
+          })}
 
-        {tags.length > 0 && <div className="nav-group"><span>标签</span></div>}
-        {tags.map(([tag, n]) => (
-          <button
-            key={tag}
-            className={`nav sub${view.kind === "tag" && view.name === tag ? " on" : ""}`}
-            onClick={() => setView({ kind: "tag", name: tag })}
-            title={`#${tag}`}
-          >
-            <span className="hash">#</span>
-            {tag}
-            <span className="count">{n}</span>
-          </button>
-        ))}
+        {tags.length > 0 && (
+          <div className="nav-group">
+            <button
+              className="nav-group-toggle"
+              onClick={() => setTagsOpen((v) => !v)}
+              aria-expanded={tagsOpen}
+            >
+              <Chevron size={12} className={tagsOpen ? "rot" : ""} />
+              <span>标签</span>
+            </button>
+          </div>
+        )}
+        {tagsOpen &&
+          tags.map(([tag, n]) => (
+            <button
+              key={tag}
+              className={`nav sub${view.kind === "tag" && view.name === tag ? " on" : ""}`}
+              onClick={() => setView({ kind: "tag", name: tag })}
+              title={`#${tag}`}
+            >
+              <span className="hash">#</span>
+              {tag}
+              <span className="count">{n}</span>
+            </button>
+          ))}
 
         <div className="nav-spacer" />
 
@@ -481,16 +561,6 @@ function Sidebar({
           <Trash size={16} />
           回收站
           {trashCount > 0 && <span className="count">{trashCount}</span>}
-        </button>
-
-        <button className={`nav${view.kind === "history" ? " on" : ""}`} onClick={() => setView({ kind: "history" })}>
-          <HistoryIcon size={16} />
-          回顾
-        </button>
-
-        <button className={`nav${view.kind === "stats" ? " on" : ""}`} onClick={() => setView({ kind: "stats" })}>
-          <Chart size={16} />
-          统计
         </button>
 
         {me?.role === "admin" && (
@@ -510,6 +580,228 @@ function Sidebar({
         已连接 · 计划版本 {state.planVersion}
       </div>
     </aside>
+  );
+}
+
+/** 今日页：把「今天」和「接下来 7 天」收进同一页的两个标签，避免侧栏入口重复 */
+function TodayPage({
+  tab,
+  onTabChange,
+  onOpen,
+  onOpenInstance,
+}: {
+  tab: "today" | "upcoming";
+  onTabChange: (tab: "today" | "upcoming") => void;
+  onOpen: (t: Task) => void;
+  onOpenInstance: (r: Row) => void;
+}) {
+  return (
+    <div className="today-page">
+      <div className="page-tabs" role="tablist" aria-label="今日视图">
+        <button
+          role="tab"
+          aria-selected={tab === "today"}
+          className={tab === "today" ? "on" : ""}
+          onClick={() => onTabChange("today")}
+        >
+          今天
+        </button>
+        <button
+          role="tab"
+          aria-selected={tab === "upcoming"}
+          className={tab === "upcoming" ? "on" : ""}
+          onClick={() => onTabChange("upcoming")}
+        >
+          接下来 7 天
+        </button>
+      </div>
+      {tab === "today" ? (
+        <TodayView onOpen={onOpen} onOpenInstance={onOpenInstance} query="" />
+      ) : (
+        <UpcomingView onOpen={onOpen} onOpenInstance={onOpenInstance} query="" />
+      )}
+    </div>
+  );
+}
+
+/** 回顾页：复盘报告 / 数据统计 / 历史记录合并到同一页面的三个标签 */
+function ReviewPage({ onOpen }: { onOpen: (t: Task) => void }) {
+  const { today } = useStore();
+  const [tab, setTab] = useState<"report" | "stats" | "history">("report");
+  const [reviewOpen, setReviewOpen] = useState(false);
+  return (
+    <div className="review-page">
+      <div className="page-tabs" role="tablist" aria-label="回顾视图">
+        <button
+          role="tab"
+          aria-selected={tab === "report"}
+          className={tab === "report" ? "on" : ""}
+          onClick={() => setTab("report")}
+        >
+          复盘报告
+        </button>
+        <button
+          role="tab"
+          aria-selected={tab === "stats"}
+          className={tab === "stats" ? "on" : ""}
+          onClick={() => setTab("stats")}
+        >
+          数据统计
+        </button>
+        <button
+          role="tab"
+          aria-selected={tab === "history"}
+          className={tab === "history" ? "on" : ""}
+          onClick={() => setTab("history")}
+        >
+          历史记录
+        </button>
+      </div>
+      {tab === "report" && (
+        <section className="review-landing">
+          <div className="review-landing-card">
+            <div>
+              <h2>复盘报告</h2>
+              <p className="hint">
+                汇总完成情况、每日记录、项目分布、习惯连续与目标进度；打开后可切换 7 / 14 / 30 / 90 天，并复制或导出 Markdown / JSON。
+              </p>
+            </div>
+            <button className="primary" onClick={() => setReviewOpen(true)}>
+              生成复盘报告
+            </button>
+          </div>
+        </section>
+      )}
+      {tab === "stats" && <StatsView />}
+      {tab === "history" && <HistoryView onOpen={onOpen} />}
+      {reviewOpen && <ReviewDialog days={7} today={today} onClose={() => setReviewOpen(false)} />}
+    </div>
+  );
+}
+
+/** 手机端「更多」底部面板：目标 / 项目 / 标签 / 回收站 / 设置 / 管理员 */
+function MoreSheet({
+  view,
+  setView,
+  onClose,
+  onNewProject,
+  onEditProject,
+}: {
+  view: View;
+  setView: (v: View) => void;
+  onClose: () => void;
+  onNewProject: () => void;
+  onEditProject: (p: Project) => void;
+}) {
+  const { state, me } = useStore();
+  const tags = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const t of state.tasks) {
+      if (t.status !== "active") continue;
+      for (const tag of t.tags) m.set(tag, (m.get(tag) ?? 0) + 1);
+    }
+    return [...m.entries()].sort((a, b) => b[1] - a[1]);
+  }, [state.tasks]);
+  return (
+    <div className="more-sheet-wrap" onMouseDown={onClose}>
+      <div className="more-sheet" role="dialog" aria-label="更多" onMouseDown={(e) => e.stopPropagation()}>
+        <div className="more-sheet-head">
+          <span className="setting-title">更多</span>
+          <button className="icon-btn" onClick={onClose} aria-label="关闭更多">
+            ×
+          </button>
+        </div>
+        <div className="more-grid">
+          <button
+            className={`more-item${view.kind === "goals" ? " on" : ""}`}
+            onClick={() => setView({ kind: "goals" })}
+          >
+            <Target size={18} />
+            <span>目标</span>
+          </button>
+          <button
+            className={`more-item${view.kind === "trash" ? " on" : ""}`}
+            onClick={() => setView({ kind: "trash" })}
+          >
+            <Trash size={18} />
+            <span>回收站</span>
+          </button>
+          <button
+            className={`more-item${view.kind === "settings" ? " on" : ""}`}
+            onClick={() => setView({ kind: "settings" })}
+          >
+            <Gear size={18} />
+            <span>设置</span>
+          </button>
+          <button
+            className={`more-item${view.kind === "history" ? " on" : ""}`}
+            onClick={() => setView({ kind: "history" })}
+          >
+            <HistoryIcon size={18} />
+            <span>回顾与统计</span>
+          </button>
+          {me?.role === "admin" && (
+            <button
+              className={`more-item${view.kind === "admin" ? " on" : ""}`}
+              onClick={() => setView({ kind: "admin" })}
+            >
+              <Users size={18} />
+              <span>管理员</span>
+            </button>
+          )}
+        </div>
+
+        <div className="more-section">
+          <div className="nav-group">
+            <span>项目</span>
+            <button className="icon-btn tiny" onClick={onNewProject} aria-label="新建项目">
+              <Plus size={14} />
+            </button>
+          </div>
+          {state.projects.length === 0 ? (
+            <div className="hint">还没有项目，点右上角 + 新建。</div>
+          ) : (
+            state.projects.map((p) => (
+              <div className="more-row" key={p.id}>
+                <button
+                  className={`nav sub${view.kind === "project" && view.id === p.id ? " on" : ""}`}
+                  onClick={() => setView({ kind: "project", id: p.id })}
+                >
+                  <i className="dot" style={{ background: p.color }} />
+                  <span className="nav-text">{p.name}</span>
+                </button>
+                <button
+                  className="proj-more"
+                  aria-label="项目设置"
+                  onClick={() => onEditProject(p)}
+                >
+                  ⋯
+                </button>
+              </div>
+            ))
+          )}
+        </div>
+
+        {tags.length > 0 && (
+          <div className="more-section">
+            <div className="nav-group">
+              <span>标签</span>
+            </div>
+            <div className="more-tags">
+              {tags.map(([tag, n]) => (
+                <button
+                  key={tag}
+                  className={`chip${view.kind === "tag" && view.name === tag ? " on" : ""}`}
+                  onClick={() => setView({ kind: "tag", name: tag })}
+                >
+                  #{tag} <span className="count">{n}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -716,14 +1008,13 @@ function TodayView({
   );
 }
 
-/** 回顾：按天查看最近 7 / 30 天的完成、跳过与待办记录 */
+/** 回顾页的「历史记录」标签：按天查看最近 7 / 30 天的完成、跳过与待办记录 */
 function HistoryView({ onOpen }: { onOpen: (t: Task) => void }) {
   const { state, today } = useStore();
   const [days, setDays] = useState(7);
   const [items, setItems] = useState<Instance[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const [reviewOpen, setReviewOpen] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -773,20 +1064,15 @@ function HistoryView({ onOpen }: { onOpen: (t: Task) => void }) {
     <div className="history">
       <div className="day-head">
         <div>
-          <div className="day-date">回顾</div>
+          <div className="day-date">历史记录</div>
           <div className="day-stat">最近 {days} 天完成 {doneTotal} 件</div>
         </div>
-        <div className="inline" style={{ gap: 8, flexWrap: "wrap" }}>
-          <div className="chips">
-            {[7, 30].map((d) => (
-              <button key={d} className={`chip${days === d ? " on" : ""}`} onClick={() => setDays(d)}>
-                最近 {d} 天
-              </button>
-            ))}
-          </div>
-          <button className="primary sm" onClick={() => setReviewOpen(true)}>
-            {days <= 7 ? "生成周报" : "生成月报"}
-          </button>
+        <div className="chips">
+          {[7, 30].map((d) => (
+            <button key={d} className={`chip${days === d ? " on" : ""}`} onClick={() => setDays(d)}>
+              最近 {d} 天
+            </button>
+          ))}
         </div>
       </div>
       {loading && <div className="empty sm">加载中…</div>}
@@ -822,7 +1108,6 @@ function HistoryView({ onOpen }: { onOpen: (t: Task) => void }) {
             </section>
           );
         })}
-      {reviewOpen && <ReviewDialog days={days} today={today} onClose={() => setReviewOpen(false)} />}
     </div>
   );
 }
@@ -1073,11 +1358,11 @@ function InboxView({ onOpen }: { onOpen: (t: Task) => void }) {
 
       <section className="section">
         <div className="section-head">
-          <span className="section-title">待整理</span>
+          <span className="section-title">速记</span>
           <span className="section-count">{state.inbox.length}</span>
         </div>
         {state.inbox.length === 0 ? (
-          <div className="empty sm">收集箱是空的。想到什么先记下，不必立刻决定时间。</div>
+          <div className="empty sm">还没有速记。想到什么先记下，稍后再整理。</div>
         ) : (
           state.inbox.map((item) => (
             <div key={item.id} className={`inbox-item${editingId === item.id ? " editing" : ""}`}>
@@ -1722,8 +2007,34 @@ function ChangePassword() {
   );
 }
 
+type SettingsTab = "reminders" | "sync" | "automation" | "account" | "data";
+
+const SETTINGS_TABS: { key: SettingsTab; label: string }[] = [
+  { key: "reminders", label: "提醒与时间" },
+  { key: "sync", label: "同步与设备" },
+  { key: "automation", label: "自动化与集成" },
+  { key: "account", label: "账号与安全" },
+  { key: "data", label: "数据" },
+];
+
 function SettingsView() {
   const { state, updateSettings, reload, logout, me, notify, settingsSavedAt, setTimezone } = useStore();
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>(() => {
+    try {
+      const saved = localStorage.getItem("etoe.settingsTab");
+      if (saved && SETTINGS_TABS.some((t) => t.key === saved)) return saved as SettingsTab;
+    } catch {
+      /* 忽略 */
+    }
+    return "reminders";
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem("etoe.settingsTab", settingsTab);
+    } catch {
+      /* 忽略 */
+    }
+  }, [settingsTab]);
   const [clearScope, setClearScope] = useState<"tasks" | "archived" | null>(null);
   const [pendingImport, setPendingImport] = useState<unknown | null>(null);
   const [tzBusy, setTzBusy] = useState(false);
@@ -1900,7 +2211,21 @@ function SettingsView() {
 
   return (
     <div className="settings">
-      {isNative() && <NativePanel />}
+      <div className="settings-tabs" role="tablist" aria-label="设置分组">
+        {SETTINGS_TABS.map((t) => (
+          <button
+            key={t.key}
+            role="tab"
+            aria-selected={settingsTab === t.key}
+            className={settingsTab === t.key ? "on" : ""}
+            onClick={() => setSettingsTab(t.key)}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {settingsTab === "reminders" && (
       <section>
         <h3>
           提醒
@@ -2166,9 +2491,13 @@ function SettingsView() {
           </div>
         </div>
       </section>
+      )}
 
-      <section>
-        <h3>客户端</h3>
+      {settingsTab === "sync" && (
+        <>
+          {isNative() && <NativePanel />}
+          <section>
+            <h3>客户端</h3>
         <div className="setting-row">
           <div>
             <div className="setting-title">Android</div>
@@ -2231,13 +2560,33 @@ function SettingsView() {
             </div>
           ))
         )}
-      </section>
+          </section>
 
-      <TokenPanel />
-      <WebhookPanel />
-      <CalendarSubscriptionPanel />
-      <ReminderDiagnosticsPanel refreshKey={settingsSavedAt} />
+          <section>
+            <h3>同步</h3>
+            <div className="setting-row">
+              <div>
+                <div className="setting-title">重新同步</div>
+                <div className="hint">从服务器重新拉一遍项目、任务和实例</div>
+              </div>
+              <button className="ghost sm" onClick={() => void reload()}>
+                同步
+              </button>
+            </div>
+          </section>
+          <ReminderDiagnosticsPanel refreshKey={settingsSavedAt} />
+        </>
+      )}
 
+      {settingsTab === "automation" && (
+        <>
+          <TokenPanel />
+          <WebhookPanel />
+          <CalendarSubscriptionPanel />
+        </>
+      )}
+
+      {settingsTab === "account" && (
       <section>
         <h3>账号</h3>
         <div className="setting-row">
@@ -2271,8 +2620,20 @@ function SettingsView() {
           </div>
           <TotpSettings enabled={!!me?.totpEnabled} />
         </div>
+        <div className="setting-row">
+          <div>
+            <div className="setting-title">退出登录</div>
+            <div className="hint">退出后需要重新输入密码；当前设备令牌会失效</div>
+          </div>
+          <button className="ghost sm danger" onClick={() => void logout()}>
+            退出登录
+          </button>
+        </div>
       </section>
+      )}
 
+      {settingsTab === "data" && (
+        <>
       <section>
         <h3>危险操作</h3>
         <div className="setting-row">
@@ -2352,25 +2713,9 @@ function SettingsView() {
             导出 ICS
           </button>
         </div>
-        <div className="setting-row">
-          <div>
-            <div className="setting-title">重新同步</div>
-            <div className="hint">从服务器重新拉一遍项目、任务和实例</div>
-          </div>
-          <button className="ghost sm" onClick={() => void reload()}>
-            同步
-          </button>
-        </div>
-        <div className="setting-row">
-          <div>
-            <div className="setting-title">账户</div>
-            <div className="hint">退出后需要重新输入密码</div>
-          </div>
-          <button className="ghost sm danger" onClick={() => void logout()}>
-            退出登录
-          </button>
-        </div>
       </section>
+        </>
+      )}
 
       <p className="foot-note">
         已连接 <code>/api/v1</code>，数据存在服务器的 SQLite 里。计划版本 {state.planVersion}。

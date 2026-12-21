@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import type { Priority, Repeat, Task } from "../types";
 import { useStore } from "../store";
-import { nextOccurrence, repeatLabel } from "../lib/recurrence";
+import { nextOccurrence, remindLabel, repeatLabel } from "../lib/recurrence";
 import { WEEK_CN, addDays, clockOf, dateLabel, nowTimeLabel, relativeDay, todayKey } from "../lib/date";
 import { api, toRepeat, type ApiTaskRevision } from "../lib/api";
 import { Plus, Trash, X } from "./Icons";
@@ -51,6 +51,7 @@ export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void 
   const [checklist, setChecklist] = useState(task.checklist ?? []);
   const [checkText, setCheckText] = useState("");
   const [notes, setNotes] = useState(task.notes ?? "");
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [fromToday, setFromToday] = useState(true);
   const [error, setError] = useState("");
   const [confirmDel, setConfirmDel] = useState(false);
@@ -292,7 +293,7 @@ export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void 
           </button>
         </header>
 
-        <div className="drawer-body">
+        <div className={`drawer-body${advancedOpen ? " show-advanced" : ""}`}>
           <input
             className={`title-input${error ? " has-error" : ""}`}
             value={title}
@@ -309,7 +310,7 @@ export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void 
           />
           {error && <div className="field-error">{error}</div>}
 
-          <div className="field">
+          <div className="field field-project">
             <label>项目</label>
             <div className="chips">
               <button
@@ -337,7 +338,7 @@ export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void 
             )}
           </div>
 
-          <div className="field">
+          <div className="field field-schedule">
             <label>日期与时间</label>
             <div className="inline">
               <button className="chip" onClick={() => setDate(today)}>
@@ -371,7 +372,7 @@ export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void 
             {soonWarning && <div className="field-warn">{soonWarning}</div>}
           </div>
 
-          <div className="field">
+          <div className="field advanced-field field-repeat">
             <label>循环</label>
             <div className="seg">
               {(
@@ -430,7 +431,7 @@ export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void 
             )}
           </div>
 
-          <div className="field">
+          <div className="field advanced-field field-remind">
             <label>提醒</label>
             <div className="chips">
               <button
@@ -490,7 +491,7 @@ export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void 
             )}
           </div>
 
-          <div className="field">
+          <div className="field field-priority">
             <label>优先级</label>
             <div className="seg">
               {(
@@ -507,7 +508,7 @@ export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void 
             </div>
           </div>
 
-          <div className="field">
+          <div className="field field-tags">
             <label>标签</label>
             <div className="chips">
               {tags.map((t) => (
@@ -558,7 +559,7 @@ export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void 
             )}
           </div>
 
-          <div className="field">
+          <div className="field advanced-field field-checklist">
             <label>检查清单</label>
             <div className="checklist">
               {checklist.map((item, idx) => (
@@ -619,7 +620,7 @@ export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void 
             <div className="hint mt6">最多 20 项，每项 60 字；勾选状态随任务保存</div>
           </div>
 
-          <div className="field">
+          <div className="field field-notes">
             <label>备注</label>
             <textarea
               className="control"
@@ -631,8 +632,22 @@ export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void 
             />
           </div>
 
+          <div className="field advanced-toggle">
+            <button
+              type="button"
+              className="ghost sm"
+              onClick={() => setAdvancedOpen((v) => !v)}
+              aria-expanded={advancedOpen}
+            >
+              {advancedOpen ? "收起更多选项" : "更多选项：循环 / 提醒 / 清单 / 历史"}
+            </button>
+            <span className="hint">
+              {repeatLabel(repeat)} · {offsets.length ? remindLabel(offsets) : "不提醒"} · 清单 {checklist.length}
+            </span>
+          </div>
+
           {isEdit && (
-            <div className="field">
+            <div className="field advanced-field field-effect">
               <label>改动生效</label>
               <div className="seg">
                 <button className={fromToday ? "on" : ""} onClick={() => setFromToday(true)}>
@@ -647,7 +662,7 @@ export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void 
           )}
 
           {isEdit && task.status !== "archived" && (
-            <div className="field task-history">
+            <div className="field task-history advanced-field field-history">
               <div className="task-history-head">
                 <label>历史版本</label>
                 <button className="ghost sm" onClick={() => void toggleHistory()}>

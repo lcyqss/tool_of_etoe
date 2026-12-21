@@ -4,7 +4,7 @@ import { api, taskFromApi, type ApiTask } from "../lib/api";
 import { dateLabel } from "../lib/date";
 import { Search } from "./Icons";
 
-export type PaletteNavKind = "today" | "calendar" | "upcoming" | "inbox" | "goals" | "history" | "trash" | "stats" | "settings";
+export type PaletteNavKind = "today" | "calendar" | "inbox" | "goals" | "history" | "trash" | "settings";
 
 interface PaletteAction {
   key: string;
@@ -30,12 +30,10 @@ interface SearchInstance {
 const NAV_ITEMS: { label: string; kind: PaletteNavKind }[] = [
   { label: "前往今日", kind: "today" },
   { label: "日历", kind: "calendar" },
-  { label: "接下来 7 天", kind: "upcoming" },
-  { label: "收件箱", kind: "inbox" },
+  { label: "收集箱", kind: "inbox" },
   { label: "目标", kind: "goals" },
   { label: "回顾", kind: "history" },
   { label: "回收站", kind: "trash" },
-  { label: "统计", kind: "stats" },
   { label: "设置", kind: "settings" },
 ];
 
@@ -105,8 +103,8 @@ export function CommandPalette({
       list.push({
         key: "quick",
         group: "操作",
-        title: "快速添加",
-        sub: "一句话记下待办 · Ctrl+K",
+        title: "快记",
+        sub: "添加任务或记到收集箱 · Ctrl+K",
         run: onQuickAdd,
       });
       list.push({ key: "new", group: "操作", title: "新建任务", sub: "打开完整编辑抽屉", run: onNewTask });

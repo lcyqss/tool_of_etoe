@@ -384,6 +384,18 @@ export function CalendarView({
         </div>
       </div>
 
+      <div className="cal-legend">
+        <span>
+          <i className="cal-legend-swatch block" />
+          时间块（可整体拖到另一天）
+        </span>
+        <span>
+          <i className="cal-legend-swatch task" />
+          任务（拖到另一天只改这一次）
+        </span>
+        <span className="hint">顶部「新建 / 快记」加任务，右上角「新建时间块」排日程</span>
+      </div>
+
       {(error || offline) && (
         <div className="hint cal-note">
           {offline
