@@ -35,6 +35,7 @@ import {
 import { claimReminder, getReminderPolicy, logReminderEvent } from "./reminders.ts";
 import { tokenScopesForCreate, tokenScopesList } from "./tokens.ts";
 import {
+  captureTaskSnapshot,
   ensureTaskRevisionBaseline,
   getTaskRevision,
   listTaskRevisions,
@@ -2050,11 +2051,69 @@ export async function registerRoutes(app: FastifyInstance) {
     const existing = templateRow(user.id, id);
     if (!existing) throw new ApiError(404, "NOT_FOUND", "模板不存在");
     const body = (req.body ?? {}) as Record<string, unknown>;
-    if (body.name === undefined) return taskTemplateOut(existing);
-    const name = str(body.name, "name", 1, 40);
-    assertTemplateNameFree(user.id, name, id);
-    db.prepare("UPDATE task_template SET name = ?, updated_at = ? WHERE id = ? AND user_id = ?").run(
-      name,
+    const sets: string[] = [];
+    const vals: unknown[] = [];
+    if (body.name !== undefined) {
+      const name = str(body.name, "name", 1, 40);
+      assertTemplateNameFree(user.id, name, id);
+      sets.push("name = ?");
+      vals.push(name);
+    }
+    if (body.data !== undefined) {
+      if (!isPlainObject(body.data)) throw bad("模板内容格式不对", "data");
+      const current = taskTemplateOut(existing).data;
+      const rawData = body.data;
+      let projectId = rawData.projectId !== undefined ? rawData.projectId : current.projectId;
+      if (projectId !== null && projectId !== undefined && projectId !== "") {
+        const owned = db
+          .prepare("SELECT id FROM project WHERE id = ? AND user_id = ? AND deleted_at IS NULL")
+          .get(Number(projectId), user.id);
+        if (!owned) projectId = null;
+      } else {
+        projectId = null;
+      }
+      const merged = normalizeTemplateData(
+        {
+          ...current,
+          ...rawData,
+          projectId,
+          subtasks:
+            rawData.subtasks !== undefined
+              ? rawData.subtasks
+              : Array.isArray(current.subtasks)
+                ? current.subtasks.map((title) => ({ title: String(title), done: false }))
+                : [],
+        },
+        user.id,
+      );
+      sets.push("data = ?");
+      vals.push(JSON.stringify(merged));
+    }
+    if (sets.length === 0) return taskTemplateOut(existing);
+    sets.push("updated_at = ?");
+    vals.push(nowIso(), id, user.id);
+    db.prepare(`UPDATE task_template SET ${sets.join(", ")} WHERE id = ? AND user_id = ?`).run(
+      ...(vals as never[]),
+    );
+    bumpPlan(user.id);
+    return taskTemplateOut(templateRow(user.id, id)!);
+  });
+
+  app.put("/api/v1/task-templates/:id/from-task", async (req) => {
+    const user = requireUser(req);
+    const id = Number((req.params as { id: string }).id);
+    const tpl = templateRow(user.id, id);
+    if (!tpl) throw new ApiError(404, "NOT_FOUND", "模板不存在");
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const taskId = Number(body.taskId);
+    if (!Number.isInteger(taskId) || taskId <= 0) throw bad("任务不合法", "taskId");
+    const task = db
+      .prepare("SELECT * FROM task WHERE id = ? AND user_id = ? AND status <> 'archived'")
+      .get(taskId, user.id) as unknown as TaskRow | undefined;
+    if (!task) throw bad("任务不存在或已归档", "taskId");
+    const data = templateDataFromTaskRow(task, user.id);
+    db.prepare("UPDATE task_template SET data = ?, updated_at = ? WHERE id = ? AND user_id = ?").run(
+      JSON.stringify(data),
       nowIso(),
       id,
       user.id,
@@ -2084,6 +2143,10 @@ export async function registerRoutes(app: FastifyInstance) {
         ? localDate(user.timezone)
         : dateStr(body.startDate, "startDate");
     const data = templateDataForUse(parsed.data, user.id);
+    const dataRrule = data.rrule as Rrule | null;
+    if (data.kind === "recurring" && dataRrule?.until && dataRrule.until < startDate) {
+      throw bad("模板循环结束日期早于开始日期，请先编辑模板或选择更早的开始日期", "startDate");
+    }
     const created = insertTaskFromFields(user.id, {
       projectId: data.projectId,
       title: data.title,
@@ -2174,6 +2237,8 @@ export async function registerRoutes(app: FastifyInstance) {
     if (kind === "recurring") {
       const err = validateRrule(rrule);
       if (err) throw bad(err, "rrule");
+      const until = (rrule as Rrule).until;
+      if (until && until < startDate) throw bad("循环结束日期不能早于计划日期", "rrule");
     }
     const offsets = body.remindOffsets === undefined ? [0] : offsetsField(body.remindOffsets, "remindOffsets");
     const tags = body.tags === undefined ? [] : tagsField(body.tags, "tags");
@@ -2297,6 +2362,13 @@ export async function registerRoutes(app: FastifyInstance) {
     if (body.kind !== undefined && body.kind !== "once" && body.kind !== "recurring") {
       throw bad("循环类型只能是 once 或 recurring", "kind");
     }
+    let finalKind: "once" | "recurring" = row.kind;
+    let finalRrule: Rrule | null = null;
+    try {
+      finalRrule = row.rrule ? (JSON.parse(row.rrule) as Rrule) : null;
+    } catch {
+      finalRrule = null;
+    }
     if (body.rrule !== undefined || body.kind !== undefined) {
       let nextKind: "once" | "recurring" = row.kind;
       if (body.kind !== undefined) nextKind = body.kind as "once" | "recurring";
@@ -2313,16 +2385,24 @@ export async function registerRoutes(app: FastifyInstance) {
         }
         const err = validateRrule(rrule);
         if (err) throw bad(err, "rrule");
+        finalKind = "recurring";
+        finalRrule = rrule as Rrule;
         set("rrule", JSON.stringify(rrule));
         set("kind", "recurring");
       } else {
+        finalKind = "once";
+        finalRrule = null;
         set("rrule", null);
         set("kind", "once");
       }
     }
+    if (finalKind === "recurring" && finalRrule?.until && finalRrule.until < nextStartDate) {
+      throw bad("循环结束日期不能早于计划日期", "rrule");
+    }
 
     if (!sets.length && nextSubtasks === null) return taskOut(row);
 
+    const beforeSnapshot = captureTaskSnapshot(row);
     if (effectiveFrom) set("effective_from", effectiveFrom);
     set("version", row.version + 1);
     set("updated_at", nowIso());
@@ -2340,10 +2420,77 @@ export async function registerRoutes(app: FastifyInstance) {
       );
     }
 
-    recordTaskRevision(row, updated);
+    recordTaskRevision(row, updated, { beforeSnapshot });
     materialize(user);
     bumpPlan(user.id);
     return taskOut(updated);
+  });
+
+  // 批量设置预计时长/截止日期：任务列表多选后一次提交
+  app.post("/api/v1/tasks/bulk-update", async (req) => {
+    const user = requireUser(req);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const raw = Array.isArray(body.ids) ? body.ids : [];
+    const ids = [
+      ...new Set(raw.map((x) => Number(x)).filter((n) => Number.isInteger(n) && n > 0)),
+    ].slice(0, 200);
+    if (!ids.length) throw new ApiError(400, "EMPTY", "没有选中任何任务");
+    const hasEstimate = Object.prototype.hasOwnProperty.call(body, "estimateMinutes");
+    const hasDue = Object.prototype.hasOwnProperty.call(body, "dueDate");
+    if (!hasEstimate && !hasDue) throw bad("请指定要批量修改的字段");
+    const estimate = hasEstimate ? estimateMinutesField(body.estimateMinutes) : undefined;
+    const dueDate = hasDue
+      ? body.dueDate === null || body.dueDate === undefined || body.dueDate === ""
+        ? null
+        : dateStr(body.dueDate, "dueDate")
+      : undefined;
+
+    const rows: TaskRow[] = [];
+    for (const id of ids) {
+      const row = db
+        .prepare("SELECT * FROM task WHERE id = ? AND user_id = ? AND status <> 'archived'")
+        .get(id, user.id) as unknown as TaskRow | undefined;
+      if (row) rows.push(row);
+    }
+    if (!rows.length) throw new ApiError(404, "NOT_FOUND", "所选任务不存在或已归档");
+    if (hasDue && dueDate) {
+      const invalid = rows.find((r) => dueDate < r.start_date);
+      if (invalid) throw bad(`截止日期不能早于计划日期（${invalid.title}）`, "dueDate");
+    }
+
+    const ts = nowIso();
+    let affected = 0;
+    db.exec("BEGIN");
+    try {
+      for (const row of rows) {
+        const sets: string[] = [];
+        const vals: unknown[] = [];
+        if (hasEstimate && (row.estimate_minutes ?? null) !== estimate) {
+          sets.push("estimate_minutes = ?");
+          vals.push(estimate);
+        }
+        if (hasDue && (row.due_date ?? null) !== dueDate) {
+          sets.push("due_date = ?");
+          vals.push(dueDate);
+        }
+        if (!sets.length) continue;
+        sets.push("version = ?", "updated_at = ?");
+        vals.push(row.version + 1, ts, row.id, user.id);
+        db.prepare(`UPDATE task SET ${sets.join(", ")} WHERE id = ? AND user_id = ?`).run(...(vals as never[]));
+        const updated = db.prepare("SELECT * FROM task WHERE id = ?").get(row.id) as unknown as TaskRow;
+        const labels: string[] = [];
+        if (hasEstimate && (row.estimate_minutes ?? null) !== estimate) labels.push("预计时长");
+        if (hasDue && (row.due_date ?? null) !== dueDate) labels.push("截止日期");
+        recordTaskRevision(row, updated, { summary: `批量修改：${labels.join("、")}`, createdAt: ts });
+        affected += 1;
+      }
+      db.exec("COMMIT");
+    } catch (err) {
+      db.exec("ROLLBACK");
+      throw err;
+    }
+    if (affected > 0) bumpPlan(user.id);
+    return { ok: true, affected };
   });
 
   app.post("/api/v1/tasks/:id/duplicate", async (req, reply) => {
@@ -2439,6 +2586,7 @@ export async function registerRoutes(app: FastifyInstance) {
     const revision = getTaskRevision(user.id, id, rid);
     if (!revision) throw new ApiError(404, "NOT_FOUND", "历史版本不存在");
     const fields = restoreTaskFieldsFromRevision(before, revision);
+    const beforeSnapshot = captureTaskSnapshot(before);
     const ts = nowIso();
     db.prepare(
       `UPDATE task
@@ -2469,13 +2617,18 @@ export async function registerRoutes(app: FastifyInstance) {
       user.id,
     );
     const updated = db.prepare("SELECT * FROM task WHERE id = ?").get(id) as unknown as TaskRow;
+    replaceSubtasks(user.id, id, fields.subtasks);
     db.prepare("UPDATE task_instance SET title_snapshot = ? WHERE task_id = ? AND status = 'pending'").run(
       updated.title,
       id,
     );
     materialize(user);
     bumpPlan(user.id);
-    recordTaskRevision(before, updated, { summary: `恢复到版本 v${revision.version}`, createdAt: ts });
+    recordTaskRevision(before, updated, {
+      summary: `恢复到版本 v${revision.version}`,
+      createdAt: ts,
+      beforeSnapshot,
+    });
     return taskOut(updated);
   });
 
@@ -2505,11 +2658,21 @@ export async function registerRoutes(app: FastifyInstance) {
       if (!owned) throw new ApiError(404, "NOT_FOUND", "任务不存在");
       const ts = nowIso();
       if (action === "pause") {
-        db.prepare("UPDATE task SET status = 'paused', updated_at = ? WHERE id = ? AND user_id = ?").run(ts, id, user.id);
+        const body = (req.body ?? {}) as Record<string, unknown>;
+        let pauseUntil: string | null = null;
+        if (body.until !== undefined && body.until !== null && body.until !== "") {
+          pauseUntil = dateStr(body.until, "until");
+          if (pauseUntil <= localDate(user.timezone)) {
+            throw bad("暂停结束日期要晚于今天", "until");
+          }
+        }
+        db.prepare(
+          "UPDATE task SET status = 'paused', pause_until = ?, updated_at = ? WHERE id = ? AND user_id = ?",
+        ).run(pauseUntil, ts, id, user.id);
         db.prepare("DELETE FROM task_instance WHERE task_id = ? AND user_id = ? AND status = 'pending'").run(id, user.id);
       } else {
         db.prepare(
-          "UPDATE task SET status = 'active', effective_from = ?, updated_at = ? WHERE id = ? AND user_id = ?",
+          "UPDATE task SET status = 'active', pause_until = NULL, effective_from = ?, updated_at = ? WHERE id = ? AND user_id = ?",
         ).run(localDate(user.timezone), ts, id, user.id);
       }
       materialize(user);
@@ -4391,7 +4554,7 @@ export async function registerRoutes(app: FastifyInstance) {
       .all(user.id) as unknown as Record<string, unknown>[];
     reply.header("Content-Disposition", 'attachment; filename="etoe-export.json"');
     return {
-      schemaVersion: 5,
+      schemaVersion: 6,
       exportedAt: nowIso(),
       user: { username: user.username, timezone: user.timezone },
       projects,
@@ -4528,8 +4691,8 @@ export async function registerRoutes(app: FastifyInstance) {
       const insertTask = db.prepare(
         `INSERT INTO task(user_id, project_id, title, notes, priority, tags, checklist, kind, start_date,
                           due_date, due_time, remind_at, rrule, remind_offsets, remind_max, estimate_minutes,
-                          status, version, effective_from, sort, created_at, updated_at, deleted_at)
-         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+                          pause_until, status, version, effective_from, sort, created_at, updated_at, deleted_at)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       );
       const taskStatuses = new Set(["active", "paused", "archived"]);
       const insertImportedSubtask = db.prepare(
@@ -4545,6 +4708,9 @@ export async function registerRoutes(app: FastifyInstance) {
           if (err) throw bad(err, "tasks.rrule");
         }
         const startDate = dateStr(raw.startDate ?? raw.start_date, "tasks.startDate");
+        if (kind === "recurring" && (rrule as Rrule)?.until && (rrule as Rrule).until! < startDate) {
+          throw bad("循环结束日期不能早于计划日期", "tasks.rrule");
+        }
         const rawDueDate = raw.dueDate ?? raw.due_date;
         const dueDate =
           rawDueDate === null || rawDueDate === undefined || rawDueDate === ""
@@ -4561,6 +4727,11 @@ export async function registerRoutes(app: FastifyInstance) {
           raw.checklist === undefined ? [] : checklistField(raw.checklist, "tasks.checklist");
         const status =
           typeof raw.status === "string" && taskStatuses.has(raw.status) ? raw.status : "active";
+        const rawPause = raw.pauseUntil ?? raw.pause_until;
+        const pauseUntil =
+          status === "paused" && rawPause !== null && rawPause !== undefined && rawPause !== ""
+            ? dateStr(rawPause, "tasks.pauseUntil")
+            : null;
         const oldProject = raw.projectId ?? raw.project_id;
         const projectId = typeof oldProject === "number" ? projectMap.get(oldProject) ?? null : null;
         const updatedAt = ts(raw.updatedAt ?? raw.updated_at, now);
@@ -4581,6 +4752,7 @@ export async function registerRoutes(app: FastifyInstance) {
           JSON.stringify(offsets),
           intIn(raw.remindMax ?? raw.remind_max, "tasks.remindMax", 1, 5, 3),
           estimateMinutesField(raw.estimateMinutes ?? raw.estimate_minutes, "tasks.estimateMinutes"),
+          pauseUntil,
           status,
           Math.max(1, num(raw.version, 1)),
           dateStr(raw.effectiveFrom ?? raw.effective_from ?? startDate, "tasks.effectiveFrom"),

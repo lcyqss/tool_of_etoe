@@ -2325,6 +2325,7 @@ textarea.control {
   position: sticky;
   bottom: 0;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   padding: 10px 14px;
@@ -3995,8 +3996,32 @@ textarea.control {
 .drawer-body > .field-effect {
   order: 14;
 }
-.drawer-body > .field-history {
+.drawer-body > .field-pause {
   order: 15;
+}
+.drawer-body > .field-history {
+  order: 16;
+}
+.repeat-until-row,
+.skip-next-row {
+  flex-wrap: wrap;
+  align-items: center;
+}
+.bulk-edit-dialog {
+  width: 420px;
+}
+.bulk-edit-dialog .auth-label {
+  display: block;
+  margin: 12px 0 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.bulk-edit-field {
+  display: flex;
+  flex-direction: column;
+}
+.bulk-edit-field .control {
+  width: 100%;
 }
 .estimate-input {
   width: 130px;
@@ -4775,10 +4800,68 @@ textarea.control {
 .template-empty {
   margin: 18px 0;
 }
+.template-search {
+  margin-bottom: 10px;
+}
 .template-list {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+.template-edit-dialog {
+  width: 620px;
+  max-height: 90vh;
+  overflow: auto;
+}
+.template-edit-dialog .auth-label {
+  display: block;
+  margin: 10px 0 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.template-edit-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0 10px;
+}
+.template-edit-grid.two {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.template-edit-grid.two .auth-label {
+  margin-top: 10px;
+}
+.template-edit-dialog textarea.control {
+  resize: vertical;
+  line-height: 1.5;
+}
+.template-overwrite {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.template-overwrite .inline {
+  align-items: center;
+  flex-wrap: wrap;
+}
+.template-overwrite select.control {
+  flex: 1;
+  min-width: 180px;
+}
+.cal-plan-filters {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-bottom: 4px;
+}
+.cal-plan-filters .control {
+  height: 28px;
+  font-size: 12px;
+  padding: 0 6px;
+}
+@media (max-width: 600px) {
+  .template-edit-grid.two {
+    grid-template-columns: 1fr;
+  }
 }
 .template-row {
   display: flex;

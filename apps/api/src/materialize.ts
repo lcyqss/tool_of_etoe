@@ -14,6 +14,14 @@ export function materialize(user: UserRow): number {
   const from = addDays(today, -WINDOW_BACK);
   const to = addDays(today, WINDOW_AHEAD);
 
+  // 暂停到指定日期的任务到期自动恢复（effective_from 设为今天，避免补出暂停期间的实例）
+  const resumed = db
+    .prepare(
+      "UPDATE task SET status = 'active', pause_until = NULL, effective_from = ?, updated_at = ? WHERE user_id = ? AND status = 'paused' AND pause_until IS NOT NULL AND pause_until <= ?",
+    )
+    .run(today, nowIso(), user.id, today);
+  if (Number(resumed.changes) > 0) bumpPlan(user.id);
+
   const tasks = db
     .prepare("SELECT * FROM task WHERE user_id = ? AND status = 'active'")
     .all(user.id) as unknown as TaskRow[];

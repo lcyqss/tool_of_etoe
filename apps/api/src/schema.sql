@@ -73,6 +73,7 @@ CREATE TABLE IF NOT EXISTS task (
   remind_offsets TEXT NOT NULL DEFAULT '[0]',
   remind_max     INTEGER NOT NULL DEFAULT 3 CHECK (remind_max BETWEEN 1 AND 5),
   estimate_minutes INTEGER,
+  pause_until    TEXT,
   status         TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','paused','archived')),
   version        INTEGER NOT NULL DEFAULT 1,
   effective_from TEXT NOT NULL,

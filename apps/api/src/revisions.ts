@@ -7,7 +7,7 @@ import {
   snapshotFromTaskRow,
   type TaskSnapshot,
 } from "./revisionSnapshot.ts";
-import { checklistField, dateStr, intIn, offsetsField, str, tagsField, timeStr } from "./domain.ts";
+import { checklistField, dateStr, intIn, offsetsField, str, subtasksField, tagsField, timeStr } from "./domain.ts";
 import { validateRrule } from "./recurrence.ts";
 
 const MAX_REVISIONS_PER_TASK = 50;
@@ -23,6 +23,15 @@ export interface TaskRevisionRow {
   created_at: string;
 }
 
+function snapshotForTask(t: TaskRow): TaskSnapshot {
+  const snap = snapshotFromTaskRow(t);
+  const rows = db
+    .prepare("SELECT title, done FROM task_subtask WHERE task_id = ? AND user_id = ? ORDER BY sort, id")
+    .all(t.id, t.user_id) as unknown as { title: string; done: number }[];
+  snap.subtasks = rows.map((r) => ({ title: r.title, done: r.done === 1 }));
+  return snap;
+}
+
 function insertRevision(userId: number, taskId: number, version: number, snapshot: TaskSnapshot, summary: string, createdAt: string): void {
   db.prepare(
     "INSERT INTO task_revision(user_id, task_id, version, snapshot, summary, created_at) VALUES(?,?,?,?,?,?)",
@@ -35,7 +44,11 @@ function insertRevision(userId: number, taskId: number, version: number, snapsho
   ).run(userId, taskId, userId, taskId, MAX_REVISIONS_PER_TASK);
 }
 
-export function ensureTaskRevisionBaseline(t: TaskRow): void {
+export function captureTaskSnapshot(t: TaskRow): TaskSnapshot {
+  return snapshotForTask(t);
+}
+
+export function ensureTaskRevisionBaseline(t: TaskRow, snapshot?: TaskSnapshot): void {
   const count = (
     db
       .prepare("SELECT COUNT(*) AS n FROM task_revision WHERE user_id = ? AND task_id = ?")
@@ -46,7 +59,7 @@ export function ensureTaskRevisionBaseline(t: TaskRow): void {
     t.user_id,
     t.id,
     t.version,
-    snapshotFromTaskRow(t),
+    snapshot ?? snapshotForTask(t),
     "初始版本",
     t.updated_at || t.created_at || nowIso(),
   );
@@ -55,17 +68,17 @@ export function ensureTaskRevisionBaseline(t: TaskRow): void {
 export function recordTaskRevision(
   before: TaskRow | null,
   after: TaskRow,
-  opts: { summary?: string; createdAt?: string } = {},
+  opts: { summary?: string; createdAt?: string; beforeSnapshot?: TaskSnapshot } = {},
 ): void {
   try {
-    if (before) ensureTaskRevisionBaseline(before);
-    const afterSnap = snapshotFromTaskRow(after);
+    if (before) ensureTaskRevisionBaseline(before, opts.beforeSnapshot);
+    const afterSnap = snapshotForTask(after);
     let summary = opts.summary ?? "";
     if (!summary) {
       if (!before) {
         summary = "创建任务";
       } else {
-        const labels = changedFieldLabels(snapshotFromTaskRow(before), afterSnap);
+        const labels = changedFieldLabels(opts.beforeSnapshot ?? snapshotForTask(before), afterSnap);
         summary = labels.length ? `修改：${labels.join("、")}` : "编辑任务";
       }
     }
@@ -85,7 +98,7 @@ export function recordTaskRevision(
 export function listTaskRevisions(task: TaskRow, limit = DEFAULT_REVISION_LIMIT) {
   ensureTaskRevisionBaseline(task);
   const n = Math.min(100, Math.max(1, Math.floor(limit) || DEFAULT_REVISION_LIMIT));
-  const fallback = snapshotFromTaskRow(task);
+  const fallback = snapshotForTask(task);
   const rows = db
     .prepare("SELECT * FROM task_revision WHERE user_id = ? AND task_id = ? ORDER BY id DESC LIMIT ?")
     .all(task.user_id, task.id, n) as unknown as TaskRevisionRow[];
@@ -121,6 +134,7 @@ export interface RestoredTaskFields {
   remindOffsets: string;
   remindMax: number;
   estimateMinutes: number | null;
+  subtasks: { title: string; done: boolean }[];
 }
 
 function tryOr<T>(fn: () => T, fallback: T): T {
@@ -133,7 +147,7 @@ function tryOr<T>(fn: () => T, fallback: T): T {
 
 /** 从历史快照校验并还原可编辑字段；损坏字段回退当前值，已删除项目自动置空。 */
 export function restoreTaskFieldsFromRevision(task: TaskRow, revision: TaskRevisionRow): RestoredTaskFields {
-  const fallback = snapshotFromTaskRow(task);
+  const fallback = snapshotForTask(task);
   const snap = snapshotFromJson(revision.snapshot, fallback);
   let kind: "once" | "recurring" = fallback.kind;
   let rruleJson: string | null = task.rrule;
@@ -192,5 +206,6 @@ export function restoreTaskFieldsFromRevision(task: TaskRow, revision: TaskRevis
             if (!Number.isInteger(n) || n < 1 || n > 1440) throw new Error("bad estimate");
             return n;
           }, fallback.estimateMinutes),
+    subtasks: tryOr(() => subtasksField(snap.subtasks, "subtasks"), fallback.subtasks),
   };
 }

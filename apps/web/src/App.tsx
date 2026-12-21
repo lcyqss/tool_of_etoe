@@ -1057,6 +1057,158 @@ function MoreSheet({
   );
 }
 
+function BulkTaskEditDialog({
+  count,
+  onClose,
+  onSave,
+}: {
+  count: number;
+  onClose: () => void;
+  onSave: (patch: { estimateMinutes?: number | null; dueDate?: string | null }) => Promise<void>;
+}) {
+  const [estimateMode, setEstimateMode] = useState("keep");
+  const [estimateCustom, setEstimateCustom] = useState("");
+  const [dueMode, setDueMode] = useState("keep");
+  const [dueValue, setDueValue] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  async function apply() {
+    const patch: { estimateMinutes?: number | null; dueDate?: string | null } = {};
+    if (estimateMode === "clear") {
+      patch.estimateMinutes = null;
+    } else if (estimateMode === "custom") {
+      const n = Number(estimateCustom);
+      if (!estimateCustom.trim() || !Number.isInteger(n) || n < 1 || n > 1440) {
+        setError("自定义预计时长要在 1–1440 分钟之间");
+        return;
+      }
+      patch.estimateMinutes = n;
+    } else if (estimateMode !== "keep") {
+      patch.estimateMinutes = Number(estimateMode);
+    }
+    if (dueMode === "clear") {
+      patch.dueDate = null;
+    } else if (dueMode === "set") {
+      if (!dueValue) {
+        setError("请选择截止日期");
+        return;
+      }
+      patch.dueDate = dueValue;
+    }
+    if (patch.estimateMinutes === undefined && patch.dueDate === undefined) {
+      setError("请选择至少一项要修改的内容");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      await onSave(patch);
+      onClose();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "批量设置失败");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="modal-wrap" onMouseDown={onClose}>
+      <div
+        className="proj-card bulk-edit-dialog"
+        role="dialog"
+        aria-label="批量设置任务"
+        onMouseDown={(e) => e.stopPropagation()}
+      >
+        <h3>批量设置</h3>
+        <p className="hint">对选中的 {count} 个任务统一修改预计时长和/或截止日期，不影响其它字段。</p>
+        <div className="bulk-edit-field">
+          <label className="auth-label" htmlFor="bulk-estimate-mode">
+            预计时长
+          </label>
+          <select
+            id="bulk-estimate-mode"
+            className="control"
+            aria-label="批量预计时长"
+            value={estimateMode}
+            onChange={(e) => {
+              setEstimateMode(e.target.value);
+              setError("");
+            }}
+          >
+            <option value="keep">不修改</option>
+            <option value="clear">清除预计时长</option>
+            <option value="15">15 分钟</option>
+            <option value="30">30 分钟</option>
+            <option value="60">1 小时</option>
+            <option value="90">1 小时 30 分钟</option>
+            <option value="120">2 小时</option>
+            <option value="custom">自定义分钟…</option>
+          </select>
+          {estimateMode === "custom" && (
+            <input
+              className="control mt8"
+              type="number"
+              min={1}
+              max={1440}
+              aria-label="自定义批量预计时长"
+              placeholder="1–1440 分钟"
+              value={estimateCustom}
+              onChange={(e) => {
+                setEstimateCustom(e.target.value);
+                setError("");
+              }}
+            />
+          )}
+        </div>
+        <div className="bulk-edit-field">
+          <label className="auth-label" htmlFor="bulk-due-mode">
+            截止日期
+          </label>
+          <select
+            id="bulk-due-mode"
+            className="control"
+            aria-label="批量截止日期模式"
+            value={dueMode}
+            onChange={(e) => {
+              setDueMode(e.target.value);
+              setError("");
+            }}
+          >
+            <option value="keep">不修改</option>
+            <option value="clear">清除截止日期</option>
+            <option value="set">设为指定日期</option>
+          </select>
+          {dueMode === "set" && (
+            <input
+              className="control mt8"
+              type="date"
+              aria-label="批量截止日期"
+              value={dueValue}
+              onChange={(e) => {
+                setDueValue(e.target.value);
+                setError("");
+              }}
+            />
+          )}
+        </div>
+        {error && <div className="field-error">{error}</div>}
+        <div className="proj-foot">
+          <span className="hint">已选 {count} 个任务</span>
+          <div className="inline">
+            <button className="ghost sm" onClick={onClose}>
+              取消
+            </button>
+            <button className="primary sm" disabled={busy} onClick={() => void apply()}>
+              {busy ? "保存中…" : "应用批量设置"}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /** 绕过 hook 规则的小工具：Sidebar 里表单提交时调用 */
 function TodayView({
   onOpen,
@@ -1069,12 +1221,13 @@ function TodayView({
   query: string;
   compact?: boolean;
 }) {
-  const { rows, today, bulkAction, state } = useStore();
+  const { rows, today, bulkAction, bulkUpdateTasks, state } = useStore();
   const [showDone, setShowDone] = useState(!compact);
   // 批量处理：选中的实例 id
   const demoBulk = new URLSearchParams(window.location.search).get("demo") === "bulk";
   const [selecting, setSelecting] = useState(demoBulk);
   const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [bulkEditOpen, setBulkEditOpen] = useState(false);
   const promptDays = state.settings.overduePromptDays ?? 7;
   const buckets = useMemo(
     () => bucketToday(rows, today, undefined, promptDays),
@@ -1104,7 +1257,15 @@ function TodayView({
   const stopSelecting = () => {
     setSelecting(false);
     setSelected(new Set());
+    setBulkEditOpen(false);
   };
+  const selectedTaskIds = useMemo(() => {
+    const ids = new Set<number>();
+    for (const inst of state.instances) {
+      if (selected.has(inst.id) && inst.taskId > 0) ids.add(inst.taskId);
+    }
+    return [...ids];
+  }, [selected, state.instances]);
   const runBulk = (action: "done" | "skip" | "postpone") => {
     bulkAction([...selected], action);
     stopSelecting();
@@ -1251,10 +1412,27 @@ function TodayView({
           <button className="ghost sm" disabled={!selected.size} onClick={() => runBulk("skip")}>
             放弃
           </button>
+          <button
+            className="ghost sm"
+            disabled={!selected.size || selectedTaskIds.length === 0}
+            onClick={() => setBulkEditOpen(true)}
+          >
+            批量设置
+          </button>
           <button className="ghost sm" onClick={stopSelecting}>
             取消
           </button>
         </div>
+      )}
+      {bulkEditOpen && (
+        <BulkTaskEditDialog
+          count={selectedTaskIds.length}
+          onClose={() => setBulkEditOpen(false)}
+          onSave={async (patch) => {
+            await bulkUpdateTasks(selectedTaskIds, patch);
+            stopSelecting();
+          }}
+        />
       )}
     </>
   );
@@ -1571,6 +1749,7 @@ function InboxView({ onOpen }: { onOpen: (t: Task) => void }) {
       remindOffsets: parsed.remindOffsets ?? [0],
       remindMax: 3,
       estimateMinutes: parsed.estimateMinutes,
+      pauseUntil: null,
       status: "active",
       version: 1,
       effectiveFrom: parsed.date ?? today,

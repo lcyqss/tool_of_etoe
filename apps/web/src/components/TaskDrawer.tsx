@@ -30,7 +30,7 @@ function initRepeat(r: Repeat): { type: RepeatType; interval: number; days: numb
 }
 
 export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void }) {
-  const { state, saveTask, archiveTask, today, syncMinutes, setTaskPaused, reload, notify, duplicateTask, saveTaskTemplate } = useStore();
+  const { state, saveTask, archiveTask, today, syncMinutes, setTaskPaused, reload, notify, duplicateTask, saveTaskTemplate, skip } = useStore();
   const isEdit = state.tasks.some((t) => t.id === task.id);
   const [pauseBusy, setPauseBusy] = useState(false);
   const [customMin, setCustomMin] = useState("");
@@ -47,6 +47,10 @@ export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void 
   const [interval, setInterval] = useState(init.interval);
   const [days, setDays] = useState<number[]>(init.days);
   const [monthDay, setMonthDay] = useState(init.day);
+  const [repeatUntil, setRepeatUntil] = useState(
+    task.repeat.kind !== "once" && task.repeat.until ? task.repeat.until : "",
+  );
+  const [pauseUntilDate, setPauseUntilDate] = useState(task.pauseUntil ?? "");
   const [offsets, setOffsets] = useState<number[]>(task.remindOffsets);
   const [remindMax, setRemindMax] = useState(task.remindMax);
   const [priority, setPriority] = useState<Priority>(task.priority);
@@ -107,19 +111,35 @@ export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void 
     ? `这条待办已经顺延到 ${dateLabel(movedInst.dueDate)}（原定 ${dateLabel((movedInst.movedFrom ?? [])[0] ?? date)}），提醒按顺延后的时间走。`
     : "";
 
-  const repeat: Repeat = useMemo(() => {    switch (rType) {
+  // 循环任务：可跳过最近一次待办，后续循环不受影响
+  const skipTarget = useMemo(() => {
+    if (task.repeat.kind === "once") return null;
+    return (
+      state.instances
+        .filter((i) => i.taskId === task.id && i.status === "pending")
+        .sort((a, b) => a.dueDate.localeCompare(b.dueDate) || a.id - b.id)[0] ?? null
+    );
+  }, [state.instances, task.id, task.repeat.kind]);
+
+  const repeat: Repeat = useMemo(() => {
+    const until = repeatUntil || undefined;
+    switch (rType) {
       case "daily":
-        return { kind: "daily", interval: 1 };
+        return { kind: "daily", interval: 1, ...(until ? { until } : {}) };
       case "interval":
-        return { kind: "daily", interval: Math.max(1, interval) };
+        return { kind: "daily", interval: Math.max(1, interval), ...(until ? { until } : {}) };
       case "weekly":
-        return { kind: "weekly", days: days.length ? days : [1] };
+        return { kind: "weekly", days: days.length ? days : [1], ...(until ? { until } : {}) };
       case "monthly":
-        return { kind: "monthly", day: Math.min(31, Math.max(1, monthDay)) };
+        return {
+          kind: "monthly",
+          day: Math.min(31, Math.max(1, monthDay)),
+          ...(until ? { until } : {}),
+        };
       default:
         return { kind: "once" };
     }
-  }, [rType, interval, days, monthDay]);
+  }, [rType, interval, days, monthDay, repeatUntil]);
 
   const preview = useMemo(() => {
     const probe: Task = {
@@ -187,6 +207,23 @@ export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void 
     }
   }
 
+  async function pauseToDate() {
+    if (pauseBusy) return;
+    if (!pauseUntilDate || pauseUntilDate <= today) {
+      setError("暂停结束日期要晚于今天");
+      return;
+    }
+    setPauseBusy(true);
+    try {
+      await setTaskPaused(task.id, true, pauseUntilDate);
+      onClose();
+    } catch {
+      /* 错误已 toast */
+    } finally {
+      setPauseBusy(false);
+    }
+  }
+
   function addCheckItem() {
     const text = checkText.trim();
     if (!text || checklist.length >= 20) return;
@@ -216,6 +253,10 @@ export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void 
     }
     if (dueDate && dueDate < date) {
       setError("截止日期不能早于计划日期");
+      return;
+    }
+    if (repeat.kind !== "once" && repeat.until && repeat.until < date) {
+      setError("循环结束日期不能早于计划日期");
       return;
     }
     const next: Task = {
@@ -311,7 +352,8 @@ export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void 
     const repeat = s.kind === "recurring" ? repeatLabel(toRepeat(s.rrule)) : "不循环";
     const clock = s.dueTime ? ` ${s.dueTime}` : s.remindAt ? `（全天 ${s.remindAt} 提醒）` : "";
     const deadline = s.dueDate ? ` · 截止 ${dateLabel(s.dueDate)}` : "";
-    return `${dateLabel(s.startDate)}${clock}${deadline} · ${repeat}${project ? ` · ${project}` : ""}`;
+    const subtasks = s.subtasks?.length ? ` · 子任务 ${s.subtasks.length}` : "";
+    return `${dateLabel(s.startDate)}${clock}${deadline} · ${repeat}${subtasks}${project ? ` · ${project}` : ""}`;
   }
 
   return (
@@ -506,6 +548,32 @@ export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void 
                   <button onClick={() => setMonthDay(Math.min(31, monthDay + 1))}>+</button>
                 </div>
                 <span className="hint">号（31 号在小月自动落到月末）</span>
+              </div>
+            )}
+            {rType !== "once" && (
+              <div className="inline mt8 repeat-until-row">
+                <span className="hint">结束日期</span>
+                <input
+                  className="control date"
+                  type="date"
+                  aria-label="循环结束日期"
+                  min={date}
+                  value={repeatUntil}
+                  onChange={(e) => {
+                    setRepeatUntil(e.target.value);
+                    setError("");
+                  }}
+                />
+                {repeatUntil && (
+                  <button
+                    type="button"
+                    className="chip sm"
+                    onClick={() => setRepeatUntil("")}
+                  >
+                    不设结束
+                  </button>
+                )}
+                <span className="hint">留空表示一直循环</span>
               </div>
             )}
           </div>
@@ -832,6 +900,57 @@ export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void 
             </span>
           </div>
 
+          {isEdit && task.status !== "archived" && (
+            <div className="field advanced-field field-pause">
+              <label>暂停到指定日期</label>
+              <div className="inline">
+                <input
+                  className="control date"
+                  type="date"
+                  aria-label="暂停结束日期"
+                  min={addDays(today, 1)}
+                  value={pauseUntilDate}
+                  onChange={(e) => {
+                    setPauseUntilDate(e.target.value);
+                    setError("");
+                  }}
+                />
+                <button
+                  type="button"
+                  className="ghost sm"
+                  disabled={pauseBusy || !pauseUntilDate || pauseUntilDate <= today}
+                  onClick={() => void pauseToDate()}
+                >
+                  {pauseBusy ? "处理中…" : "暂停到该日"}
+                </button>
+              </div>
+              <div className="hint mt6">
+                {task.status === "paused" && task.pauseUntil
+                  ? `当前已暂停至 ${dateLabel(task.pauseUntil)}，到期会自动恢复并重新生成待办；点底部「恢复任务」可提前恢复。`
+                  : "到该日自动恢复并重新生成待办；底部「暂停」仍是无限期暂停。"}
+              </div>
+              {task.repeat.kind !== "once" && (
+                <div className="inline mt8 skip-next-row">
+                  <button
+                    type="button"
+                    className="ghost sm"
+                    disabled={!skipTarget}
+                    onClick={() => {
+                      if (!skipTarget) return;
+                      skip(skipTarget.id);
+                      onClose();
+                    }}
+                  >
+                    跳过下一次{skipTarget ? `（${dateLabel(skipTarget.dueDate)}）` : ""}
+                  </button>
+                  <span className="hint">
+                    {skipTarget ? "只跳过这一次，后续循环照常生成" : "暂无待办可跳过"}
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
+
           {isEdit && (
             <div className="field advanced-field field-effect">
               <label>改动生效</label>
@@ -911,7 +1030,11 @@ export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void 
           <div className="next-preview">
             下次
             <strong>{preview}</strong>
-            {task.status === "paused" && <span className="badge">已暂停</span>}
+            {task.status === "paused" && (
+              <span className="badge">
+                已暂停{task.pauseUntil ? `至 ${dateLabel(task.pauseUntil)}` : ""}
+              </span>
+            )}
           </div>
           <div className="foot-actions">
             {isEdit && task.id > 0 && task.status !== "archived" && (

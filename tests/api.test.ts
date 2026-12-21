@@ -1991,7 +1991,7 @@ test("JSON 导入恢复：覆盖当前账号数据并校验确认文字", async 
   assert.equal(block.status, 201, block.text);
   const exported = await u.get("/export.json");
   assert.equal(exported.status, 200);
-  assert.equal(exported.data.schemaVersion, 5);
+  assert.equal(exported.data.schemaVersion, 6);
   assert.equal(exported.data.inbox.length, 1);
   assert.equal(exported.data.goals.length, 1);
   assert.equal(exported.data.focusSessions.length, 1);
@@ -2920,7 +2920,7 @@ test("计划日期与截止日期分离、保存的筛选视图与移动端底�
   assert.equal((await alice.delete(`/saved-views/${aliceViewRes.data.id}`)).status, 200);
 
   const exp = await admin.get("/export.json");
-  assert.equal(exp.data.schemaVersion, 5);
+  assert.equal(exp.data.schemaVersion, 6);
   assert.equal(exp.data.tasks.find((t: any) => t.id === dueTask.id).dueDate, "2031-04-08");
   assert.ok(exp.data.savedViews.some((v: any) => v.id === view.id));
 
@@ -3138,7 +3138,7 @@ test("每日规划与日终收尾：重点任务校验、关闭重开、按任�
 
   // 导出包含每日规划；合并导入按旧任务 ID 映射重点并跳过已有日期
   const exp = await admin.get("/export.json");
-  assert.equal(exp.data.schemaVersion, 5);
+  assert.equal(exp.data.schemaVersion, 6);
   assert.ok(exp.data.dailyPlans.some((p: any) => p.date === planDate));
   const imp = await admin.post("/import", {
     mode: "merge",
@@ -3292,7 +3292,7 @@ test("子任务、任务复制与模板：保存、复制重置、模板创建/�
 
   // 导出含子任务与模板；合并导入映射项目并导入子任务/模板
   const exp = await admin.get("/export.json");
-  assert.equal(exp.data.schemaVersion, 5);
+  assert.equal(exp.data.schemaVersion, 6);
   const exTask = exp.data.tasks.find((t: any) => t.id === task.id);
   assert.equal(exTask.subtasks.length, 1);
   assert.ok(exp.data.taskTemplates.some((t: any) => t.id === fromTask.data.id));
@@ -3343,6 +3343,267 @@ test("子任务、任务复制与模板：保存、复制重置、模板创建/�
   assert.ok(importedTpl.data.projectId > 0);
   assert.deepEqual(importedTpl.data.subtasks, ["模板子步骤"]);
   assert.equal(importedTpl.data.estimateMinutes, 30);
+});
+
+test("任务规划增强：循环结束日期、暂停到指定日期、跳过本次与批量设置", async () => {
+  const today = (await bootstrap(admin)).today as string;
+  const end = addDays(today, 2);
+
+  // 循环结束日期：格式与不能早于计划日期
+  assert.equal(
+    (
+      await admin.post("/tasks", {
+        title: "坏循环结束",
+        kind: "recurring",
+        startDate: today,
+        rrule: { type: "daily", interval: 1, until: addDays(today, -1) },
+      })
+    ).status,
+    400,
+  );
+  const rec = await createTask(admin, {
+    title: "循环结束限制任务",
+    kind: "recurring",
+    startDate: today,
+    rrule: { type: "daily", interval: 1, until: end },
+  });
+  assert.equal(rec.rrule.until, end);
+  let boot = await bootstrap(admin);
+  let recInsts = boot.instances.items
+    .filter((i: any) => i.taskId === rec.id)
+    .sort((a: any, b: any) => a.dueDate.localeCompare(b.dueDate));
+  assert.deepEqual(
+    recInsts.map((i: any) => i.dueDate),
+    [today, addDays(today, 1), end],
+  );
+  assert.equal(
+    (await admin.patch(`/tasks/${rec.id}`, { rrule: { type: "daily", interval: 1, until: addDays(today, -1) } })).status,
+    400,
+  );
+  assert.equal((await admin.patch(`/tasks/${rec.id}`, { startDate: addDays(today, 3) })).status, 400);
+
+  // 跳过某一次：只影响该实例，后续循环照常
+  assert.equal((await admin.post(`/instances/${recInsts[0].id}/skip`, {})).status, 200);
+  boot = await bootstrap(admin);
+  recInsts = boot.instances.items
+    .filter((i: any) => i.taskId === rec.id)
+    .sort((a: any, b: any) => a.dueDate.localeCompare(b.dueDate));
+  assert.equal(recInsts[0].status, "skipped");
+  assert.equal(recInsts[1].status, "pending");
+
+  // 暂停到指定日期：校验未来日期、清掉待办、导出包含 pauseUntil
+  assert.equal((await admin.post(`/tasks/${rec.id}/pause`, { until: today })).status, 400);
+  const until = addDays(today, 5);
+  assert.equal((await admin.post(`/tasks/${rec.id}/pause`, { until })).status, 200);
+  boot = await bootstrap(admin);
+  let pausedTask = boot.tasks.find((t: any) => t.id === rec.id);
+  assert.equal(pausedTask.status, "paused");
+  assert.equal(pausedTask.pauseUntil, until);
+  assert.equal(boot.instances.items.filter((i: any) => i.taskId === rec.id && i.status === "pending").length, 0);
+  const exp = await admin.get("/export.json");
+  assert.equal(exp.data.schemaVersion, 6);
+  assert.equal(exp.data.tasks.find((t: any) => t.id === rec.id).pauseUntil, until);
+
+  // 到期自动恢复：把 pause_until 改成今天并触发 materialize
+  const db = new DatabaseSync(path.join(tmpDir, "app.db"));
+  try {
+    db.exec("PRAGMA busy_timeout = 3000");
+    db.prepare("UPDATE task SET pause_until = ? WHERE id = ?").run(today, rec.id as number);
+  } finally {
+    db.close();
+  }
+  await createTask(admin, { title: "触发恢复物化", startDate: today });
+  boot = await bootstrap(admin);
+  pausedTask = boot.tasks.find((t: any) => t.id === rec.id);
+  assert.equal(pausedTask.status, "active");
+  assert.equal(pausedTask.pauseUntil, null);
+  assert.equal(pausedTask.effectiveFrom, today);
+  assert.ok(
+    boot.instances.items.some(
+      (i: any) => i.taskId === rec.id && i.dueDate === addDays(today, 1) && i.status === "pending",
+    ),
+  );
+
+  // 导入支持 pauseUntil
+  const imported = await admin.post("/import", {
+    mode: "merge",
+    confirm: "",
+    data: {
+      projects: [],
+      tasks: [
+        {
+          id: 993001,
+          title: "导入暂停任务",
+          startDate: "2032-02-01",
+          kind: "recurring",
+          rrule: { type: "daily", interval: 1, until: "2032-02-10" },
+          status: "paused",
+          pauseUntil: "2032-02-05",
+        },
+      ],
+      instances: [],
+    },
+  });
+  assert.equal(imported.status, 200, imported.text);
+  const importedPaused = (await admin.get("/tasks?status=paused")).data.find(
+    (t: any) => t.title === "导入暂停任务",
+  );
+  assert.ok(importedPaused);
+  assert.equal(importedPaused.status, "paused");
+  assert.equal(importedPaused.pauseUntil, "2032-02-05");
+
+  // 批量设置预计时长/截止日期
+  const t1 = await createTask(admin, { title: "批量任务一", startDate: addDays(today, 1) });
+  const t2 = await createTask(admin, { title: "批量任务二", startDate: addDays(today, 2) });
+  assert.equal((await admin.post("/tasks/bulk-update", { ids: [t1.id, t2.id] })).status, 400);
+  assert.equal(
+    (await admin.post("/tasks/bulk-update", { ids: [t1.id], estimateMinutes: 0 })).status,
+    400,
+  );
+  assert.equal(
+    (await admin.post("/tasks/bulk-update", { ids: [t1.id], estimateMinutes: 30, dueDate: "2020-01-01" })).status,
+    400,
+  );
+  const bulk = await admin.post("/tasks/bulk-update", {
+    ids: [t1.id, t2.id],
+    estimateMinutes: 45,
+    dueDate: addDays(today, 3),
+  });
+  assert.equal(bulk.status, 200, bulk.text);
+  assert.equal(bulk.data.affected, 2);
+  let activeTasks = (await admin.get("/tasks?status=active")).data;
+  for (const id of [t1.id, t2.id]) {
+    const t = activeTasks.find((x: any) => x.id === id);
+    assert.equal(t.estimateMinutes, 45);
+    assert.equal(t.dueDate, addDays(today, 3));
+  }
+  assert.equal(
+    (await admin.post("/tasks/bulk-update", { ids: [t1.id, t2.id], dueDate: addDays(today, 1) })).status,
+    400,
+  );
+  const cleared = await admin.post("/tasks/bulk-update", {
+    ids: [t1.id],
+    estimateMinutes: null,
+    dueDate: null,
+  });
+  assert.equal(cleared.status, 200, cleared.text);
+  activeTasks = (await admin.get("/tasks?status=active")).data;
+  const clearedTask = activeTasks.find((x: any) => x.id === t1.id);
+  assert.equal(clearedTask.estimateMinutes, null);
+  assert.equal(clearedTask.dueDate, null);
+  const t1Revs = await admin.get(`/tasks/${t1.id}/revisions`);
+  assert.equal(t1Revs.data.items[0].summary, "批量修改：预计时长、截止日期");
+  // 不能批量改别人的任务
+  assert.equal((await alice.post("/tasks/bulk-update", { ids: [t2.id], estimateMinutes: 20 })).status, 404);
+});
+
+test("模板内容编辑、任务覆盖更新与子任务版本恢复", async () => {
+  const today = (await bootstrap(admin)).today as string;
+  const proj = await admin.post("/projects", { name: "模板覆盖项目", color: "#336699" });
+  assert.equal(proj.status, 201, proj.text);
+  const source = await createTask(admin, {
+    title: "模板覆盖源任务",
+    startDate: "2032-03-01",
+    projectId: proj.data.id,
+    priority: 2,
+    tags: ["覆盖"],
+    checklist: [{ text: "覆盖清单", done: true }],
+    subtasks: [{ title: "源子任务", done: true }],
+    estimateMinutes: 60,
+  });
+
+  const tpl = await admin.post("/task-templates", {
+    name: "可编辑模板",
+    title: "旧模板标题",
+    tags: ["旧"],
+    estimateMinutes: 15,
+    subtasks: ["旧子任务"],
+  });
+  assert.equal(tpl.status, 201, tpl.text);
+
+  // PATCH 编辑名称与内容
+  const updated = await admin.patch(`/task-templates/${tpl.data.id}`, {
+    name: "可编辑模板改",
+    data: {
+      title: "新模板标题",
+      estimateMinutes: 90,
+      tags: ["新"],
+      subtasks: [{ title: "新子任务一", done: true }],
+      notes: "新备注",
+    },
+  });
+  assert.equal(updated.status, 200, updated.text);
+  assert.equal(updated.data.name, "可编辑模板改");
+  assert.equal(updated.data.data.title, "新模板标题");
+  assert.equal(updated.data.data.estimateMinutes, 90);
+  assert.deepEqual(updated.data.data.tags, ["新"]);
+  assert.deepEqual(updated.data.data.subtasks, ["新子任务一"]);
+  assert.equal(updated.data.data.notes, "新备注");
+  assert.equal(
+    (await admin.patch(`/task-templates/${tpl.data.id}`, { data: { title: "" } })).status,
+    400,
+  );
+  assert.equal(
+    (await admin.patch(`/task-templates/${tpl.data.id}`, { data: { estimateMinutes: 2000 } })).status,
+    400,
+  );
+
+  // 用任务覆盖更新模板：内容替换，模板名称不变
+  const overwritten = await admin.raw("PUT", `/task-templates/${tpl.data.id}/from-task`, {
+    taskId: source.id,
+  });
+  assert.equal(overwritten.status, 200, overwritten.text);
+  assert.equal(overwritten.data.name, "可编辑模板改");
+  assert.equal(overwritten.data.data.title, "模板覆盖源任务");
+  assert.equal(overwritten.data.data.projectId, proj.data.id);
+  assert.equal(overwritten.data.data.estimateMinutes, 60);
+  assert.deepEqual(overwritten.data.data.tags, ["覆盖"]);
+  assert.deepEqual(overwritten.data.data.subtasks, ["源子任务"]);
+  assert.equal(overwritten.data.data.checklist[0].done, false);
+  assert.equal(
+    (await admin.raw("PUT", `/task-templates/${tpl.data.id}/from-task`, { taskId: 999999 })).status,
+    400,
+  );
+  assert.equal(
+    (await alice.raw("PUT", `/task-templates/${tpl.data.id}/from-task`, { taskId: source.id })).status,
+    404,
+  );
+
+  // 模板循环结束日期早于所选开始日期时拒绝使用
+  const untilTpl = await admin.post("/task-templates", {
+    name: "带结束日期模板",
+    title: "带结束日期任务",
+    kind: "recurring",
+    rrule: { type: "daily", interval: 1, until: "2032-04-01" },
+  });
+  assert.equal(untilTpl.status, 201, untilTpl.text);
+  assert.equal(
+    (await admin.post(`/task-templates/${untilTpl.data.id}/use`, { startDate: "2032-04-02" })).status,
+    400,
+  );
+
+  // 子任务进入版本快照、摘要与恢复
+  const task = await createTask(admin, {
+    title: "子任务版本任务",
+    startDate: today,
+    subtasks: [{ title: "旧子任务A", done: true }],
+  });
+  const revBefore = await admin.get(`/tasks/${task.id}/revisions`);
+  const initial = revBefore.data.items[0];
+  assert.deepEqual(initial.snapshot.subtasks, [{ title: "旧子任务A", done: true }]);
+  const patched = await admin.patch(`/tasks/${task.id}`, {
+    subtasks: [{ title: "新子任务B", done: false }],
+  });
+  assert.equal(patched.status, 200, patched.text);
+  const revAfter = await admin.get(`/tasks/${task.id}/revisions`);
+  assert.equal(revAfter.data.items[0].summary, "修改：子任务");
+  assert.deepEqual(revAfter.data.items[0].snapshot.subtasks, [{ title: "新子任务B", done: false }]);
+  const restored = await admin.post(`/tasks/${task.id}/revisions/${initial.id}/restore`, {});
+  assert.equal(restored.status, 200, restored.text);
+  assert.deepEqual(
+    restored.data.subtasks.map((s: any) => ({ title: s.title, done: s.done })),
+    [{ title: "旧子任务A", done: true }],
+  );
 });
 
 test("外部 ICS 日历聚合：SSRF 校验、抓取解析、时区/循环展开、刷新失败保留缓存与权限隔离", async () => {

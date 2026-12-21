@@ -15,8 +15,14 @@ test("核心日常流程：初始化 → 快记 → 单次改期 → 完成 → 
     const fmt = (d: Date) =>
       `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
     const now = new Date();
-    const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
-    return { today: fmt(now), tomorrow: fmt(tomorrow) };
+    const offset = (n: number) => new Date(now.getFullYear(), now.getMonth(), now.getDate() + n);
+    return {
+      today: fmt(now),
+      tomorrow: fmt(offset(1)),
+      day2: fmt(offset(2)),
+      day5: fmt(offset(5)),
+      yesterday: fmt(offset(-1)),
+    };
   });
 
   // 2. 收集箱：速记一条，再一键转为任务；快记弹窗也可直接「记到收集箱」
@@ -393,6 +399,110 @@ test("核心日常流程：初始化 → 快记 → 单次改期 → 完成 → 
   await expect(page.getByRole("status")).toContainText("已从模板创建");
   await expect(page.locator(".row-title", { hasText: /^模板子任务任务$/ })).toHaveCount(2);
 
+  // 5.8 模板搜索、编辑内容与用已有任务覆盖更新
+  await page.locator(".template-btn").click();
+  const editTemplateDialog = page.locator(".template-dialog");
+  await expect(editTemplateDialog).toBeVisible();
+  await editTemplateDialog.locator('input[aria-label="搜索模板"]').fill("模板子任务任务");
+  const searchTemplateRow = editTemplateDialog.locator(".template-row", { hasText: "模板子任务任务" });
+  await expect(searchTemplateRow).toHaveCount(1);
+  await searchTemplateRow.getByRole("button", { name: "编辑" }).click();
+  const templateEditor = page.locator(".template-edit-dialog");
+  await expect(templateEditor).toBeVisible();
+  await templateEditor.locator('input[aria-label="模板名称"]').fill("模板子任务任务-改");
+  await templateEditor.locator('input[aria-label="模板预计时长"]').fill("45");
+  await templateEditor.locator('textarea[aria-label="模板子任务"]').fill("模板步骤甲\n模板步骤乙");
+  await templateEditor.getByRole("button", { name: "保存模板" }).click();
+  await expect(page.getByRole("status")).toContainText("已更新模板");
+  const editedTemplateRow = editTemplateDialog.locator(".template-row", { hasText: "模板子任务任务-改" });
+  await expect(editedTemplateRow).toContainText("预计 45 分钟");
+  await expect(editedTemplateRow).toContainText("子任务 2");
+  await editedTemplateRow.getByRole("button", { name: "编辑" }).click();
+  await expect(page.locator(".template-edit-dialog")).toBeVisible();
+  await page
+    .locator('select[aria-label="选择要覆盖模板的任务"]')
+    .selectOption({ label: "模板子任务任务（副本）" });
+  await page.getByRole("button", { name: "用所选任务覆盖" }).click();
+  await expect(page.getByRole("status")).toContainText("已用所选任务覆盖模板");
+  await expect(page.locator(".template-dialog")).toBeVisible();
+  await page.locator('.template-dialog button[aria-label="关闭模板"]').click();
+  await expect(page.locator(".template-dialog")).toBeHidden();
+
+  // 5.9 循环结束日期校验、跳过某次、暂停到指定日期
+  await page.locator(".quick-btn").click();
+  await page.locator(".quick input").fill("今天 18点 循环规划任务");
+  await page.locator(".quick input").press("Enter");
+  await expect(page.locator(".quick")).toBeHidden();
+  const recRow = page.locator('.row:has-text("循环规划任务")').first();
+  await recRow.locator(".row-body").click();
+  await expect(page.locator(".drawer")).toBeVisible();
+  await page.getByRole("button", { name: /更多选项/ }).click();
+  await page.locator(".drawer .field-repeat .seg button", { hasText: "每天" }).click();
+  await page.locator('.drawer input[aria-label="循环结束日期"]').fill(dateKeys.yesterday);
+  await page.locator(".drawer-foot button.primary").click();
+  await expect(page.locator(".drawer .field-error")).toContainText("循环结束日期不能早于计划日期");
+  await page.locator('.drawer input[aria-label="循环结束日期"]').fill(dateKeys.day2);
+  await page.locator(".drawer-foot button.primary").click();
+  await expect(page.locator(".drawer")).toBeHidden({ timeout: 10_000 });
+  await recRow.locator(".row-body").click();
+  await expect(page.locator(".drawer")).toBeVisible();
+  await page.getByRole("button", { name: /更多选项/ }).click();
+  await expect(page.locator('.drawer input[aria-label="循环结束日期"]')).toHaveValue(dateKeys.day2);
+  await page.locator(".drawer").getByRole("button", { name: /跳过下一次/ }).click();
+  await expect(page.locator(".drawer")).toBeHidden();
+  await expect(page.getByRole("status")).toContainText("已跳过");
+  await page.locator(".page-tabs button", { hasText: "接下来 7 天" }).click();
+  await expect(page.locator(".row-title", { hasText: "循环规划任务" }).first()).toBeVisible();
+  await page.locator(".page-tabs button", { hasText: "今天" }).click();
+
+  await page.locator(".quick-btn").click();
+  await page.locator(".quick input").fill("今天 19点 暂停循环任务");
+  await page.locator(".quick input").press("Enter");
+  await expect(page.locator(".quick")).toBeHidden();
+  const pausedRow = page.locator('.row:has-text("暂停循环任务")').first();
+  await pausedRow.locator(".row-body").click();
+  await expect(page.locator(".drawer")).toBeVisible();
+  await page.getByRole("button", { name: /更多选项/ }).click();
+  await page.locator(".drawer .field-repeat .seg button", { hasText: "每天" }).click();
+  await page.locator('.drawer input[aria-label="暂停结束日期"]').fill(dateKeys.day5);
+  await page.getByRole("button", { name: "暂停到该日" }).click();
+  await expect(page.locator(".drawer")).toBeHidden({ timeout: 10_000 });
+  await expect(page.getByRole("status")).toContainText("已暂停到");
+  await expect(page.locator('.row-title', { hasText: "暂停循环任务" })).toHaveCount(0);
+
+  // 5.10 批量设置预计时长与截止日期
+  await page.getByRole("button", { name: "批量处理" }).click();
+  const bulkPickerRows = page.locator('.row:has-text("模板子任务任务")');
+  await bulkPickerRows.nth(0).locator(".row-body").click();
+  await bulkPickerRows.nth(1).locator(".row-body").click();
+  await expect(page.locator(".bulk-count")).toContainText("已选 2 条");
+  await page.locator(".bulkbar").getByRole("button", { name: "批量设置" }).click();
+  const bulkDialog = page.locator(".bulk-edit-dialog");
+  await expect(bulkDialog).toBeVisible();
+  await bulkDialog.locator('select[aria-label="批量预计时长"]').selectOption("30");
+  await bulkDialog.locator('select[aria-label="批量截止日期模式"]').selectOption("set");
+  await bulkDialog.locator('input[aria-label="批量截止日期"]').fill(dateKeys.day2);
+  await bulkDialog.getByRole("button", { name: "应用批量设置" }).click();
+  await expect(bulkDialog).toBeHidden();
+  await expect(page.getByRole("status")).toContainText("已更新 2 个任务");
+  const bulkCheckRow = page.locator('.row:has-text("模板子任务任务（副本）")').first();
+  await bulkCheckRow.locator(".row-body").click();
+  await expect(page.locator(".drawer")).toBeVisible();
+  await expect(page.locator(".drawer .estimate-input")).toHaveValue("30");
+  await expect(page.locator(".drawer .due-input")).toHaveValue(dateKeys.day2);
+  await page.locator('.drawer-head button[aria-label="关闭"]').click();
+  await expect(page.locator(".drawer")).toBeHidden();
+
+  // 5.11 日历待安排任务筛选（仅高优先级 / 收件箱）
+  await page.locator(".sidebar .nav", { hasText: "日历" }).click();
+  await expect(page.locator(".cal-plan-filters")).toBeVisible();
+  await page.locator('select[aria-label="优先级筛选"]').selectOption("high");
+  await page.locator('select[aria-label="项目筛选"]').selectOption("none");
+  await expect(page.locator('select[aria-label="优先级筛选"]')).toHaveValue("high");
+  await expect(page.locator('select[aria-label="项目筛选"]')).toHaveValue("none");
+  await expect(page.locator(".cal-plan-head .count")).toBeVisible();
+  await page.locator(".sidebar .nav", { hasText: "今日" }).click();
+
   // 6. 全局搜索命令面板（Ctrl+P）
   await page.keyboard.press("Control+P");
   await expect(page.locator(".palette")).toBeVisible();
@@ -727,6 +837,18 @@ test("核心日常流程：初始化 → 快记 → 单次改期 → 完成 → 
   await page.reload();
   await expect(page.locator(".sidebar")).toBeVisible();
   await expect(page.locator(".offline-banner")).toBeVisible();
+
+  // 9.1 离线使用模板创建任务：不请求服务器，本地生成待同步任务
+  await page.locator(".template-btn").click();
+  const offlineTemplateDialog = page.locator(".template-dialog");
+  await expect(offlineTemplateDialog).toBeVisible();
+  await offlineTemplateDialog.locator('input[aria-label="搜索模板"]').fill("模板子任务任务-改");
+  const offlineTemplateRow = offlineTemplateDialog.locator(".template-row", { hasText: "模板子任务任务-改" });
+  await expect(offlineTemplateRow).toHaveCount(1);
+  await offlineTemplateRow.getByRole("button", { name: "使用模板" }).click();
+  await expect(offlineTemplateDialog).toBeHidden();
+  await expect(page.getByRole("status")).toContainText("已离线从模板创建任务");
+  await expect(page.locator('.row:has-text("待同步")').first()).toBeVisible();
 
   // 10. 离线写操作队列：断网时编辑并完成一条已有任务，界面乐观更新并进入待同步队列；
   //     恢复网络后自动补交，刷新页面仍然保持已完成

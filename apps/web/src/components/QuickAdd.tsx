@@ -66,6 +66,7 @@ export function QuickAdd({ onClose, initial = "" }: { onClose: () => void; initi
       remindOffsets: parsed.remindOffsets ?? [0],
       remindMax: 3,
       estimateMinutes: parsed.estimateMinutes,
+      pauseUntil: null,
       status: "active",
       version: 1,
       effectiveFrom: parsed.date ?? today,

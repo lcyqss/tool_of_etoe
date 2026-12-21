@@ -15,6 +15,7 @@ import {
 export function occursOn(task: Task, key: string): boolean {
   if (key < task.startDate) return false;
   if (key < task.effectiveFrom) return false;
+  if (task.repeat.kind !== "once" && task.repeat.until && key > task.repeat.until) return false;
   switch (task.repeat.kind) {
     case "once":
       return key === task.startDate;
@@ -40,20 +41,23 @@ export function nextOccurrence(task: Task, from: string): string | null {
 }
 
 export function repeatLabel(repeat: Repeat): string {
-  switch (repeat.kind) {
-    case "once":
-      return "不循环";
-    case "daily":
-      return repeat.interval === 1 ? "每天" : `每 ${repeat.interval} 天`;
-    case "weekly": {
-      const days = [...repeat.days].sort((a, b) => a - b);
-      if (days.length === 7) return "每天";
-      if (days.length === 5 && days.every((d) => d <= 5)) return "工作日";
-      return `每周${days.map((d) => WEEK_CN[d % 7]).join("、")}`;
+  const base = (() => {
+    switch (repeat.kind) {
+      case "once":
+        return "不循环";
+      case "daily":
+        return repeat.interval === 1 ? "每天" : `每 ${repeat.interval} 天`;
+      case "weekly": {
+        const days = [...repeat.days].sort((a, b) => a - b);
+        if (days.length === 7) return "每天";
+        if (days.length === 5 && days.every((d) => d <= 5)) return "工作日";
+        return `每周${days.map((d) => WEEK_CN[d % 7]).join("、")}`;
+      }
+      case "monthly":
+        return `每月 ${repeat.day} 号`;
     }
-    case "monthly":
-      return `每月 ${repeat.day} 号`;
-  }
+  })();
+  return repeat.kind !== "once" && repeat.until ? `${base}（至 ${repeat.until}）` : base;
 }
 
 export function remindLabel(offsets: number[]): string {

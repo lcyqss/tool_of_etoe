@@ -181,6 +181,8 @@ export function CalendarView({
     endTime?: string;
   }>({});
   const [externalNote, setExternalNote] = useState("");
+  const [planPriority, setPlanPriority] = useState<"all" | "high">("all");
+  const [planProject, setPlanProject] = useState("all");
   const [blocksVersion, setBlocksVersion] = useState(0);
   const [blockDialog, setBlockDialog] = useState<TimeBlock | "new" | null>(null);
   const staleCheckedRef = useRef(false);
@@ -546,6 +548,16 @@ export function CalendarView({
       })
       .slice(0, 80);
   }, [state.tasks, blocks]);
+  const filteredUnplanned = useMemo(
+    () =>
+      unplannedTasks.filter((task) => {
+        if (planPriority === "high" && task.priority !== 2) return false;
+        if (planProject === "all") return true;
+        if (planProject === "none") return task.projectId === null;
+        return task.projectId === Number(planProject);
+      }),
+    [unplannedTasks, planPriority, planProject],
+  );
 
   return (
     <div className="calendar">
@@ -648,16 +660,48 @@ export function CalendarView({
         <aside className="cal-plan">
           <div className="cal-plan-head">
             <span className="setting-title">待安排任务</span>
-            <span className="count">{unplannedTasks.length}</span>
+            <span className="count">
+              {filteredUnplanned.length}
+              {filteredUnplanned.length !== unplannedTasks.length ? `/${unplannedTasks.length}` : ""}
+            </span>
           </div>
           <div className="hint cal-plan-hint">
             {mode === "day" ? "拖到右侧时间轴小时格，或点「安排」选时间" : "拖到日历某一天，或点「安排」选日期和时间"}
           </div>
+          <div className="cal-plan-filters">
+            <select
+              className="control"
+              aria-label="优先级筛选"
+              value={planPriority}
+              onChange={(e) => setPlanPriority(e.target.value as "all" | "high")}
+            >
+              <option value="all">全部优先级</option>
+              <option value="high">仅高优先级</option>
+            </select>
+            <select
+              className="control"
+              aria-label="项目筛选"
+              value={planProject}
+              onChange={(e) => setPlanProject(e.target.value)}
+            >
+              <option value="all">全部项目</option>
+              <option value="none">收件箱</option>
+              {state.projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          </div>
           <div className="cal-plan-list">
-            {unplannedTasks.length === 0 ? (
-              <div className="hint">任务都已排进日历，或暂无进行中的任务。</div>
+            {filteredUnplanned.length === 0 ? (
+              <div className="hint">
+                {unplannedTasks.length === 0
+                  ? "任务都已排进日历，或暂无进行中的任务。"
+                  : "没有符合筛选条件的待安排任务。"}
+              </div>
             ) : (
-              unplannedTasks.map((task) => {
+              filteredUnplanned.map((task) => {
                 const project = task.projectId
                   ? state.projects.find((p) => p.id === task.projectId) ?? null
                   : null;

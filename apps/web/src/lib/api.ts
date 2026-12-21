@@ -172,6 +172,7 @@ export interface ApiTaskSnapshot {
   rrule: ApiRrule | null;
   remindOffsets: number[];
   remindMax: number;
+  subtasks?: { title: string; done: boolean }[];
 }
 
 export interface ApiTaskRevision {
@@ -430,6 +431,7 @@ export interface ApiTask {
   remindOffsets: number[];
   remindMax: number;
   estimateMinutes: number | null;
+  pauseUntil?: string | null;
   status: "active" | "paused" | "archived";
   version: number;
   effectiveFrom: string;
@@ -504,21 +506,24 @@ export interface ApiTrash {
 
 export function toRepeat(rrule: ApiRrule | null): Repeat {
   if (!rrule) return { kind: "once" };
-  if (rrule.type === "daily") return { kind: "daily", interval: rrule.interval ?? 1 };
-  if (rrule.type === "weekly") return { kind: "weekly", days: [...(rrule.days ?? [])].sort((a, b) => a - b) };
-  return { kind: "monthly", day: rrule.day ?? 1 };
+  const until = rrule.until ? { until: rrule.until } : {};
+  if (rrule.type === "daily") return { kind: "daily", interval: rrule.interval ?? 1, ...until };
+  if (rrule.type === "weekly")
+    return { kind: "weekly", days: [...(rrule.days ?? [])].sort((a, b) => a - b), ...until };
+  return { kind: "monthly", day: rrule.day ?? 1, ...until };
 }
 
 export function toRrule(repeat: Repeat): ApiRrule | null {
+  const until = repeat.kind !== "once" && repeat.until ? { until: repeat.until } : {};
   switch (repeat.kind) {
     case "once":
       return null;
     case "daily":
-      return { type: "daily", interval: repeat.interval };
+      return { type: "daily", interval: repeat.interval, ...until };
     case "weekly":
-      return { type: "weekly", days: repeat.days };
+      return { type: "weekly", days: repeat.days, ...until };
     case "monthly":
-      return { type: "monthly", day: repeat.day };
+      return { type: "monthly", day: repeat.day, ...until };
   }
 }
 
@@ -540,6 +545,7 @@ export function taskFromApi(t: ApiTask): Task {
     remindOffsets: t.remindOffsets ?? [0],
     remindMax: t.remindMax,
     estimateMinutes: t.estimateMinutes ?? null,
+    pauseUntil: t.pauseUntil ?? null,
     status: t.status,
     version: t.version,
     effectiveFrom: t.effectiveFrom,
@@ -649,6 +655,19 @@ export const api = {
     request<TaskTemplate>(`/task-templates/${id}`, {
       method: "PATCH",
       body: JSON.stringify({ name }),
+    }),
+  updateTaskTemplate: (
+    id: number,
+    patch: { name?: string; data?: Record<string, unknown> },
+  ) =>
+    request<TaskTemplate>(`/task-templates/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    }),
+  overwriteTaskTemplateFromTask: (id: number, taskId: number) =>
+    request<TaskTemplate>(`/task-templates/${id}/from-task`, {
+      method: "PUT",
+      body: JSON.stringify({ taskId }),
     }),
   deleteTaskTemplate: (id: number) => request<{ ok: true }>(`/task-templates/${id}`, { method: "DELETE" }),
   duplicateTask: (id: number) =>
@@ -955,7 +974,19 @@ export const api = {
     ),
   restoreTaskRevision: (taskId: number, revisionId: number) =>
     request<ApiTask>(`/tasks/${taskId}/revisions/${revisionId}/restore`, { method: "POST", body: "{}" }),
-  pauseTask: (id: number) => request<{ ok: true }>(`/tasks/${id}/pause`, { method: "POST", body: "{}" }),
+  pauseTask: (id: number, until?: string) =>
+    request<{ ok: true }>(`/tasks/${id}/pause`, {
+      method: "POST",
+      body: JSON.stringify(until ? { until } : {}),
+    }),
+  bulkUpdateTasks: (
+    ids: number[],
+    patch: { estimateMinutes?: number | null; dueDate?: string | null },
+  ) =>
+    request<{ ok: true; affected: number }>("/tasks/bulk-update", {
+      method: "POST",
+      body: JSON.stringify({ ids, ...patch }),
+    }),
   resumeTask: (id: number) => request<{ ok: true }>(`/tasks/${id}/resume`, { method: "POST", body: "{}" }),
 
   instances: () => request<{ today: string; planVersion: number; items: ApiInstance[] }>("/instances"),

@@ -368,6 +368,13 @@ function initSubtasksTemplatesExternalCalendars(): void {
   `);
 }
 
+function initTaskPauseUntil(): void {
+  const cols = db.prepare("PRAGMA table_info(task)").all() as unknown as { name: string }[];
+  if (!cols.some((c) => c.name === "pause_until")) {
+    db.exec("ALTER TABLE task ADD COLUMN pause_until TEXT");
+  }
+}
+
 function initWebhookHeaders(): void {
   const cols = db.prepare("PRAGMA table_info(webhook_endpoint)").all() as unknown as { name: string }[];
   if (!cols.some((c) => c.name === "headers")) {
@@ -467,6 +474,7 @@ function runMigrations(): void {
     { version: 17, name: "task-due-date-saved-views", up: initTaskDueDateAndSavedViews },
     { version: 18, name: "daily-plan-ritual", up: initDailyPlan },
     { version: 19, name: "subtasks-templates-external-calendars", up: initSubtasksTemplatesExternalCalendars },
+    { version: 20, name: "task-pause-until", up: initTaskPauseUntil },
   ];
   for (const m of migrations) {
     if (applied.has(m.version)) continue;
@@ -521,6 +529,7 @@ export interface TaskRow {
   remind_offsets: string;
   remind_max: number;
   estimate_minutes: number | null;
+  pause_until: string | null;
   status: string;
   version: number;
   effective_from: string;

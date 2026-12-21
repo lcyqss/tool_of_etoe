@@ -19,6 +19,7 @@ import {
   instanceFromApi,
   setUnauthorizedHandler,
   taskFromApi,
+  toRepeat,
   toPayload,
   type TaskPayload,
 } from "./lib/api";
@@ -104,10 +105,15 @@ interface StoreValue {
   postpone: (id: number) => void;
   /** 把某条实例改期到指定日期（YYYY-MM-DD）；传 dueAt 则同时改时刻（只改这一次） */
   reschedule: (id: number, dueDate: string, dueAt?: string) => void;
-  /** 暂停 / 恢复任务模板（循环任务常用） */
-  setTaskPaused: (id: number, paused: boolean) => Promise<void>;
+  /** 暂停 / 恢复任务模板（循环任务常用）；暂停时可传 until 到期自动恢复 */
+  setTaskPaused: (id: number, paused: boolean, until?: string) => Promise<void>;
   /** 批量：一次处理多条 */
   bulkAction: (ids: number[], action: "done" | "skip" | "postpone") => void;
+  /** 批量修改任务的预计时长 / 截止日期（需要联网） */
+  bulkUpdateTasks: (
+    ids: number[],
+    patch: { estimateMinutes?: number | null; dueDate?: string | null },
+  ) => Promise<void>;
   /** 实例级「今天不再提醒」 */
   mute: (id: number, muted: boolean) => void;
   abandon: (id: number) => void;
@@ -144,6 +150,11 @@ interface StoreValue {
   /** 把任务保存为模板 / 从模板创建任务 / 删除模板 */
   saveTaskTemplate: (taskId: number, name?: string) => Promise<void>;
   useTaskTemplate: (id: number) => Promise<Task>;
+  updateTaskTemplate: (
+    id: number,
+    patch: { name?: string; data?: Record<string, unknown> },
+  ) => Promise<void>;
+  overwriteTaskTemplateFromTask: (id: number, taskId: number) => Promise<void>;
   removeTaskTemplate: (id: number) => Promise<void>;
 }
 
@@ -180,6 +191,7 @@ function loadSnapshot(): Snapshot | null {
     o.state.tasks = o.state.tasks.map((t) => ({
       ...t,
       dueDate: t.dueDate ?? null,
+      pauseUntil: t.pauseUntil ?? null,
       subtasks: Array.isArray(t.subtasks) ? t.subtasks : [],
     }));
     if (Array.isArray(o.state.devices)) {
@@ -1077,13 +1089,37 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [notify, reload, queueOp, instanceOpTarget],
   );
 
-  const setTaskPaused = useCallback(
-    async (id: number, paused: boolean) => {
+  const bulkUpdateTasks = useCallback(
+    async (ids: number[], patch: { estimateMinutes?: number | null; dueDate?: string | null }) => {
       try {
-        if (paused) await api.pauseTask(id);
+        await api.bulkUpdateTasks(ids, patch);
+        await loadAll();
+        notify(`已更新 ${ids.length} 个任务`);
+      } catch (err) {
+        if (isNetworkError(err)) {
+          notify("批量设置需要联网，请联网后重试");
+          throw new Error("离线时无法批量设置");
+        }
+        notify(err instanceof Error ? err.message : "批量设置失败");
+        throw err;
+      }
+    },
+    [loadAll, notify],
+  );
+
+  const setTaskPaused = useCallback(
+    async (id: number, paused: boolean, until?: string) => {
+      try {
+        if (paused) await api.pauseTask(id, until);
         else await api.resumeTask(id);
         await loadAll();
-        notify(paused ? "已暂停任务，期间不再生成与提醒" : "已恢复任务");
+        notify(
+          paused
+            ? until
+              ? `已暂停到 ${until}，到期自动恢复`
+              : "已暂停任务，期间不再生成与提醒"
+            : "已恢复任务",
+        );
       } catch (err) {
         notify(err instanceof Error ? err.message : "操作失败");
         throw err;
@@ -1740,7 +1776,74 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         notify(`已从模板创建「${created.title}」`);
         return taskFromApi(created);
       } catch (err) {
+        if (isNetworkError(err)) {
+          const tpl = stateRef.current.taskTemplates.find((t) => t.id === id);
+          if (!tpl) {
+            notify("模板不存在");
+            throw err;
+          }
+          const d = tpl.data;
+          const now = new Date().toISOString();
+          const task: Task = {
+            id: -Date.now(),
+            title: d.title.slice(0, 80),
+            projectId:
+              d.projectId && stateRef.current.projects.some((p) => p.id === d.projectId)
+                ? d.projectId
+                : null,
+            notes: d.notes,
+            priority: d.priority,
+            tags: d.tags,
+            checklist: d.checklist.map((c) => ({ ...c, done: false })),
+            subtasks: d.subtasks.map((title) => ({ title, done: false })),
+            repeat: toRepeat(d.rrule),
+            startDate: today,
+            dueDate: null,
+            dueTime: d.dueTime,
+            remindAt: d.remindAt ?? "09:00",
+            remindOffsets: d.remindOffsets,
+            remindMax: d.remindMax,
+            estimateMinutes: d.estimateMinutes,
+            pauseUntil: null,
+            status: "active",
+            version: 1,
+            effectiveFrom: today,
+            createdAt: now,
+            deletedAt: null,
+          };
+          const created = createTempTaskOffline(task);
+          notify("已离线从模板创建任务，联网后自动同步");
+          return created;
+        }
         notify(err instanceof Error ? err.message : "使用模板失败");
+        throw err;
+      }
+    },
+    [loadAll, notify, today, createTempTaskOffline],
+  );
+
+  const updateTaskTemplate = useCallback(
+    async (id: number, patch: { name?: string; data?: Record<string, unknown> }) => {
+      try {
+        await api.updateTaskTemplate(id, patch);
+        await loadAll();
+        notify("已更新模板");
+      } catch (err) {
+        notify(err instanceof Error ? err.message : "更新模板失败");
+        throw err;
+      }
+    },
+    [loadAll, notify],
+  );
+
+  const overwriteTaskTemplateFromTask = useCallback(
+    async (id: number, taskId: number) => {
+      try {
+        await api.overwriteTaskTemplateFromTask(id, taskId);
+        await loadAll();
+        notify("已用所选任务覆盖模板");
+      } catch (err) {
+        notify(err instanceof Error ? err.message : "覆盖模板失败");
         throw err;
       }
     },
@@ -1772,6 +1875,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     rows,
     mute,
     bulkAction,
+    bulkUpdateTasks,
     me,
     syncMinutes,
     offline,
@@ -1815,6 +1919,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     duplicateTask,
     saveTaskTemplate,
     useTaskTemplate,
+    updateTaskTemplate,
+    overwriteTaskTemplateFromTask,
     removeTaskTemplate,
   };
 
@@ -1847,6 +1953,7 @@ export function emptyTask(allDayRemindAt = "09:00"): Task {
     remindOffsets: [0],
     remindMax: 3,
     estimateMinutes: null,
+    pauseUntil: null,
     status: "active",
     version: 1,
     effectiveFrom: today,

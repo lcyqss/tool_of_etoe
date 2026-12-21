@@ -3,9 +3,9 @@ export type Priority = 0 | 1 | 2;
 /** 循环规则：与 docs/spec/02 §1.1 一致，只做 4 类 */
 export type Repeat =
   | { kind: "once" }
-  | { kind: "daily"; interval: number }
-  | { kind: "weekly"; days: number[] }
-  | { kind: "monthly"; day: number };
+  | { kind: "daily"; interval: number; until?: string }
+  | { kind: "weekly"; days: number[]; until?: string }
+  | { kind: "monthly"; day: number; until?: string };
 
 export interface Project {
   id: number;
@@ -41,6 +41,8 @@ export interface Task {
   remindMax: number;
   /** 预计时长（分钟），用于日历排期；null 表示未设置 */
   estimateMinutes: number | null;
+  /** 暂停到指定日期（YYYY-MM-DD）；到期自动恢复，null = 未设置/无限期暂停 */
+  pauseUntil: string | null;
   status: TaskStatus;
   version: number;
   effectiveFrom: string;
@@ -138,7 +140,7 @@ export interface TaskTemplateData {
   checklist: { text: string; done: boolean }[];
   subtasks: string[];
   kind: "once" | "recurring";
-  rrule: { type: "daily" | "weekly" | "monthly"; interval?: number; days?: number[]; day?: number } | null;
+  rrule: { type: "daily" | "weekly" | "monthly"; interval?: number; days?: number[]; day?: number; until?: string } | null;
   dueTime: string | null;
   remindAt: string | null;
   remindOffsets: number[];

@@ -640,6 +640,7 @@ export function taskOut(t: TaskRow) {
     remindOffsets: JSON.parse(t.remind_offsets) as number[],
     remindMax: t.remind_max,
     estimateMinutes: t.estimate_minutes ?? null,
+    pauseUntil: t.pause_until ?? null,
     subtasks: subtasksForTask(t.id),
     status: t.status,
     version: t.version,
