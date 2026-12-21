@@ -725,6 +725,11 @@ public class NativeHomeActivity extends AppCompatActivity {
         ritualLink.setClickable(true);
         ritualLink.setOnClickListener(v -> showDailyRitual(ritualClosed ? "shutdown" : "plan"));
         card.addView(ritualLink);
+        TextView statsLink = EtNative.text(this, "统计与复盘 ›", 12.5f, EtNative.ACCENT, true);
+        statsLink.setPadding(EtNative.dp(this, 2), EtNative.dp(this, 2), EtNative.dp(this, 2), EtNative.dp(this, 2));
+        statsLink.setClickable(true);
+        statsLink.setOnClickListener(v -> showReviewStats("stats", 30));
+        card.addView(statsLink);
         col.addView(card);
 
         if (boot.length() == 0) {
@@ -2769,7 +2774,7 @@ public class NativeHomeActivity extends AppCompatActivity {
         addMoreItem(col, "专注计时", "番茄钟 / 正计时，结束后自动记录", false, v -> showFocusDialog());
         addMoreItem(col, "模板新建", "原生搜索模板并一键创建任务，离线也可用", false, v -> showTemplatePicker());
         addMoreItem(col, "每日规划与日终收尾", "原生容量卡、今日重点、规划备注与日终收尾（支持离线）", false, v -> showDailyRitual("plan"));
-        addMoreItem(col, "统计与复盘", "周期复盘、专注趋势与历史记录（网页视图）", false, v -> openWeb("stats"));
+        addMoreItem(col, "统计与复盘", "原生数据统计、专注趋势与周期复盘报告", false, v -> showReviewStats("stats", 30));
 
         addSectionHeader(col, "完整能力", 0, EtNative.MUTED);
         addMoreItem(col, "完整日历 / 外部订阅", "月历、时间块编辑、外部 ICS 日历（网页视图）", false, v -> openWeb("calendar"));
@@ -2838,6 +2843,592 @@ public class NativeHomeActivity extends AppCompatActivity {
         row.addView(texts);
         row.addView(EtNative.text(this, "›", 20, EtNative.MUTED, false));
         parent.addView(row);
+    }
+
+    // ---------------- 原生统计与复盘 ----------------
+
+    private void showReviewStats(String initialTab, int initialDays) {
+        final String tab = "review".equals(initialTab) ? "review" : "stats";
+        final int days = Math.max(7, Math.min(365, initialDays <= 0 ? (tab.equals("review") ? 7 : 30) : initialDays));
+        LinearLayout box = sheetColumn();
+        box.addView(sheetHeader("统计与复盘"));
+
+        LinearLayout tabRow = new LinearLayout(this);
+        tabRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams tabLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tabLp.setMargins(0, EtNative.dp(this, 2), 0, EtNative.dp(this, 7));
+        tabRow.setLayoutParams(tabLp);
+        TextView statsTab = chipButton("数据统计", tab.equals("stats"));
+        statsTab.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        tabRow.addView(statsTab);
+        TextView reviewTab = chipButton("复盘报告", tab.equals("review"));
+        LinearLayout.LayoutParams rtlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        rtlp.setMargins(EtNative.dp(this, 7), 0, 0, 0);
+        reviewTab.setLayoutParams(rtlp);
+        tabRow.addView(reviewTab);
+        box.addView(tabRow);
+
+        final Dialog[] holder = new Dialog[1];
+        LinearLayout rangeRow = new LinearLayout(this);
+        rangeRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams rangeLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rangeLp.setMargins(0, 0, 0, EtNative.dp(this, 8));
+        rangeRow.setLayoutParams(rangeLp);
+        int[] ranges = { 7, 14, 30, 90 };
+        for (int i = 0; i < ranges.length; i++) {
+            final int d = ranges[i];
+            TextView chip = chipButton(d + " 天", days == d);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            if (i > 0) lp.setMargins(EtNative.dp(this, 6), 0, 0, 0);
+            chip.setLayoutParams(lp);
+            chip.setOnClickListener(v -> {
+                if (d == days) return;
+                if (holder[0] != null) holder[0].dismiss();
+                showReviewStats(tab, d);
+            });
+            rangeRow.addView(chip);
+        }
+        box.addView(rangeRow);
+
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        box.addView(body);
+
+        TextView loading = EtNative.text(this, "加载中…", 13, EtNative.MUTED, false);
+        loading.setGravity(Gravity.CENTER);
+        loading.setPadding(0, EtNative.dp(this, 26), 0, EtNative.dp(this, 26));
+        body.addView(loading);
+
+        TextView close = pillButton("关闭", false);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        clp.setMargins(0, EtNative.dp(this, 12), 0, 0);
+        close.setLayoutParams(clp);
+        box.addView(close);
+
+        holder[0] = showSheet(box, 0.94f);
+        close.setOnClickListener(v -> {
+            if (holder[0] != null) holder[0].dismiss();
+        });
+        statsTab.setOnClickListener(v -> {
+            if (tab.equals("stats")) return;
+            if (holder[0] != null) holder[0].dismiss();
+            showReviewStats("stats", 30);
+        });
+        reviewTab.setOnClickListener(v -> {
+            if (tab.equals("review")) return;
+            if (holder[0] != null) holder[0].dismiss();
+            showReviewStats("review", 7);
+        });
+
+        new Thread(() -> {
+            try {
+                if (tab.equals("stats")) {
+                    String raw = EtApi.get(getApplicationContext(), "/stats?days=" + days);
+                    JSONObject data = new JSONObject(raw);
+                    runOnUiThread(() -> {
+                        if (destroyed || holder[0] == null || !holder[0].isShowing()) return;
+                        body.removeAllViews();
+                        renderStatsContent(body, data, days);
+                    });
+                } else {
+                    String from = EtNative.addDays(today, -(days - 1));
+                    String raw = EtApi.get(getApplicationContext(), "/review?from=" + from + "&to=" + today);
+                    JSONObject data = new JSONObject(raw);
+                    runOnUiThread(() -> {
+                        if (destroyed || holder[0] == null || !holder[0].isShowing()) return;
+                        body.removeAllViews();
+                        renderReviewContent(body, data, days, from);
+                    });
+                }
+            } catch (Exception e) {
+                Log.w("EtNativeSync", "load review/stats failed", e);
+                final String msg = EtNative.messageOf(e);
+                runOnUiThread(() -> {
+                    if (destroyed || holder[0] == null || !holder[0].isShowing()) return;
+                    body.removeAllViews();
+                    TextView err = EtNative.text(this, "加载失败：" + msg, 13, EtNative.DANGER, false);
+                    err.setGravity(Gravity.CENTER);
+                    err.setPadding(0, EtNative.dp(this, 20), 0, EtNative.dp(this, 14));
+                    body.addView(err);
+                    TextView retry = pillButton("重试", false);
+                    retry.setOnClickListener(v -> {
+                        holder[0].dismiss();
+                        showReviewStats(tab, days);
+                    });
+                    body.addView(retry);
+                });
+            }
+        }, "etoe-native-stats").start();
+    }
+
+    private String formatGoalNumber(double v) {
+        if (Math.abs(v - Math.rint(v)) < 0.005) return String.valueOf((long) Math.rint(v));
+        return String.format(Locale.US, "%.1f", v);
+    }
+
+    private void addStatGrid(LinearLayout parent, List<String[]> cards) {
+        int idx = 0;
+        while (idx < cards.size()) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rlp.setMargins(0, 0, 0, EtNative.dp(this, 6));
+            row.setLayoutParams(rlp);
+            for (int c = 0; c < 2; c++) {
+                LinearLayout card = new LinearLayout(this);
+                card.setOrientation(LinearLayout.VERTICAL);
+                card.setBackgroundResource(R.drawable.native_card);
+                card.setPadding(EtNative.dp(this, 12), EtNative.dp(this, 10), EtNative.dp(this, 10), EtNative.dp(this, 10));
+                LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                if (c == 1) clp.setMargins(EtNative.dp(this, 6), 0, 0, 0);
+                card.setLayoutParams(clp);
+                if (idx < cards.size()) {
+                    String[] item = cards.get(idx);
+                    card.addView(EtNative.text(this, item[0], 10.5f, EtNative.MUTED, false));
+                    TextView value = EtNative.text(this, item[1], 18, EtNative.INK, true);
+                    LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    vlp.setMargins(0, EtNative.dp(this, 4), 0, 0);
+                    value.setLayoutParams(vlp);
+                    value.setSingleLine(true);
+                    value.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                    card.addView(value);
+                    if (item.length > 2 && item[2] != null && !item[2].isEmpty()) {
+                        TextView sub = EtNative.text(this, item[2], 10, EtNative.MUTED, false);
+                        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                        slp.setMargins(0, EtNative.dp(this, 4), 0, 0);
+                        sub.setLayoutParams(slp);
+                        sub.setMaxLines(2);
+                        sub.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                        card.addView(sub);
+                    }
+                } else {
+                    card.setVisibility(View.INVISIBLE);
+                }
+                row.addView(card);
+                idx++;
+            }
+            parent.addView(row);
+        }
+    }
+
+    private void renderStatsContent(LinearLayout body, JSONObject data, int days) {
+        int streak = data.optInt("streak", 0);
+        int doneTotal = data.optInt("doneTotal", 0);
+        int onTime = data.optInt("onTime", 0);
+        int onTimeRate = data.optInt("onTimeRate", 0);
+        int focusSeconds = data.optInt("focusSeconds", 0);
+        int focusSessions = data.optInt("focusSessions", 0);
+        int activeTasks = data.optInt("activeTasks", 0);
+        int archived = data.optInt("archived", 0);
+        JSONObject planStats = data.optJSONObject("planStats");
+        if (planStats == null) planStats = new JSONObject();
+        int focusPlanRate = planStats.optInt("focusPlanRate", 0);
+        int focusPlanDone = planStats.optInt("focusPlanDone", 0);
+        int focusPlanTotal = planStats.optInt("focusPlanTotal", 0);
+        int plannedDays = planStats.optInt("plannedDays", 0);
+        int shutdownDays = planStats.optInt("shutdownDays", 0);
+        int shutdownStreak = planStats.optInt("shutdownStreak", 0);
+
+        JSONArray daily = data.optJSONArray("daily");
+        if (daily == null) daily = new JSONArray();
+        int n = daily.length();
+        float[] doneVals = new float[n];
+        float[] totalVals = new float[n];
+        int last7 = 0;
+        int prev7 = 0;
+        int totalDone = 0;
+        int peakDone = 0;
+        for (int i = 0; i < n; i++) {
+            JSONObject d = daily.optJSONObject(i);
+            if (d == null) continue;
+            int total = d.optInt("total", 0);
+            int done = d.optInt("done", 0);
+            doneVals[i] = done;
+            totalVals[i] = total;
+            totalDone += done;
+            if (done > peakDone) peakDone = done;
+            if (i >= n - 7) last7 += done;
+            else if (i >= n - 14 && i < n - 7) prev7 += done;
+        }
+        int diff = last7 - prev7;
+
+        List<String[]> cards = new ArrayList<>();
+        cards.add(new String[] { "连续完成", streak + " 天", "今天有完成就算连着" });
+        cards.add(new String[] { "累计完成", String.valueOf(doneTotal), "近 " + days + " 天" });
+        cards.add(new String[] { "按时率", onTimeRate + "%", onTime + "/" + doneTotal + " 件在到期前完成" });
+        cards.add(new String[] { "本周对比上周", (diff >= 0 ? "+" : "") + diff, "本周 " + last7 + " · 上周 " + prev7 });
+        cards.add(new String[] { "专注时长", formatFocusSeconds(focusSeconds), "近 " + days + " 天 · " + focusSessions + " 次专注" });
+        cards.add(new String[] { "重点任务完成率", focusPlanRate + "%", focusPlanDone + "/" + focusPlanTotal + " 件每日重点完成" });
+        cards.add(new String[] { "连续日终收尾", shutdownStreak + " 天", "近 " + days + " 天规划 " + plannedDays + " 天 · 收尾 " + shutdownDays + " 天" });
+        cards.add(new String[] { "当前任务", activeTasks + " 进行中", "归档 " + archived + " 件" });
+        addStatGrid(body, cards);
+
+        // 每天完成情况
+        TextView chartTitle = EtNative.text(this, "每天完成情况", 13, EtNative.INK, true);
+        chartTitle.setPadding(0, EtNative.dp(this, 8), 0, EtNative.dp(this, 2));
+        body.addView(chartTitle);
+        TextView chartHint = EtNative.text(this, "峰值 " + peakDone + " 件/天 · 共完成 " + totalDone + " 件", 11.5f, EtNative.MUTED, false);
+        body.addView(chartHint);
+        EtBarChartView chart = new EtBarChartView(
+            this,
+            doneVals,
+            totalVals,
+            EtNative.ACCENT,
+            Color.parseColor("#D9E7E2")
+        );
+        LinearLayout.LayoutParams chartLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, EtNative.dp(this, 126));
+        chartLp.setMargins(0, EtNative.dp(this, 6), 0, 0);
+        chart.setLayoutParams(chartLp);
+        body.addView(chart);
+        TextView chartLegend = EtNative.text(this, "深色：完成   浅色：应做（共 " + days + " 天）", 10.5f, EtNative.MUTED, false);
+        chartLegend.setPadding(0, EtNative.dp(this, 4), 0, 0);
+        body.addView(chartLegend);
+
+        // 专注趋势
+        JSONArray focusDaily = data.optJSONArray("focusDaily");
+        if (focusDaily != null && focusDaily.length() > 0) {
+            float[] focusVals = new float[focusDaily.length()];
+            int peakMinutes = 0;
+            boolean anyFocus = false;
+            for (int i = 0; i < focusDaily.length(); i++) {
+                JSONObject f = focusDaily.optJSONObject(i);
+                if (f == null) continue;
+                int sec = f.optInt("seconds", 0);
+                int mins = Math.round(sec / 60f);
+                focusVals[i] = mins;
+                if (mins > peakMinutes) peakMinutes = mins;
+                if (sec > 0) anyFocus = true;
+            }
+            if (anyFocus) {
+                TextView ft = EtNative.text(this, "专注趋势", 13, EtNative.INK, true);
+                ft.setPadding(0, EtNative.dp(this, 12), 0, EtNative.dp(this, 2));
+                body.addView(ft);
+                TextView fh = EtNative.text(this, "峰值 " + peakMinutes + " 分钟/天 · 共 " + focusSessions + " 次专注", 11.5f, EtNative.MUTED, false);
+                body.addView(fh);
+                EtBarChartView fchart = new EtBarChartView(
+                    this,
+                    focusVals,
+                    null,
+                    Color.parseColor("#3B6FD4"),
+                    Color.parseColor("#3B6FD4")
+                );
+                LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, EtNative.dp(this, 108));
+                flp.setMargins(0, EtNative.dp(this, 6), 0, 0);
+                fchart.setLayoutParams(flp);
+                body.addView(fchart);
+            }
+        }
+
+        // 项目分布
+        JSONArray byProject = data.optJSONArray("byProject");
+        if (byProject != null && byProject.length() > 0) {
+            TextView pt = EtNative.text(this, "项目分布", 13, EtNative.INK, true);
+            pt.setPadding(0, EtNative.dp(this, 12), 0, EtNative.dp(this, 4));
+            body.addView(pt);
+            int maxDone = 1;
+            for (int i = 0; i < byProject.length(); i++) {
+                JSONObject p = byProject.optJSONObject(i);
+                if (p != null) maxDone = Math.max(maxDone, p.optInt("done", 0));
+            }
+            for (int i = 0; i < byProject.length(); i++) {
+                JSONObject p = byProject.optJSONObject(i);
+                if (p == null) continue;
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(0, EtNative.dp(this, 5), 0, EtNative.dp(this, 5));
+                int color = parseColorSafe(p.optString("color", "#94a3b8"), Color.parseColor("#94a3b8"));
+                TextView dot = EtNative.text(this, "●", 10, color, false);
+                dot.setPadding(0, 0, EtNative.dp(this, 4), 0);
+                row.addView(dot);
+                TextView name = EtNative.text(this, p.optString("name", "收件箱"), 12.5f, EtNative.INK, false);
+                name.setLayoutParams(new LinearLayout.LayoutParams(EtNative.dp(this, 92), ViewGroup.LayoutParams.WRAP_CONTENT));
+                name.setMaxLines(1);
+                name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                row.addView(name);
+                android.widget.ProgressBar bar = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+                bar.setMax(maxDone);
+                bar.setProgress(Math.min(maxDone, p.optInt("done", 0)));
+                bar.setProgressTintList(android.content.res.ColorStateList.valueOf(color));
+                LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(0, EtNative.dp(this, 8), 1f);
+                blp.setMargins(0, 0, EtNative.dp(this, 8), 0);
+                bar.setLayoutParams(blp);
+                row.addView(bar);
+                TextView cnt = EtNative.text(this, String.valueOf(p.optInt("done", 0)), 12, EtNative.MUTED, false);
+                cnt.setGravity(Gravity.END);
+                cnt.setLayoutParams(new LinearLayout.LayoutParams(EtNative.dp(this, 32), ViewGroup.LayoutParams.WRAP_CONTENT));
+                row.addView(cnt);
+                body.addView(row);
+            }
+        }
+
+        // 完成时段
+        JSONArray byHour = data.optJSONArray("byHour");
+        if (byHour != null && byHour.length() > 0) {
+            TextView ht = EtNative.text(this, "完成时段", 13, EtNative.INK, true);
+            ht.setPadding(0, EtNative.dp(this, 12), 0, EtNative.dp(this, 4));
+            body.addView(ht);
+            StringBuilder hours = new StringBuilder();
+            for (int i = 0; i < byHour.length(); i++) {
+                JSONObject h = byHour.optJSONObject(i);
+                if (h == null) continue;
+                if (hours.length() > 0) hours.append(" · ");
+                hours.append(h.optString("hour", "00")).append(" 时 ").append(h.optInt("n", 0)).append(" 件");
+            }
+            TextView hourTv = EtNative.text(this, hours.toString(), 12, EtNative.MUTED, false);
+            hourTv.setLineSpacing(EtNative.dp(this, 2), 1f);
+            body.addView(hourTv);
+        }
+    }
+
+    private void renderReviewContent(LinearLayout body, JSONObject data, int days, String from) {
+        JSONObject summary = data.optJSONObject("summary");
+        if (summary == null) summary = new JSONObject();
+        JSONObject focus = data.optJSONObject("focus");
+        if (focus == null) focus = new JSONObject();
+        JSONObject planning = data.optJSONObject("planning");
+        if (planning == null) planning = new JSONObject();
+        int done = summary.optInt("done", 0);
+        int pending = summary.optInt("pending", 0);
+        int onTimeRate = summary.optInt("onTimeRate", 0);
+        int activeDays = summary.optInt("activeDays", 0);
+        int focusSeconds = focus.optInt("totalSeconds", 0);
+        int focusSessions = focus.optInt("sessions", 0);
+        int focusDone = planning.optInt("focusDone", 0);
+        int focusTotal = planning.optInt("focusTotal", 0);
+        int focusRate = planning.optInt("focusRate", 0);
+        int plannedDays = planning.optInt("plannedDays", 0);
+        int shutdownDays = planning.optInt("shutdownDays", 0);
+
+        String label = days <= 7 ? "周报" : days <= 14 ? "双周报" : days <= 31 ? "月报" : days <= 92 ? "季度报" : "阶段报告";
+        TextView rangeTitle = EtNative.text(this, label + " · " + from + " ~ " + today, 13, EtNative.INK, true);
+        rangeTitle.setPadding(0, 0, 0, EtNative.dp(this, 6));
+        body.addView(rangeTitle);
+
+        List<String[]> cards = new ArrayList<>();
+        cards.add(new String[] { "完成", String.valueOf(done), "安排 " + summary.optInt("total", 0) + " 件" });
+        cards.add(new String[] { "未完成", String.valueOf(pending), "跳过 " + summary.optInt("skipped", 0) + " 件" });
+        cards.add(new String[] { "按时率", onTimeRate + "%", summary.optInt("onTime", 0) + "/" + done + " 件" });
+        cards.add(new String[] { "有记录天数", activeDays + "/" + days, "连续完成 " + summary.optInt("streak", 0) + " 天" });
+        cards.add(new String[] { "专注投入", formatFocusSeconds(focusSeconds), focusSessions + " 次专注" });
+        cards.add(new String[] { "重点任务完成", focusDone + "/" + focusTotal, focusTotal > 0 ? focusRate + "%" : "本区间未设重点" });
+        cards.add(new String[] { "规划 / 收尾", plannedDays + " / " + shutdownDays + " 天", "每日规划与日终收尾" });
+        cards.add(new String[] { "专注次数", focusSessions + " 次", "按开始时间计入区间" });
+        addStatGrid(body, cards);
+
+        // 每日完成趋势
+        JSONArray daily = data.optJSONArray("daily");
+        if (daily != null && daily.length() > 0) {
+            int n = daily.length();
+            float[] doneVals = new float[n];
+            float[] totalVals = new float[n];
+            int peak = 0;
+            for (int i = 0; i < n; i++) {
+                JSONObject d = daily.optJSONObject(i);
+                if (d == null) continue;
+                doneVals[i] = d.optInt("done", 0);
+                totalVals[i] = d.optInt("total", 0);
+                if (doneVals[i] > peak) peak = (int) doneVals[i];
+            }
+            TextView trendTitle = EtNative.text(this, "每日完成趋势", 13, EtNative.INK, true);
+            trendTitle.setPadding(0, EtNative.dp(this, 6), 0, EtNative.dp(this, 2));
+            body.addView(trendTitle);
+            TextView trendHint = EtNative.text(this, "峰值 " + peak + " 件/天 · 共完成 " + done + " 件", 11.5f, EtNative.MUTED, false);
+            body.addView(trendHint);
+            EtBarChartView chart = new EtBarChartView(this, doneVals, totalVals, EtNative.ACCENT, Color.parseColor("#D9E7E2"));
+            LinearLayout.LayoutParams chartLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, EtNative.dp(this, 104));
+            chartLp.setMargins(0, EtNative.dp(this, 6), 0, 0);
+            chart.setLayoutParams(chartLp);
+            body.addView(chart);
+        }
+
+        // 专注投入（按项目）
+        JSONArray focusProjects = focus.optJSONArray("byProject");
+        if (focusProjects != null && focusProjects.length() > 0) {
+            TextView ft = EtNative.text(this, "专注投入", 13, EtNative.INK, true);
+            ft.setPadding(0, EtNative.dp(this, 12), 0, EtNative.dp(this, 4));
+            body.addView(ft);
+            for (int i = 0; i < focusProjects.length(); i++) {
+                JSONObject p = focusProjects.optJSONObject(i);
+                if (p == null) continue;
+                String name = p.optString("name", "专注");
+                int color = parseColorSafe(p.optString("color", "#3B6FD4"), Color.parseColor("#3B6FD4"));
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(0, EtNative.dp(this, 5), 0, EtNative.dp(this, 5));
+                TextView dot = EtNative.text(this, "●", 10, color, false);
+                dot.setPadding(0, 0, EtNative.dp(this, 4), 0);
+                row.addView(dot);
+                TextView nm = EtNative.text(this, name, 12.5f, EtNative.INK, false);
+                nm.setMaxLines(1);
+                nm.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                nm.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                row.addView(nm);
+                TextView val = EtNative.text(this, formatFocusSeconds(p.optInt("seconds", 0)) + " · " + p.optInt("sessions", 0) + " 次", 12, EtNative.MUTED, false);
+                row.addView(val);
+                body.addView(row);
+            }
+        }
+
+        // 习惯 / 循环任务
+        JSONArray habits = data.optJSONArray("habits");
+        if (habits != null && habits.length() > 0) {
+            TextView ht = EtNative.text(this, "习惯 / 循环任务", 13, EtNative.INK, true);
+            ht.setPadding(0, EtNative.dp(this, 12), 0, EtNative.dp(this, 4));
+            body.addView(ht);
+            int limit = Math.min(habits.length(), 8);
+            for (int i = 0; i < limit; i++) {
+                JSONObject h = habits.optJSONObject(i);
+                if (h == null) continue;
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.VERTICAL);
+                row.setBackgroundResource(R.drawable.native_card);
+                row.setPadding(EtNative.dp(this, 12), EtNative.dp(this, 8), EtNative.dp(this, 12), EtNative.dp(this, 8));
+                LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                rlp.setMargins(0, 0, 0, EtNative.dp(this, 6));
+                row.setLayoutParams(rlp);
+                LinearLayout top = new LinearLayout(this);
+                top.setOrientation(LinearLayout.HORIZONTAL);
+                top.setGravity(Gravity.CENTER_VERTICAL);
+                TextView title = EtNative.text(this, h.optString("title", "任务"), 13, EtNative.INK, true);
+                title.setMaxLines(1);
+                title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                title.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                top.addView(title);
+                TextView rate = EtNative.text(this, h.optInt("rate", 0) + "%", 12.5f, EtNative.ACCENT, true);
+                top.addView(rate);
+                row.addView(top);
+                TextView meta = EtNative.text(this,
+                    "完成 " + h.optInt("done", 0) + "/" + h.optInt("total", 0) +
+                    " · 当前连续 " + h.optInt("currentStreak", 0) + " · 最长连续 " + h.optInt("bestStreak", 0),
+                    11.5f, EtNative.MUTED, false);
+                meta.setPadding(0, EtNative.dp(this, 3), 0, 0);
+                row.addView(meta);
+                body.addView(row);
+            }
+        }
+
+        // 目标进展
+        JSONArray goals = data.optJSONArray("goals");
+        if (goals != null && goals.length() > 0) {
+            TextView gt = EtNative.text(this, "目标进展", 13, EtNative.INK, true);
+            gt.setPadding(0, EtNative.dp(this, 10), 0, EtNative.dp(this, 4));
+            body.addView(gt);
+            int limit = Math.min(goals.length(), 8);
+            for (int i = 0; i < limit; i++) {
+                JSONObject g = goals.optJSONObject(i);
+                if (g == null) continue;
+                boolean doneGoal = "done".equals(g.optString("status", ""));
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.VERTICAL);
+                row.setBackgroundResource(R.drawable.native_card);
+                row.setPadding(EtNative.dp(this, 12), EtNative.dp(this, 8), EtNative.dp(this, 12), EtNative.dp(this, 8));
+                LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                rlp.setMargins(0, 0, 0, EtNative.dp(this, 6));
+                row.setLayoutParams(rlp);
+                TextView title = EtNative.text(this, (doneGoal ? "✓ " : "") + g.optString("title", "目标"), 13, doneGoal ? EtNative.ACCENT : EtNative.INK, true);
+                title.setMaxLines(1);
+                title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                row.addView(title);
+                String cur = formatGoalNumber(g.optDouble("currentValue", 0));
+                String target = formatGoalNumber(g.optDouble("targetValue", 0));
+                String unit = EtNative.str(g, "unit", "");
+                String dueDate = EtNative.str(g, "dueDate", "");
+                String dueText = doneGoal ? "已完成" : (dueDate.isEmpty() ? "未设截止日期" : "截止 " + dueDate);
+                String proj = EtNative.str(g, "projectName", "");
+                TextView meta = EtNative.text(this,
+                    cur + " / " + target + (unit.isEmpty() ? "" : " " + unit) + " · " + dueText + (proj.isEmpty() ? "" : " · " + proj),
+                    11.5f, EtNative.MUTED, false);
+                meta.setPadding(0, EtNative.dp(this, 3), 0, 0);
+                row.addView(meta);
+                body.addView(row);
+            }
+        }
+
+        // 最近完成
+        JSONArray completions = data.optJSONArray("completions");
+        if (completions != null && completions.length() > 0) {
+            TextView ct = EtNative.text(this, "最近完成", 13, EtNative.INK, true);
+            ct.setPadding(0, EtNative.dp(this, 10), 0, EtNative.dp(this, 4));
+            body.addView(ct);
+            int limit = Math.min(completions.length(), 10);
+            for (int i = 0; i < limit; i++) {
+                JSONObject c = completions.optJSONObject(i);
+                if (c == null) continue;
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(0, EtNative.dp(this, 4), 0, EtNative.dp(this, 4));
+                TextView date = EtNative.text(this, EtNative.dateShort(c.optString("dueDate", ""), today), 11.5f, EtNative.MUTED, false);
+                date.setLayoutParams(new LinearLayout.LayoutParams(EtNative.dp(this, 58), ViewGroup.LayoutParams.WRAP_CONTENT));
+                row.addView(date);
+                TextView title = EtNative.text(this, c.optString("title", "任务"), 12.5f, EtNative.INK, false);
+                title.setMaxLines(1);
+                title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                title.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                row.addView(title);
+                String proj = EtNative.str(c, "projectName", "");
+                if (!proj.isEmpty()) {
+                    TextView pv = EtNative.text(this, proj, 11, EtNative.MUTED, false);
+                    pv.setMaxLines(1);
+                    pv.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                    pv.setLayoutParams(new LinearLayout.LayoutParams(EtNative.dp(this, 72), ViewGroup.LayoutParams.WRAP_CONTENT));
+                    pv.setGravity(Gravity.END);
+                    row.addView(pv);
+                }
+                body.addView(row);
+            }
+        }
+
+        String markdown = data.optString("markdown", "");
+        TextView md = EtNative.text(this, markdown, 11.5f, EtNative.INK, false);
+        md.setTypeface(android.graphics.Typeface.MONOSPACE);
+        md.setLineSpacing(EtNative.dp(this, 2), 1f);
+        md.setTextIsSelectable(true);
+        md.setBackgroundResource(R.drawable.native_card);
+        md.setPadding(EtNative.dp(this, 12), EtNative.dp(this, 12), EtNative.dp(this, 12), EtNative.dp(this, 12));
+        LinearLayout.LayoutParams mdlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        mdlp.setMargins(0, EtNative.dp(this, 4), 0, 0);
+        md.setLayoutParams(mdlp);
+        body.addView(md);
+
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        alp.setMargins(0, EtNative.dp(this, 10), 0, 0);
+        actions.setLayoutParams(alp);
+        TextView copy = pillButton("复制 Markdown", false);
+        actions.addView(copy);
+        TextView share = pillButton("分享 Markdown", true);
+        LinearLayout.LayoutParams shlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        shlp.setMargins(EtNative.dp(this, 8), 0, 0, 0);
+        share.setLayoutParams(shlp);
+        actions.addView(share);
+        body.addView(actions);
+
+        copy.setOnClickListener(v -> {
+            try {
+                android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                if (cm != null) {
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("eToe 复盘报告", markdown));
+                    toast("已复制 Markdown");
+                }
+            } catch (Exception e) {
+                toast("复制失败，请手动选择文本复制");
+            }
+        });
+        share.setOnClickListener(v -> {
+            try {
+                Intent send = new Intent(Intent.ACTION_SEND);
+                send.setType("text/plain");
+                send.putExtra(Intent.EXTRA_SUBJECT, "eToe " + label + "（" + from + " ~ " + today + "）");
+                send.putExtra(Intent.EXTRA_TEXT, markdown);
+                startActivity(Intent.createChooser(send, "分享复盘报告"));
+            } catch (Exception e) {
+                toast("分享失败");
+            }
+        });
     }
 
     // ---------------- 每日规划与日终收尾 ----------------
