@@ -148,6 +148,18 @@ test("核心日常流程：初始化 → 快记 → 单次改期 → 完成 → 
   await page.getByRole("button", { name: "生成令牌" }).click();
   await expect(page.locator(".token-secret")).toContainText("/api/v1/webhook/capture?token=");
   await expect(page.locator(".token-row", { hasText: "E2E 快捷指令" })).toBeVisible();
+  // 8.1.1 API 令牌细粒度 scope 与有效期：只保留只读权限、30 天有效
+  await page.locator(".token-name-input").fill("E2E 只读令牌");
+  await page.locator(".token-create .chip", { hasText: "API 令牌" }).click();
+  await page.locator(".token-scope-chips .chip", { hasText: "写入" }).click();
+  await page.locator(".token-scope-chips .chip", { hasText: "速记" }).click();
+  await page.locator(".token-expiry-chips .chip", { hasText: "30 天" }).click();
+  await page.getByRole("button", { name: "生成令牌" }).click();
+  await expect(page.locator(".token-secret")).toContainText("etp_");
+  const readTokenRow = page.locator(".token-row", { hasText: "E2E 只读令牌" });
+  await expect(readTokenRow).toBeVisible();
+  await expect(readTokenRow).toContainText("权限：只读");
+  await expect(readTokenRow).toContainText("有效至");
   // 8.2 出站 Webhook：添加一个地址（不会立即投递）
   await expect(page.locator(".settings")).toContainText("出站 Webhook");
   await page.locator(".webhook-name-input").fill("E2E 自动化");

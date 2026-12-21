@@ -32,6 +32,7 @@ import {
   WEBHOOK_EVENTS,
 } from "./webhooks.ts";
 import { claimReminder, getReminderPolicy, logReminderEvent } from "./reminders.ts";
+import { tokenScopesForCreate, tokenScopesList } from "./tokens.ts";
 import {
   assertEnabled,
   cookieIsSecure,
@@ -635,10 +636,14 @@ export async function registerRoutes(app: FastifyInstance) {
 
   // ---------- API 令牌 / Webhook 收集 ----------
   function apiTokenOut(r: Record<string, unknown>) {
+    const expiresAt = (r.expires_at as string | null) ?? null;
     return {
       id: r.id as number,
       name: r.name as string,
       kind: r.kind as "api" | "webhook",
+      scopes: tokenScopesList((r.scopes as string | null) ?? "[]"),
+      expiresAt,
+      expired: expiresAt ? Date.parse(expiresAt) <= Date.now() : false,
       createdAt: r.created_at as string,
       lastUsedAt: (r.last_used_at as string) ?? null,
     };
@@ -648,7 +653,7 @@ export async function registerRoutes(app: FastifyInstance) {
     const user = requireUser(req);
     const rows = db
       .prepare(
-        "SELECT id, name, kind, created_at, last_used_at FROM api_token WHERE user_id = ? AND revoked_at IS NULL ORDER BY id DESC",
+        "SELECT id, name, kind, scopes, expires_at, created_at, last_used_at FROM api_token WHERE user_id = ? AND revoked_at IS NULL ORDER BY id DESC",
       )
       .all(user.id) as unknown as Record<string, unknown>[];
     return { items: rows.map(apiTokenOut) };
@@ -666,11 +671,22 @@ export async function registerRoutes(app: FastifyInstance) {
         .get(user.id) as { n: number }
     ).n;
     if (active >= 20) throw new ApiError(400, "TOKEN_LIMIT", "最多同时保留 20 个令牌，请先撤销不用的");
+    const scopes = tokenScopesForCreate(kind, user.role, body.scopes);
+    let expiresAt: string | null = null;
+    if (body.expiresInDays !== undefined && body.expiresInDays !== null && body.expiresInDays !== "") {
+      const days = Number(body.expiresInDays);
+      if (!Number.isInteger(days) || days < 1 || days > 3650) {
+        throw bad("有效期天数要在 1–3650 之间，或传 null 表示永不过期", "expiresInDays");
+      }
+      expiresAt = new Date(Date.now() + days * 24 * 3600_000).toISOString();
+    }
     const token = (kind === "webhook" ? "eth_" : "etp_") + newToken();
     const ts = nowIso();
     const info = db
-      .prepare("INSERT INTO api_token(user_id, name, kind, token_hash, created_at) VALUES(?,?,?,?,?)")
-      .run(user.id, name, kind, hashToken(token), ts);
+      .prepare(
+        "INSERT INTO api_token(user_id, name, kind, token_hash, scopes, expires_at, created_at) VALUES(?,?,?,?,?,?,?)",
+      )
+      .run(user.id, name, kind, hashToken(token), JSON.stringify(scopes), expiresAt, ts);
     const row = db.prepare("SELECT * FROM api_token WHERE id = ?").get(Number(info.lastInsertRowid)) as unknown as Record<
       string,
       unknown
@@ -701,12 +717,13 @@ export async function registerRoutes(app: FastifyInstance) {
       .prepare(
         `SELECT u.*, t.id AS token_id, t.last_used_at AS token_last_used_at
            FROM api_token t JOIN user u ON u.id = t.user_id
-          WHERE t.token_hash = ? AND t.kind = 'webhook' AND t.revoked_at IS NULL`,
+          WHERE t.token_hash = ? AND t.kind = 'webhook' AND t.revoked_at IS NULL
+            AND (t.expires_at IS NULL OR t.expires_at > ?)`,
       )
-      .get(hashToken(token)) as unknown as
+      .get(hashToken(token), nowIso()) as unknown as
       | (UserRow & { token_id: number; token_last_used_at: string | null })
       | undefined;
-    if (!row) throw new ApiError(401, "UNAUTHENTICATED", "Webhook 令牌无效或已撤销");
+    if (!row) throw new ApiError(401, "UNAUTHENTICATED", "Webhook 令牌无效、已过期或已撤销");
     if (row.status === "disabled") throw new ApiError(403, "ACCOUNT_DISABLED", "账号已停用，请联系管理员");
     const now = Date.now();
     if (!row.token_last_used_at || now - Date.parse(row.token_last_used_at) > 60_000) {

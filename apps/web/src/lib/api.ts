@@ -141,6 +141,9 @@ export interface ApiToken {
   id: number;
   name: string;
   kind: "api" | "webhook";
+  scopes: string[];
+  expiresAt: string | null;
+  expired: boolean;
   createdAt: string;
   lastUsedAt: string | null;
 }
@@ -595,10 +598,15 @@ export const api = {
   deleteBlock: (id: number) => request<{ ok: true }>(`/blocks/${id}`, { method: "DELETE" }),
 
   tokens: () => request<{ items: ApiToken[] }>("/tokens"),
-  createToken: (name: string, kind: "api" | "webhook") =>
+  createToken: (payload: {
+    name: string;
+    kind: "api" | "webhook";
+    scopes?: string[];
+    expiresInDays?: number | null;
+  }) =>
     request<ApiToken & { token: string }>("/tokens", {
       method: "POST",
-      body: JSON.stringify({ name, kind }),
+      body: JSON.stringify(payload),
     }),
   revokeToken: (id: number) => request<{ ok: true }>(`/tokens/${id}`, { method: "DELETE" }),
 

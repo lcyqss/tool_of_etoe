@@ -4,6 +4,7 @@ import { db, type UserRow } from "./db.ts";
 import { hashToken, newToken } from "./auth.ts";
 import { nowIso } from "./time.ts";
 import { ApiError } from "./domain.ts";
+import { tokenAllowsRequest, tokenScopesList } from "./tokens.ts";
 
 // 线上是「宿主机 Caddy(https) → web 容器 Caddy(http) → api」两跳反代，
 // 内层 Caddy 可能把 X-Forwarded-Proto 覆盖成 http，所以生产 compose 里显式设
@@ -40,21 +41,33 @@ export function currentUser(req: FastifyRequest): UserRow | null {
     // 个人 API 令牌（只接受 kind=api；webhook 令牌仅能调用收集接口）
     const apiRow = db
       .prepare(
-        `SELECT u.*, t.id AS api_token_id, t.last_used_at AS api_token_last_used_at
+        `SELECT u.*, t.id AS api_token_id, t.last_used_at AS api_token_last_used_at,
+                t.scopes AS api_token_scopes, t.expires_at AS api_token_expires_at
            FROM api_token t JOIN user u ON u.id = t.user_id
-          WHERE t.token_hash = ? AND t.kind = 'api' AND t.revoked_at IS NULL`,
+          WHERE t.token_hash = ? AND t.kind = 'api' AND t.revoked_at IS NULL
+            AND (t.expires_at IS NULL OR t.expires_at > ?)`,
       )
-      .get(hashToken(token)) as unknown as
-      | (UserRow & { api_token_id: number; api_token_last_used_at: string | null })
+      .get(hashToken(token), nowIso()) as unknown as
+      | (UserRow & {
+          api_token_id: number;
+          api_token_last_used_at: string | null;
+          api_token_scopes: string | null;
+          api_token_expires_at: string | null;
+        })
       | undefined;
     if (!apiRow) return null;
+    assertEnabled(apiRow);
+    const scopes = tokenScopesList(apiRow.api_token_scopes);
+    const path = String(req.url ?? "").split("?")[0];
+    if (!tokenAllowsRequest(scopes, req.method, path)) {
+      throw new ApiError(403, "INSUFFICIENT_SCOPE", "当前令牌权限不足，无法访问该接口");
+    }
     if (!apiRow.api_token_last_used_at || now - Date.parse(apiRow.api_token_last_used_at) > 60_000) {
       db.prepare("UPDATE api_token SET last_used_at = ? WHERE id = ?").run(
         new Date(now).toISOString(),
         apiRow.api_token_id,
       );
     }
-    assertEnabled(apiRow);
     return apiRow;
   }
 

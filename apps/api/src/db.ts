@@ -257,6 +257,27 @@ function initWebhookDeliveryQueue(): void {
   `);
 }
 
+function initTokenScopesExpiry(): void {
+  const cols = db.prepare("PRAGMA table_info(api_token)").all() as unknown as { name: string }[];
+  if (!cols.some((c) => c.name === "scopes")) {
+    db.exec("ALTER TABLE api_token ADD COLUMN scopes TEXT NOT NULL DEFAULT '[]'");
+  }
+  if (!cols.some((c) => c.name === "expires_at")) {
+    db.exec("ALTER TABLE api_token ADD COLUMN expires_at TEXT");
+  }
+  // 已存在的令牌补全权限，保持升级前完整能力；webhook 令牌固定只有 inbox（仅能 capture）
+  db.exec(`
+    UPDATE api_token
+       SET scopes = CASE
+         WHEN kind = 'webhook' THEN '["inbox"]'
+         WHEN EXISTS (SELECT 1 FROM user u WHERE u.id = api_token.user_id AND u.role = 'admin')
+           THEN '["read","write","inbox","account","admin"]'
+         ELSE '["read","write","inbox","account"]'
+       END
+     WHERE scopes IS NULL OR scopes = '' OR scopes = '[]';
+  `);
+}
+
 function runMigrations(): void {
   db.exec("CREATE TABLE IF NOT EXISTS schema_migration (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)");
   const appliedRows = db.prepare("SELECT version FROM schema_migration").all() as unknown as { version: number }[];
@@ -273,6 +294,7 @@ function runMigrations(): void {
     { version: 9, name: "calendar-subscriptions", up: initCalendarSubscriptionTable },
     { version: 10, name: "reminder-reliability", up: initReminderReliability },
     { version: 11, name: "webhook-delivery-queue", up: initWebhookDeliveryQueue },
+    { version: 12, name: "token-scopes-expiry", up: initTokenScopesExpiry },
   ];
   for (const m of migrations) {
     if (applied.has(m.version)) continue;

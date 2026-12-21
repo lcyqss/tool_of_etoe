@@ -199,6 +199,8 @@ CREATE TABLE IF NOT EXISTS api_token (
   name         TEXT NOT NULL,
   kind         TEXT NOT NULL DEFAULT 'api' CHECK (kind IN ('api','webhook')),
   token_hash   TEXT NOT NULL UNIQUE,
+  scopes       TEXT NOT NULL DEFAULT '[]',
+  expires_at   TEXT,
   created_at   TEXT NOT NULL,
   last_used_at TEXT,
   revoked_at   TEXT

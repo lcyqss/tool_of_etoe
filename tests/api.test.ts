@@ -10,6 +10,7 @@ import { createHmac } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
+import { DatabaseSync } from "node:sqlite";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -770,6 +771,109 @@ test("API 令牌与 Webhook 收集：生成、鉴权、撤销与隔离", async (
   assert.equal((await apiClient.get("/auth/me")).status, 401);
   assert.equal((await c.delete(`/tokens/${webhookTok.data.id}`)).status, 200);
   assert.equal((await hookClient.post("/webhook/capture", { content: "撤销后" })).status, 401);
+});
+
+test("API 令牌权限 scope 与过期时间：最小权限、账号权限隔离与过期失效", async () => {
+  const c = new Client();
+  assert.equal((await c.post("/auth/login", { username: "tzuser", password: "password123" })).status, 200);
+  const createdIds: number[] = [];
+  const make = async (body: Record<string, unknown>) => {
+    const r = await c.post("/tokens", body);
+    assert.equal(r.status, 201, r.text);
+    createdIds.push(r.data.id as number);
+    return r.data;
+  };
+
+  // 参数校验
+  assert.equal((await c.post("/tokens", { name: "空权限", scopes: [] })).status, 400);
+  assert.equal((await c.post("/tokens", { name: "非数组权限", scopes: "read" })).status, 400);
+  assert.equal((await c.post("/tokens", { name: "坏权限", scopes: ["root"] })).status, 400);
+  const adminByMember = await c.post("/tokens", { name: "越权管理员", scopes: ["admin"] });
+  assert.equal(adminByMember.status, 400);
+  assert.equal((await c.post("/tokens", { name: "坏有效期", expiresInDays: 0 })).status, 400);
+  assert.equal((await c.post("/tokens", { name: "坏有效期2", expiresInDays: 4000 })).status, 400);
+
+  // 只读令牌 + 7 天有效期
+  const readTok = await make({ name: "只读令牌", scopes: ["read"], expiresInDays: 7 });
+  assert.deepEqual(readTok.scopes, ["read"]);
+  assert.ok(Date.parse(readTok.expiresAt) > Date.now() + 6 * 86400_000);
+  assert.equal(readTok.expired, false);
+  const rb = new Client();
+  rb.bearer = readTok.token as string;
+  assert.equal((await rb.get("/auth/me")).status, 200);
+  assert.equal((await rb.get("/tasks")).status, 200);
+  assert.equal((await rb.get("/bootstrap")).status, 200);
+  assert.equal((await rb.get("/inbox")).status, 200);
+  const deniedWrite = await rb.post("/tasks", { title: "不能创建", startDate: "2026-12-21" });
+  assert.equal(deniedWrite.status, 403, deniedWrite.text);
+  assert.equal(deniedWrite.data.error.code, "INSUFFICIENT_SCOPE");
+  assert.equal((await rb.post("/inbox", { content: "只读不能写速记" })).status, 403);
+  assert.equal((await rb.get("/settings")).status, 403);
+  assert.equal((await rb.get("/tokens")).status, 403);
+
+  // 只写令牌：可写项目，不能读、不能读 /auth/me
+  const writeTok = await make({ name: "只写令牌", scopes: ["write"], expiresInDays: null });
+  assert.equal(writeTok.expiresAt, null);
+  const wb = new Client();
+  wb.bearer = writeTok.token as string;
+  const proj = await wb.post("/projects", { name: "令牌写入项目", color: "#123456" });
+  assert.equal(proj.status, 201, proj.text);
+  assert.equal((await wb.get("/tasks")).status, 403);
+  assert.equal((await wb.get("/auth/me")).status, 403);
+
+  // 仅收件箱令牌
+  const inboxTok = await make({ name: "收件箱令牌", scopes: ["inbox"] });
+  const ib = new Client();
+  ib.bearer = inboxTok.token as string;
+  assert.equal((await ib.post("/inbox", { content: "令牌收件箱写入" })).status, 201);
+  assert.equal((await ib.get("/inbox")).status, 200);
+  assert.equal((await ib.get("/tasks")).status, 403);
+  assert.equal((await ib.get("/tokens")).status, 403);
+
+  // 账号与设置令牌：可管理设置/令牌/Webhook，但不能读任务
+  const accountTok = await make({ name: "账号设置令牌", scopes: ["account"] });
+  const ab = new Client();
+  ab.bearer = accountTok.token as string;
+  assert.equal((await ab.get("/settings")).status, 200);
+  assert.equal((await ab.get("/tokens")).status, 200);
+  assert.equal((await ab.get("/webhooks")).status, 200);
+  assert.equal((await ab.get("/tasks")).status, 403);
+
+  // Webhook 令牌固定只有 inbox scope，默认永不过期
+  const hookTok = await make({ name: "固定收集", kind: "webhook" });
+  assert.deepEqual(hookTok.scopes, ["inbox"]);
+  assert.equal(hookTok.expiresAt, null);
+  const hb = new Client();
+  hb.bearer = hookTok.token as string;
+  assert.equal((await hb.post("/webhook/capture", { content: "有效时收集" })).status, 201);
+
+  // 管理员账号可授予 admin scope：只有管理员接口可用
+  const adminTokRes = await admin.post("/tokens", { name: "管理员最小令牌", scopes: ["admin"], expiresInDays: 30 });
+  assert.equal(adminTokRes.status, 201, adminTokRes.text);
+  assert.deepEqual(adminTokRes.data.scopes, ["admin"]);
+  const adminBearer = new Client();
+  adminBearer.bearer = adminTokRes.data.token as string;
+  assert.equal((await adminBearer.get("/admin/overview")).status, 200);
+  assert.equal((await adminBearer.get("/tasks")).status, 403);
+
+  // 直接改库把两个令牌设为已过期：API 令牌和 Webhook 令牌都应立即失效，列表标记 expired
+  const db = new DatabaseSync(path.join(tmpDir, "app.db"));
+  try {
+    db.exec("PRAGMA busy_timeout = 3000");
+    const past = new Date(Date.now() - 1000).toISOString();
+    db.prepare("UPDATE api_token SET expires_at = ? WHERE id = ?").run(past, readTok.id as number);
+    db.prepare("UPDATE api_token SET expires_at = ? WHERE id = ?").run(past, hookTok.id as number);
+  } finally {
+    db.close();
+  }
+  assert.equal((await rb.get("/tasks")).status, 401);
+  assert.equal((await hb.post("/webhook/capture", { content: "过期后不应写入" })).status, 401);
+  const list = await c.get("/tokens");
+  assert.equal(list.data.items.find((t: any) => t.id === readTok.id).expired, true);
+  assert.equal(list.data.items.find((t: any) => t.id === hookTok.id).expired, true);
+
+  for (const id of createdIds) assert.equal((await c.delete(`/tokens/${id}`)).status, 200);
+  assert.equal((await admin.delete(`/tokens/${adminTokRes.data.id}`)).status, 200);
 });
 
 test("出站 Webhook：事件投递、HMAC 签名、筛选、测试与失败记录", async () => {
