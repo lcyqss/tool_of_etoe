@@ -5161,6 +5161,28 @@ export async function registerRoutes(app: FastifyInstance) {
     return { ok: true, username };
   });
 
+  // ---------- 自助：注销自己的账号 ----------
+  app.post("/api/v1/auth/account/delete", async (req) => {
+    const user = requireUser(req);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const password = typeof body.password === "string" ? body.password : "";
+    const confirm = typeof body.confirm === "string" ? body.confirm : "";
+    if (confirm !== user.username) {
+      throw new ApiError(400, "CONFIRM_MISMATCH", "确认用户名不匹配", "confirm");
+    }
+    if (!verifyPassword(password, user.password_hash)) {
+      throw new ApiError(400, "WRONG_PASSWORD", "当前密码不对", "password");
+    }
+    if (user.role === "admin") {
+      const others = (
+        db.prepare("SELECT COUNT(*) AS n FROM user WHERE role = 'admin' AND id <> ?").get(user.id) as { n: number }
+      ).n;
+      if (others === 0) throw new ApiError(400, "LAST_ADMIN", "至少保留一个管理员账号");
+    }
+    purgeUserAccount(user.id);
+    return { ok: true };
+  });
+
   // ---------- 自助：清空自己的数据 ----------
   app.post("/api/v1/me/clear", async (req) => {
     const user = requireUser(req);
@@ -5320,13 +5342,7 @@ export async function registerRoutes(app: FastifyInstance) {
     return { ok: true };
   });
 
-  app.delete("/api/v1/admin/users/:id", async (req) => {
-    const me = requireAdmin(req);
-    const id = Number((req.params as { id: string }).id);
-    if (id === me.id) throw new ApiError(400, "CANNOT_DELETE_SELF", "不能删除自己");
-    const target = db.prepare("SELECT * FROM user WHERE id = ?").get(id) as unknown as UserRow | undefined;
-    if (!target) throw new ApiError(404, "NOT_FOUND", "用户不存在");
-
+  function purgeUserAccount(id: number): void {
     db.exec("BEGIN");
     try {
       db.prepare("DELETE FROM setting WHERE user_id = ?").run(id);
@@ -5354,6 +5370,15 @@ export async function registerRoutes(app: FastifyInstance) {
       db.exec("ROLLBACK");
       throw err;
     }
+  }
+
+  app.delete("/api/v1/admin/users/:id", async (req) => {
+    const me = requireAdmin(req);
+    const id = Number((req.params as { id: string }).id);
+    if (id === me.id) throw new ApiError(400, "CANNOT_DELETE_SELF", "不能删除自己");
+    const target = db.prepare("SELECT * FROM user WHERE id = ?").get(id) as unknown as UserRow | undefined;
+    if (!target) throw new ApiError(404, "NOT_FOUND", "用户不存在");
+    purgeUserAccount(id);
     return { ok: true };
   });
 

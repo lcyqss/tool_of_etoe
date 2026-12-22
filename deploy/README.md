@@ -144,7 +144,7 @@ ssh root@<你的 VPS IP> 'cd /opt/etoe && tar -xzf etoe.tar.gz && docker compose
 
 > ⚠️ 本节描述的是早期 **debug 包**流程。当前线上发布的是 **release 签名包**（密钥在 `/root/.etoe/etoe-release.jks`，脚本在 `接手.md` 第 3.4 节），签名说明见 `apps/web/android/SIGNING.md`。
 
-需要 **JDK 21**（Capacitor 8 的插件用 Java 21 编译，JDK 17 会报 `languageVersion=21` 找不到）和 **Android SDK**（当前 `compileSdk/targetSdk 36`、`minSdk 24`，见 `apps/web/android/variables.gradle`）。
+需要 **JDK 21**（Android 工程 `compileOptions` 使用 Java 21，JDK 17 会报 `languageVersion=21` 找不到）和 **Android SDK**（当前 `compileSdk/targetSdk 36`、`minSdk 24`，见 `apps/web/android/variables.gradle`）。Android 已移除 Capacitor / WebView，无需 node_modules 或 web 构建。
 
 ```bash
 # 一次性装环境（Linux）
@@ -157,14 +157,12 @@ REPO=/opt/etoe-build bash deploy/build-android.sh
 
 **坑 1：老 CPU 上 vite 会崩。** 这台构建机是 Xeon E5-2697 v2（无 AVX2），`vite build` 直接 `Illegal instruction (core dumped)`，但 `tsc` 和 `gradle` 都正常。绕法：
 
-```bash
-# 本地构建 Web 资源并同步进 Android 工程
-pnpm --filter web build && (cd apps/web && npx cap sync android)
-# 只把 android 工程 + capacitor 模块传上去，在服务器上跑 gradle
-tar -czf android-build.tar.gz apps/web/android apps/web/dist apps/web/node_modules/@capacitor
+```powershell
+# Android 已是纯原生工程（无 Capacitor / WebView / web 资源），只需上传 android 目录在服务器上跑 gradle
+tar -czf and.tgz --exclude=build --exclude=.gradle --exclude=app/build apps/web/android
 ```
 
-注意 `capacitor.settings.gradle` 里的路径指向 pnpm 的 `.pnpm` 目录，所以要么把 `.pnpm/@capacitor+*` 一起传，要么在构建机上装一份依赖。
+注意现在不再需要 `pnpm --filter web build` 或 `npx cap sync android`；发布后同步更新 `/opt/etoe/apk/android-update.json` 供 App 内检查更新。
 
 **坑 2：内存。** 2G 内存的机器建议先加 2G swap，否则 Gradle 容易 OOM。
 

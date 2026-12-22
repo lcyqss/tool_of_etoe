@@ -178,6 +178,31 @@ before(async () => {
   assert.equal(login.status, 200, `alice 登录失败: ${login.text}`);
 } );
 
+test("自助注销账号：校验用户名与密码并清空全部数据", async () => {
+  const created = await admin.post("/admin/users", {
+    username: "deleteuser",
+    password: "password123",
+    role: "member",
+  });
+  assert.equal(created.status, 201, created.text);
+  const u = new Client();
+  const login = await u.post("/auth/login", {
+    username: "deleteuser",
+    password: "password123",
+    device: { name: "Android 注销测试", platform: "android" },
+  });
+  assert.equal(login.status, 200, login.text);
+  u.bearer = login.data.device.token;
+  assert.equal((await u.post("/projects", { name: "注销测试项目", color: "#336699" })).status, 201);
+  assert.equal((await u.post("/tasks", { title: "注销测试任务", startDate: "2026-12-22" })).status, 201);
+  assert.equal((await u.post("/auth/account/delete", { password: "wrong", confirm: "deleteuser" })).status, 400);
+  assert.equal((await u.post("/auth/account/delete", { password: "password123", confirm: "wrong" })).status, 400);
+  const ok = await u.post("/auth/account/delete", { password: "password123", confirm: "deleteuser" });
+  assert.equal(ok.status, 200, ok.text);
+  assert.equal((await new Client().post("/auth/login", { username: "deleteuser", password: "password123" })).status, 401);
+  assert.equal((await u.get("/auth/me")).status, 401);
+});
+
 after(async () => {
   try {
     proc?.kill();

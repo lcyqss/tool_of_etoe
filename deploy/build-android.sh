@@ -13,27 +13,16 @@ if [ ! -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
   exit 1
 fi
 
-if [ ! -d "$ANDROID_HOME/platforms/android-35" ]; then
-  echo "→ 安装 platform-tools / android-35 / build-tools 35.0.0"
+if [ ! -d "$ANDROID_HOME/platforms/android-36" ]; then
+  echo "→ 安装 platform-tools / android-36 / build-tools 36.0.0"
   yes | sdkmanager --licenses >/dev/null 2>&1 || true
-  sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+  sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0"
 fi
 
-cd "$REPO"
-echo "→ 安装依赖"
-corepack enable >/dev/null 2>&1 || true
-pnpm install --frozen-lockfile
-
-echo "→ 构建 Web 资源"
-pnpm --filter web build
-
-echo "→ 同步到 Android 工程"
-cd apps/web
-npx cap sync android
-
-echo "→ Gradle 打包"
-cd android
-./gradlew --no-daemon assembleDebug
+cd "$REPO/apps/web/android"
+echo "→ Gradle 打包（纯原生工程，无需 web 构建 / cap sync）"
+chmod +x gradlew
+JAVA_HOME=${JAVA_HOME:-/usr/lib/jvm/java-21} ./gradlew --no-daemon -Dorg.gradle.java.home=${JAVA_HOME:-/usr/lib/jvm/java-21} assembleDebug
 
 APK="$REPO/apps/web/android/app/build/outputs/apk/debug/app-debug.apk"
 ls -lh "$APK"
