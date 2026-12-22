@@ -903,6 +903,12 @@ public class NativeHomeActivity extends AppCompatActivity {
                 meta.append("#").append(tags.optString(i, ""));
             }
         }
+        if ("paused".equals(task.optString("status", "active"))) {
+            String pauseUntil = EtNative.str(task, "pauseUntil", "");
+            if (meta.length() > 0) meta.append(" · ");
+            meta.append("已暂停");
+            if (!pauseUntil.isEmpty()) meta.append("至 ").append(EtNative.dateShort(pauseUntil, today));
+        }
         if (skipped) {
             if (meta.length() > 0) meta.append(" · ");
             meta.append("已跳过");
@@ -5761,6 +5767,46 @@ public class NativeHomeActivity extends AppCompatActivity {
         notes.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         box.addView(notes);
 
+        final Dialog[] detailDialog = new Dialog[1];
+        boolean pausedNow = "paused".equals(task.optString("status", "active"));
+        final String[] pauseUntilDate = { pausedNow ? EtNative.str(task, "pauseUntil", "") : "" };
+        if (!pauseUntilDate[0].isEmpty() && !pauseUntilDate[0].matches("\\d{4}-\\d{2}-\\d{2}")) pauseUntilDate[0] = "";
+        box.addView(fieldLabel("暂停到指定日期（可选，晚于今天）"));
+        LinearLayout pauseRow = new LinearLayout(this);
+        pauseRow.setOrientation(LinearLayout.HORIZONTAL);
+        pauseRow.setGravity(Gravity.CENTER_VERTICAL);
+        final TextView pauseDateBtn = fieldButton(pauseUntilDate[0].isEmpty() ? "选择日期" : "暂停至 " + EtNative.dateShort(pauseUntilDate[0], today));
+        pauseDateBtn.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        pauseDateBtn.setOnClickListener(v -> pickDate(
+            "暂停结束日期",
+            pauseUntilDate[0].isEmpty() ? EtNative.addDays(today, 1) : pauseUntilDate[0],
+            picked -> {
+                pauseUntilDate[0] = picked;
+                pauseDateBtn.setText("暂停至 " + EtNative.dateShort(picked, today));
+            }
+        ));
+        pauseRow.addView(pauseDateBtn);
+        TextView pauseUntilBtn = cardAction("暂停到该日");
+        pauseUntilBtn.setOnClickListener(v -> {
+            if (pauseUntilDate[0].isEmpty()) {
+                toast("先选择暂停结束日期");
+                return;
+            }
+            if (pauseUntilDate[0].compareTo(today) <= 0) {
+                toast("暂停结束日期要晚于今天");
+                return;
+            }
+            if (detailDialog[0] != null) detailDialog[0].dismiss();
+            pauseTaskUntil(task, pauseUntilDate[0]);
+        });
+        pauseRow.addView(pauseUntilBtn);
+        box.addView(pauseRow);
+        if (pausedNow && !pauseUntilDate[0].isEmpty()) {
+            TextView pauseHint = EtNative.text(this, "当前已暂停至 " + EtNative.dateLabel(pauseUntilDate[0], today) + "，到期会自动恢复并重新生成待办；点「恢复任务」可提前恢复。", 11.5f, EtNative.ACCENT, false);
+            pauseHint.setPadding(0, EtNative.dp(this, 4), 0, 0);
+            box.addView(pauseHint);
+        }
+
         // 操作按钮
         LinearLayout actions = new LinearLayout(this);
         actions.setOrientation(LinearLayout.HORIZONTAL);
@@ -5798,6 +5844,7 @@ public class NativeHomeActivity extends AppCompatActivity {
         box.addView(foot);
 
         Dialog d = showSheet(box, 0.9f);
+        detailDialog[0] = d;
         cancel.setOnClickListener(v -> d.dismiss());
         save.setOnClickListener(v -> {
             String title = titleInput.getText().toString().trim();
@@ -6223,6 +6270,52 @@ public class NativeHomeActivity extends AppCompatActivity {
                 if (!destroyed) toast(paused ? "已恢复任务" : "已暂停任务");
             });
         }, "etoe-native-pause").start();
+    }
+
+    private void pauseTaskUntil(JSONObject task, String untilDate) {
+        long taskId = task.optLong("id", 0);
+        if (taskId < 0) {
+            toast("待同步任务联网后再暂停");
+            return;
+        }
+        try {
+            task.put("status", "paused");
+            task.put("pauseUntil", untilDate);
+        } catch (Exception ignored) {}
+        saveLocalCache();
+        render();
+        new Thread(() -> {
+            try {
+                JSONObject body = new JSONObject();
+                body.put("until", untilDate);
+                EtApi.post(getApplicationContext(), "/tasks/" + taskId + "/pause", body.toString());
+            } catch (Exception e) {
+                Log.w("EtNativeSync", "pause until failed", e);
+                if (isNetworkFailure(e)) {
+                    try {
+                        JSONObject a = EtNativeOutbox.action("task-pause");
+                        a.put("taskId", taskId);
+                        a.put("until", untilDate);
+                        EtNativeOutbox.enqueue(getApplicationContext(), a);
+                    } catch (Exception ignored) {}
+                    runOnUiThread(() -> {
+                        if (!destroyed) toast("已离线保存，联网后自动同步");
+                    });
+                } else {
+                    final String msg = EtNative.messageOf(e);
+                    runOnUiThread(() -> {
+                        if (destroyed) return;
+                        toast(msg);
+                        refreshFromServer(false);
+                    });
+                }
+                return;
+            }
+            syncAfterWriteFromBg(null);
+            runOnUiThread(() -> {
+                if (!destroyed) toast("已暂停到 " + EtNative.dateLabel(untilDate, today));
+            });
+        }, "etoe-native-pause-until").start();
     }
 
     private void skipNextOccurrence(JSONObject task) {
@@ -8624,7 +8717,7 @@ public class NativeHomeActivity extends AppCompatActivity {
 
         LinearLayout box = sheetColumn();
         box.addView(sheetHeader("编辑模板"));
-        TextView hint = EtNative.text(this, "修改模板名称与任务默认内容；循环规则沿用原模板" + (repeatLabel.isEmpty() ? "" : "（" + repeatLabel + "）") + "，可在任务中修改后用任务覆盖更新。", 12, EtNative.MUTED, false);
+        TextView hint = EtNative.text(this, "修改模板名称与任务默认内容；循环规则默认沿用原模板" + (repeatLabel.isEmpty() ? "" : "（" + repeatLabel + "）") + "，也可以改为不循环或自定义循环。", 12, EtNative.MUTED, false);
         hint.setLineSpacing(EtNative.dp(this, 2), 1f);
         hint.setPadding(0, 0, 0, EtNative.dp(this, 4));
         box.addView(hint);
@@ -8674,6 +8767,160 @@ public class NativeHomeActivity extends AppCompatActivity {
         final EditText dueTimeInput = inputField("例如 09:00", dueTime);
         dueTimeInput.setSingleLine(true);
         box.addView(dueTimeInput);
+
+        box.addView(fieldLabel("循环规则"));
+        final String[] templateRepeatMode = { "keep" };
+        final JSONObject[] templateRepeatObj = { null };
+        final TextView templateRepeatSummary = EtNative.text(this, "保存后：保持当前循环（" + (repeatLabel.isEmpty() ? "不循环" : repeatLabel) + "）", 12, EtNative.MUTED, false);
+        templateRepeatSummary.setPadding(0, EtNative.dp(this, 2), 0, EtNative.dp(this, 4));
+        box.addView(templateRepeatSummary);
+        LinearLayout templateRepeatRow = new LinearLayout(this);
+        templateRepeatRow.setOrientation(LinearLayout.HORIZONTAL);
+        TextView customRepeatBtn = cardAction("自定义循环…");
+        customRepeatBtn.setOnClickListener(v -> showRepeatRuleDialog(
+            templateRepeatObj[0] != null ? templateRepeatObj[0] : originalData.optJSONObject("rrule"),
+            today,
+            rr -> {
+                templateRepeatMode[0] = "custom";
+                templateRepeatObj[0] = rr;
+                templateRepeatSummary.setText("保存后：循环 " + repeatRuleLabel(rr));
+                templateRepeatSummary.setTextColor(EtNative.ACCENT);
+            }
+        ));
+        templateRepeatRow.addView(customRepeatBtn);
+        TextView onceRepeatBtn = cardAction("改为不循环");
+        onceRepeatBtn.setOnClickListener(v -> {
+            templateRepeatMode[0] = "once";
+            templateRepeatObj[0] = null;
+            templateRepeatSummary.setText("保存后：不循环");
+            templateRepeatSummary.setTextColor(EtNative.ACCENT);
+        });
+        templateRepeatRow.addView(onceRepeatBtn);
+        box.addView(templateRepeatRow);
+
+        box.addView(fieldLabel("提醒提前量（最多 5 档，不占每日次数）"));
+        final List<Integer> templateOffsets = new ArrayList<>();
+        JSONArray oldTemplateOffsets = originalData.optJSONArray("remindOffsets");
+        if (oldTemplateOffsets != null) {
+            for (int i = 0; i < oldTemplateOffsets.length() && templateOffsets.size() < 5; i++) {
+                int m = oldTemplateOffsets.optInt(i, -1);
+                if (m >= 0 && m <= 1440 && !templateOffsets.contains(m)) templateOffsets.add(m);
+            }
+        } else {
+            templateOffsets.add(0);
+        }
+        final List<Integer> templateOffsetPresets = new ArrayList<>(java.util.Arrays.asList(0, 5, 10, 30, 60, 120));
+        for (int m : templateOffsets) if (!templateOffsetPresets.contains(m)) templateOffsetPresets.add(m);
+        Collections.sort(templateOffsetPresets);
+        LinearLayout templateOffsetRow = new LinearLayout(this);
+        templateOffsetRow.setOrientation(LinearLayout.HORIZONTAL);
+        HorizontalScrollView templateOffsetScroll = new HorizontalScrollView(this);
+        templateOffsetScroll.setHorizontalScrollBarEnabled(false);
+        templateOffsetScroll.addView(templateOffsetRow);
+        box.addView(templateOffsetScroll);
+        final Runnable[] renderTemplateOffsets = new Runnable[1];
+        renderTemplateOffsets[0] = () -> {
+            templateOffsetRow.removeAllViews();
+            TextView none = chipButton("不提醒", templateOffsets.isEmpty());
+            none.setOnClickListener(v -> {
+                templateOffsets.clear();
+                renderTemplateOffsets[0].run();
+            });
+            templateOffsetRow.addView(none);
+            for (int i = 0; i < templateOffsetPresets.size(); i++) {
+                final int m = templateOffsetPresets.get(i);
+                TextView chip = chipButton(offsetLabel(m), templateOffsets.contains(m));
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                lp.setMargins(EtNative.dp(this, 5), 0, 0, 0);
+                chip.setLayoutParams(lp);
+                chip.setOnClickListener(v -> {
+                    if (templateOffsets.contains(m)) {
+                        templateOffsets.remove(Integer.valueOf(m));
+                    } else {
+                        if (templateOffsets.size() >= 5) {
+                            toast("最多 5 档提醒");
+                            return;
+                        }
+                        templateOffsets.add(m);
+                        Collections.sort(templateOffsets);
+                    }
+                    renderTemplateOffsets[0].run();
+                });
+                templateOffsetRow.addView(chip);
+            }
+        };
+        renderTemplateOffsets[0].run();
+        LinearLayout templateCustomOffsetRow = new LinearLayout(this);
+        templateCustomOffsetRow.setOrientation(LinearLayout.HORIZONTAL);
+        templateCustomOffsetRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams tcorlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tcorlp.setMargins(0, EtNative.dp(this, 6), 0, 0);
+        templateCustomOffsetRow.setLayoutParams(tcorlp);
+        final EditText templateCustomOffsetInput = inputField("自定义提前分钟（1–1440）", "");
+        templateCustomOffsetInput.setSingleLine(true);
+        templateCustomOffsetInput.setInputType(InputType.TYPE_CLASS_NUMBER);
+        templateCustomOffsetInput.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        templateCustomOffsetRow.addView(templateCustomOffsetInput);
+        TextView templateAddOffsetBtn = cardAction("添加");
+        templateAddOffsetBtn.setOnClickListener(v -> {
+            int m;
+            try {
+                m = Integer.parseInt(templateCustomOffsetInput.getText().toString().trim());
+            } catch (Exception e) {
+                toast("请输入 1–1440 的提前分钟数");
+                return;
+            }
+            if (m < 1 || m > 1440) {
+                toast("提前分钟数要在 1–1440 之间");
+                return;
+            }
+            if (templateOffsets.contains(m)) {
+                toast("这一档已经在提醒里了");
+                return;
+            }
+            if (templateOffsets.size() >= 5) {
+                toast("最多 5 档提醒");
+                return;
+            }
+            templateOffsets.add(m);
+            Collections.sort(templateOffsets);
+            if (!templateOffsetPresets.contains(m)) {
+                templateOffsetPresets.add(m);
+                Collections.sort(templateOffsetPresets);
+            }
+            templateCustomOffsetInput.setText("");
+            hideKeyboard();
+            renderTemplateOffsets[0].run();
+        });
+        templateCustomOffsetRow.addView(templateAddOffsetBtn);
+        box.addView(templateCustomOffsetRow);
+        final int[] templateRemindMax = { Math.max(1, Math.min(5, originalData.optInt("remindMax", 3))) };
+        LinearLayout templateMaxRow = new LinearLayout(this);
+        templateMaxRow.setOrientation(LinearLayout.HORIZONTAL);
+        templateMaxRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView templateMaxLabel = EtNative.text(this, "每天最多响", 12.5f, EtNative.MUTED, false);
+        templateMaxLabel.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        templateMaxRow.addView(templateMaxLabel);
+        TextView tMinusMax = miniAction("−");
+        TextView tMaxValue = EtNative.text(this, String.valueOf(templateRemindMax[0]), 13, EtNative.INK, true);
+        tMaxValue.setPadding(EtNative.dp(this, 12), 0, EtNative.dp(this, 12), 0);
+        TextView tPlusMax = miniAction("+");
+        tMinusMax.setOnClickListener(v -> {
+            if (templateRemindMax[0] > 1) {
+                templateRemindMax[0]--;
+                tMaxValue.setText(String.valueOf(templateRemindMax[0]));
+            }
+        });
+        tPlusMax.setOnClickListener(v -> {
+            if (templateRemindMax[0] < 5) {
+                templateRemindMax[0]++;
+                tMaxValue.setText(String.valueOf(templateRemindMax[0]));
+            }
+        });
+        templateMaxRow.addView(tMinusMax);
+        templateMaxRow.addView(tMaxValue);
+        templateMaxRow.addView(tPlusMax);
+        box.addView(templateMaxRow);
 
         box.addView(fieldLabel("标签（逗号分隔，最多 5 个）"));
         final EditText tagsInput = inputField("比如：工作, 汇报", tagsSb.toString());
@@ -8816,6 +9063,17 @@ public class NativeHomeActivity extends AppCompatActivity {
                     data.put("priority", prioritySpinner.getSelectedItemPosition());
                     data.put("estimateMinutes", estimateValue > 0 ? estimateValue : JSONObject.NULL);
                     data.put("dueTime", newDueTime.isEmpty() ? JSONObject.NULL : newDueTime);
+                    if ("once".equals(templateRepeatMode[0])) {
+                        data.put("kind", "once");
+                        data.put("rrule", JSONObject.NULL);
+                    } else if ("custom".equals(templateRepeatMode[0]) && templateRepeatObj[0] != null) {
+                        data.put("kind", "recurring");
+                        data.put("rrule", templateRepeatObj[0]);
+                    }
+                    JSONArray tplOffsetsArr = new JSONArray();
+                    for (int m : templateOffsets) tplOffsetsArr.put(m);
+                    data.put("remindOffsets", tplOffsetsArr);
+                    data.put("remindMax", templateRemindMax[0]);
                     data.put("tags", splitTags(tagsInput.getText().toString()));
                     JSONArray subOut = new JSONArray();
                     for (String s : subLines) subOut.put(s);
