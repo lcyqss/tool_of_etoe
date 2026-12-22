@@ -6,6 +6,7 @@ import android.app.AlertDialog;
 import android.app.DatePickerDialog;
 import android.app.Dialog;
 import android.app.TimePickerDialog;
+import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -24,6 +25,7 @@ import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
 import android.util.Log;
+import android.view.DragEvent;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -40,6 +42,7 @@ import android.widget.ScrollView;
 import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
+import androidx.activity.OnBackPressedCallback;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.app.AppCompatDelegate;
 import androidx.core.app.ActivityCompat;
@@ -86,15 +89,45 @@ public class NativeHomeActivity extends AppCompatActivity {
     private volatile boolean updateDownloadCancel = false;
     private String pendingInstallPath = "";
     private static final String DEFAULT_SERVER = "https://etoe.pidexe.eu.org";
-    private static final String[] TAB_LABELS = { "今日", "日程", "收集箱", "我的" };
+    private static final String[] BUILTIN_TAB_KEYS = { "today", "calendar", "inbox", "goals", "history", "trash" };
+    private static final String[] DEFAULT_MOBILE_TABS = { "today", "calendar", "inbox", "history" };
     private static final String[] CAL_COLORS = { "#7c5cd6", "#3b6fd4", "#1f8a6d", "#d97706", "#c2410c", "#0e7490" };
     private static final String[] PROJECT_COLORS = { "#3b6fd4", "#7c5cd6", "#1f8a6d", "#d97706", "#c2410c", "#0e7490", "#a16207", "#64748b" };
+
+    private static class NavTab {
+        final String key;
+        final String label;
+        final long viewId;
+
+        NavTab(String key, String label, long viewId) {
+            this.key = key;
+            this.label = label;
+            this.viewId = viewId;
+        }
+    }
+
+    private static class MonthDragPayload {
+        final String kind;
+        final long id;
+        final String fromDate;
+
+        MonthDragPayload(String kind, long id, String fromDate) {
+            this.kind = kind;
+            this.id = id;
+            this.fromDate = fromDate;
+        }
+    }
 
     private JSONObject boot = new JSONObject();
     private JSONObject blocksRoot = new JSONObject();
     private String today = "";
     private String selectedDate = "";
-    private int tab = 0;
+    private String activeTabKey = "today";
+    private final List<NavTab> navTabs = new ArrayList<>();
+    private final List<TextView> navTabViews = new ArrayList<>();
+    private String navSignature = "";
+    private View onboardingView;
+    private boolean onboardingShowing = false;
     private boolean syncing = false;
     private boolean loginBusy = false;
     private boolean destroyed = false;
@@ -116,7 +149,6 @@ public class NativeHomeActivity extends AppCompatActivity {
     private LinearLayout bottomNav;
     private LinearLayout focusBar;
     private TextView focusText;
-    private final TextView[] tabViews = new TextView[TAB_LABELS.length];
 
     private EditText loginServer;
     private EditText loginUsername;
@@ -145,16 +177,31 @@ public class NativeHomeActivity extends AppCompatActivity {
         bindViews();
         if (savedInstanceState != null) {
             // 切换深浅色会重建 Activity：保留当前页、选中日期与月历状态
-            tab = Math.max(0, Math.min(TAB_LABELS.length - 1, savedInstanceState.getInt("native_tab", 0)));
+            String savedKey = savedInstanceState.getString("native_active_tab", "today");
+            if (savedKey != null && !savedKey.isEmpty()) activeTabKey = savedKey;
             String sd = savedInstanceState.getString("native_selected_date", "");
             if (sd != null && !sd.isEmpty()) selectedDate = sd;
             scheduleMonthMode = savedInstanceState.getBoolean("native_month_mode", false);
             String mk = savedInstanceState.getString("native_month_key", "");
             if (mk != null && !mk.isEmpty()) monthKey = mk;
         }
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                if (onboardingShowing) {
+                    markOnboardingDone();
+                    dismissOnboarding();
+                    return;
+                }
+                setEnabled(false);
+                getOnBackPressedDispatcher().onBackPressed();
+                setEnabled(true);
+            }
+        });
         registerNetworkRetry();
         if (EtStore.token(this).isEmpty()) {
-            showLogin();
+            if (onboardingDone()) showLogin();
+            else showOnboarding(false);
         } else {
             showShell();
             loadCache();
@@ -166,7 +213,7 @@ public class NativeHomeActivity extends AppCompatActivity {
     @Override
     protected void onSaveInstanceState(Bundle outState) {
         super.onSaveInstanceState(outState);
-        outState.putInt("native_tab", tab);
+        outState.putString("native_active_tab", activeTabKey);
         outState.putString("native_selected_date", selectedDate);
         outState.putBoolean("native_month_mode", scheduleMonthMode);
         outState.putString("native_month_key", monthKey);
@@ -242,29 +289,9 @@ public class NativeHomeActivity extends AppCompatActivity {
             }
         });
         findViewById(R.id.native_search_btn).setOnClickListener(v -> showGlobalSearch());
-        findViewById(R.id.native_add_btn).setOnClickListener(v -> showQuickAdd(tab == 1 && !selectedDate.isEmpty() ? selectedDate : today));
+        findViewById(R.id.native_add_btn).setOnClickListener(v -> showQuickAdd("calendar".equalsIgnoreCase(currentNavTab().key) && !selectedDate.isEmpty() ? selectedDate : today));
         loginBtn.setOnClickListener(v -> attemptLogin());
         findViewById(R.id.native_focus_stop).setOnClickListener(v -> stopFocus(true, "已结束专注"));
-
-        bottomNav.removeAllViews();
-        for (int i = 0; i < TAB_LABELS.length; i++) {
-            final int idx = i;
-            TextView tv = EtNative.text(this, TAB_LABELS[i], 13, EtNative.MUTED, false);
-            tv.setGravity(Gravity.CENTER);
-            tv.setClickable(true);
-            tv.setFocusable(true);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, EtNative.dp(this, 40), 1f);
-            lp.setMargins(EtNative.dp(this, 4), EtNative.dp(this, 10), EtNative.dp(this, 4), EtNative.dp(this, 10));
-            tv.setLayoutParams(lp);
-            tv.setOnClickListener(v -> {
-                if (tab == idx) return;
-                tab = idx;
-                if (tab == 1 && selectedDate.isEmpty()) selectedDate = today;
-                render();
-            });
-            tabViews[i] = tv;
-            bottomNav.addView(tv);
-        }
     }
 
     private void showLogin() {
@@ -284,6 +311,127 @@ public class NativeHomeActivity extends AppCompatActivity {
         loginTotpBox.setVisibility(View.GONE);
         loginBtn.setText("登录");
         loginBusy = false;
+    }
+
+    private boolean onboardingDone() {
+        return EtStore.prefs(this).getBoolean("onboarding_done", false);
+    }
+
+    private void markOnboardingDone() {
+        EtStore.prefs(this).edit().putBoolean("onboarding_done", true).apply();
+    }
+
+    private void dismissOnboarding() {
+        if (onboardingView != null) {
+            ViewGroup parent = (ViewGroup) onboardingView.getParent();
+            if (parent != null) parent.removeView(onboardingView);
+        }
+        onboardingView = null;
+        onboardingShowing = false;
+        if (EtStore.token(this).isEmpty()) {
+            showLogin();
+        } else {
+            shellView.setVisibility(View.VISIBLE);
+            render();
+        }
+    }
+
+    /** 首次启动引导页：介绍自托管、今日重点、日程与离线能力；也可从「关于」重新查看 */
+    private void showOnboarding(boolean fromSettings) {
+        if (onboardingShowing) return;
+        onboardingShowing = true;
+        boolean loggedIn = !EtStore.token(this).isEmpty();
+        if (!loggedIn) loginView.setVisibility(View.INVISIBLE);
+        else shellView.setVisibility(View.INVISIBLE);
+        ScrollView sv = new ScrollView(this);
+        sv.setFillViewport(true);
+        sv.setBackgroundColor(EtNative.BG);
+        sv.setClickable(true);
+        sv.setFocusable(true);
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(EtNative.dp(this, 24), EtNative.dp(this, 24), EtNative.dp(this, 24), EtNative.dp(this, 28));
+        col.setLayoutParams(new ScrollView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout topRow = new LinearLayout(this);
+        topRow.setOrientation(LinearLayout.HORIZONTAL);
+        topRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView brand = EtNative.text(this, "eToe", 18, EtNative.ACCENT, true);
+        brand.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        topRow.addView(brand);
+        TextView skip = chipButton("跳过", false);
+        skip.setPadding(EtNative.dp(this, 16), EtNative.dp(this, 7), EtNative.dp(this, 16), EtNative.dp(this, 7));
+        skip.setOnClickListener(v -> {
+            markOnboardingDone();
+            dismissOnboarding();
+        });
+        topRow.addView(skip);
+        col.addView(topRow);
+
+        TextView heroTitle = EtNative.text(this, "把今天过明白", 30, EtNative.INK, true);
+        heroTitle.setPadding(0, EtNative.dp(this, 30), 0, 0);
+        col.addView(heroTitle);
+        TextView heroSub = EtNative.text(this, "自托管个人执行与时间管理", 14.5f, EtNative.MUTED, false);
+        heroSub.setPadding(0, EtNative.dp(this, 10), 0, EtNative.dp(this, 22));
+        col.addView(heroSub);
+
+        String[][] features = {
+            { "🔒", "只属于你的服务器", "任务、日程、复盘与账号数据都保存在你自己的 eToe 服务器，不经过第三方云端。" },
+            { "✓", "先做今天最重要的事", "今日任务、每日规划与日终收尾，帮你从待办里挑出重点并专注完成。" },
+            { "▦", "日程、时间块与提醒", "把任务排进日程时间块，到点提醒；也支持外部日历订阅只读展示。" },
+            { "⇅", "离线也能记一条", "断网时照常完成任务、快速记一条，联网后自动补交同步。" }
+        };
+        for (String[] f : features) {
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.HORIZONTAL);
+            card.setBackgroundResource(R.drawable.native_card);
+            card.setPadding(EtNative.dp(this, 14), EtNative.dp(this, 13), EtNative.dp(this, 14), EtNative.dp(this, 13));
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            clp.setMargins(0, 0, 0, EtNative.dp(this, 10));
+            card.setLayoutParams(clp);
+            TextView icon = EtNative.text(this, f[0], 18, EtNative.ACCENT, true);
+            icon.setGravity(Gravity.CENTER);
+            icon.setBackground(EtNative.rounded(EtNative.ACCENT_WEAK, Color.TRANSPARENT, EtNative.dp(this, 12)));
+            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(EtNative.dp(this, 40), EtNative.dp(this, 40));
+            icon.setLayoutParams(ilp);
+            card.addView(icon);
+            LinearLayout texts = new LinearLayout(this);
+            texts.setOrientation(LinearLayout.VERTICAL);
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            tlp.setMargins(EtNative.dp(this, 12), 0, 0, 0);
+            texts.setLayoutParams(tlp);
+            texts.addView(EtNative.text(this, f[1], 14.5f, EtNative.INK, true));
+            TextView desc = EtNative.text(this, f[2], 12, EtNative.MUTED, false);
+            desc.setLineSpacing(EtNative.dp(this, 2), 1f);
+            desc.setPadding(0, EtNative.dp(this, 4), 0, 0);
+            texts.addView(desc);
+            card.addView(texts);
+            col.addView(card);
+        }
+
+        TextView privacy = EtNative.text(this, "数据保存在你连接的服务器；可随时在设置中导出备份、查看隐私政策或自助注销账号。", 11.5f, EtNative.MUTED, false);
+        privacy.setLineSpacing(EtNative.dp(this, 2), 1f);
+        privacy.setPadding(0, EtNative.dp(this, 6), 0, EtNative.dp(this, 18));
+        col.addView(privacy);
+
+        TextView start = pillButton(loggedIn ? "继续使用" : "开始使用", true);
+        start.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, EtNative.dp(this, 48)));
+        start.setOnClickListener(v -> {
+            markOnboardingDone();
+            dismissOnboarding();
+        });
+        col.addView(start);
+        if (!fromSettings) {
+            TextView foot = EtNative.text(this, "登录页默认使用内置服务器，也可切换到其他自托管地址", 11, EtNative.MUTED, false);
+            foot.setGravity(Gravity.CENTER);
+            foot.setPadding(0, EtNative.dp(this, 12), 0, 0);
+            col.addView(foot);
+        }
+
+        sv.addView(col);
+        onboardingView = sv;
+        FrameLayout root = findViewById(R.id.native_root);
+        root.addView(sv, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
     }
 
     private void showShell() {
@@ -645,9 +793,137 @@ public class NativeHomeActivity extends AppCompatActivity {
 
     // ---------------- 头部与导航 ----------------
 
+    private static String builtinTabLabel(String key) {
+        if ("today".equals(key)) return "今日";
+        if ("calendar".equals(key)) return "日程";
+        if ("inbox".equals(key)) return "收集箱";
+        if ("goals".equals(key)) return "目标";
+        if ("history".equals(key)) return "回顾";
+        if ("trash".equals(key)) return "回收站";
+        return "";
+    }
+
+    private static boolean isBuiltinTabKey(String key) {
+        for (String k : BUILTIN_TAB_KEYS) if (k.equals(key)) return true;
+        return false;
+    }
+
+    private static long savedViewIdFromKey(String key) {
+        if (key == null || !key.startsWith("view:")) return 0;
+        try {
+            long id = Long.parseLong(key.substring(5));
+            return id > 0 ? id : 0;
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    private JSONObject findSavedViewById(long id) {
+        if (id <= 0) return null;
+        JSONArray arr = EtNative.arr(boot, "savedViews");
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject v = arr.optJSONObject(i);
+            if (v != null && v.optLong("id", 0) == id) return v;
+        }
+        return null;
+    }
+
+    /** 与服务器 settings.mobileTabs 同步（1–4 个内置页或保存的视图）；「我的」在安卓端固定追加。 */
+    private List<String> configuredMobileTabKeys() {
+        List<String> keys = new ArrayList<>();
+        JSONObject settings = boot.optJSONObject("settings");
+        JSONArray arr = settings == null ? null : settings.optJSONArray("mobileTabs");
+        if (arr != null) {
+            for (int i = 0; i < arr.length() && keys.size() < 4; i++) {
+                String key = arr.optString(i, "").trim();
+                if (key.isEmpty() || keys.contains(key)) continue;
+                if (isBuiltinTabKey(key)) keys.add(key);
+                else if (savedViewIdFromKey(key) > 0 && findSavedViewById(savedViewIdFromKey(key)) != null) keys.add(key);
+            }
+        }
+        if (keys.isEmpty()) {
+            for (String k : DEFAULT_MOBILE_TABS) keys.add(k);
+        }
+        return keys;
+    }
+
+    private NavTab currentNavTab() {
+        for (NavTab t : navTabs) if (t.key.equals(activeTabKey)) return t;
+        if (!navTabs.isEmpty()) {
+            activeTabKey = navTabs.get(0).key;
+            return navTabs.get(0);
+        }
+        return new NavTab("today", "今日", 0);
+    }
+
+    private void rebuildNavTabs() {
+        List<NavTab> next = new ArrayList<>();
+        StringBuilder sig = new StringBuilder();
+        JSONObject settings = boot.optJSONObject("settings");
+        JSONArray arr = settings == null ? null : settings.optJSONArray("mobileTabs");
+        sig.append(arr == null ? "" : arr.toString()).append("|");
+        for (String key : configuredMobileTabKeys()) {
+            if (isBuiltinTabKey(key)) {
+                String label = builtinTabLabel(key);
+                next.add(new NavTab(key, label, 0));
+                sig.append(key).append(':').append(label).append('|');
+            } else {
+                long id = savedViewIdFromKey(key);
+                JSONObject view = findSavedViewById(id);
+                if (view == null) continue;
+                String icon = EtNative.str(view, "icon", "");
+                String name = EtNative.str(view, "name", "视图");
+                String label = icon.isEmpty() ? name : icon + " " + name;
+                next.add(new NavTab(key, label, id));
+                sig.append(key).append(':').append(label).append('|');
+            }
+        }
+        // 安卓端始终保留「我的」作为账号、设置与更多入口（对应网页端的「更多」）
+        next.add(new NavTab("mine", "我的", 0));
+        sig.append("mine:我的");
+        if (sig.toString().equals(navSignature) && next.size() == navTabs.size() && navTabViews.size() == next.size()) return;
+        navSignature = sig.toString();
+        navTabs.clear();
+        navTabs.addAll(next);
+        if (findNavTabKey(activeTabKey) == null) activeTabKey = navTabs.isEmpty() ? "today" : navTabs.get(0).key;
+        renderBottomNavViews();
+    }
+
+    private NavTab findNavTabKey(String key) {
+        for (NavTab t : navTabs) if (t.key.equals(key)) return t;
+        return null;
+    }
+
+    private void renderBottomNavViews() {
+        if (bottomNav == null) return;
+        bottomNav.removeAllViews();
+        navTabViews.clear();
+        for (NavTab nt : navTabs) {
+            TextView tv = EtNative.text(this, nt.label, navTabs.size() >= 5 ? 12.5f : 13f, EtNative.MUTED, false);
+            tv.setGravity(Gravity.CENTER);
+            tv.setSingleLine(true);
+            tv.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            tv.setClickable(true);
+            tv.setFocusable(true);
+            tv.setPadding(EtNative.dp(this, 2), 0, EtNative.dp(this, 2), 0);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, EtNative.dp(this, 40), 1f);
+            lp.setMargins(EtNative.dp(this, 2), EtNative.dp(this, 10), EtNative.dp(this, 2), EtNative.dp(this, 10));
+            tv.setLayoutParams(lp);
+            tv.setOnClickListener(v -> {
+                if (nt.key.equals(activeTabKey)) return;
+                activeTabKey = nt.key;
+                if ("calendar".equals(nt.key) && selectedDate.isEmpty()) selectedDate = today;
+                render();
+            });
+            navTabViews.add(tv);
+            bottomNav.addView(tv);
+        }
+    }
+
     private void updateHeader() {
         if (titleView == null) return;
-        titleView.setText(TAB_LABELS[Math.max(0, Math.min(TAB_LABELS.length - 1, tab))]);
+        NavTab cur = currentNavTab();
+        titleView.setText(cur.label);
         String sync;
         if (syncing) sync = "同步中…";
         else if (!EtStore.lastError(this).isEmpty()) sync = "离线 · 显示缓存";
@@ -656,12 +932,24 @@ public class NativeHomeActivity extends AppCompatActivity {
         } else sync = "尚未同步";
         int pending = EtNativeOutbox.count(this) + EtPendingActions.count(this);
         if (pending > 0) sync += " · " + pending + " 项待同步";
-        String left = tab == 0 ? EtNative.dateLabel(today, "") : tab == 1 ? "计划与安排" : tab == 2 ? "随手记下的想法" : "账号、数据与设置";
+        String left;
+        if ("today".equals(cur.key)) left = EtNative.dateLabel(today, "");
+        else if ("calendar".equals(cur.key)) left = "计划与安排";
+        else if ("inbox".equals(cur.key)) left = "随手记下的想法";
+        else if ("goals".equals(cur.key)) left = "数值目标与进度";
+        else if ("history".equals(cur.key)) left = "最近完成与跳过记录";
+        else if ("trash".equals(cur.key)) left = "已删除内容可恢复或彻底删除";
+        else if ("mine".equals(cur.key)) left = "账号、数据与设置";
+        else {
+            JSONObject sv = findSavedViewById(savedViewIdFromKey(cur.key));
+            JSONObject f = sv == null ? null : sv.optJSONObject("filters");
+            left = "保存的视图 · " + savedViewSummary(f == null ? new JSONObject() : f);
+        }
         subtitleView.setText(left + " · " + sync);
-        for (int i = 0; i < tabViews.length; i++) {
-            TextView tv = tabViews[i];
+        for (int i = 0; i < navTabViews.size() && i < navTabs.size(); i++) {
+            TextView tv = navTabViews.get(i);
             if (tv == null) continue;
-            boolean on = i == tab;
+            boolean on = navTabs.get(i).key.equals(activeTabKey);
             tv.setTextColor(on ? EtNative.ACCENT : EtNative.MUTED);
             tv.setTypeface(on ? android.graphics.Typeface.DEFAULT_BOLD : android.graphics.Typeface.DEFAULT);
             tv.setBackgroundResource(on ? R.drawable.native_nav_item_on : 0);
@@ -670,12 +958,22 @@ public class NativeHomeActivity extends AppCompatActivity {
 
     private void render() {
         if (shellView.getVisibility() != View.VISIBLE) return;
+        rebuildNavTabs();
         updateHeader();
         contentView.removeAllViews();
-        if (tab == 0) renderToday();
-        else if (tab == 1) renderSchedule();
-        else if (tab == 2) renderInbox();
-        else renderMine();
+        NavTab cur = currentNavTab();
+        if ("today".equals(cur.key)) renderToday();
+        else if ("calendar".equals(cur.key)) renderSchedule();
+        else if ("inbox".equals(cur.key)) renderInbox();
+        else if ("goals".equals(cur.key)) renderGoalsPage();
+        else if ("history".equals(cur.key)) renderHistoryPage();
+        else if ("trash".equals(cur.key)) renderTrashPage();
+        else if ("mine".equals(cur.key)) renderMine();
+        else {
+            JSONObject view = findSavedViewById(savedViewIdFromKey(cur.key));
+            if (view != null) renderSavedViewPage(view);
+            else renderToday();
+        }
         updateFocusBar();
     }
 
@@ -853,6 +1151,10 @@ public class NativeHomeActivity extends AppCompatActivity {
     // ---------------- 任务行与实例操作 ----------------
 
     private void addTaskRow(LinearLayout parent, JSONObject inst) {
+        addTaskRow(parent, inst, null);
+    }
+
+    private void addTaskRow(LinearLayout parent, JSONObject inst, String dragFromDate) {
         long taskId = inst.optLong("taskId", 0);
         JSONObject foundTask = findTask(taskId);
         final JSONObject task = foundTask == null ? new JSONObject() : foundTask;
@@ -872,6 +1174,12 @@ public class NativeHomeActivity extends AppCompatActivity {
         row.setLayoutParams(rlp);
         row.setClickable(true);
         row.setOnClickListener(v -> showTaskDetail(task));
+        if (dragFromDate != null && instId > 0 && "pending".equals(status)) {
+            row.setOnLongClickListener(v -> {
+                startMonthDrag(v, "task", instId, dragFromDate);
+                return true;
+            });
+        }
 
         TextView check = EtNative.text(this, done ? "✓" : skipped ? "–" : "", 15, done ? Color.WHITE : EtNative.MUTED, true);
         check.setGravity(Gravity.CENTER);
@@ -961,6 +1269,12 @@ public class NativeHomeActivity extends AppCompatActivity {
         main.addView(metaView);
         row.addView(main);
 
+        if (dragFromDate != null && instId > 0 && "pending".equals(status)) {
+            TextView handle = EtNative.text(this, "⠿", 16, EtNative.MUTED, false);
+            handle.setGravity(Gravity.CENTER);
+            handle.setLayoutParams(new LinearLayout.LayoutParams(EtNative.dp(this, 24), EtNative.dp(this, 34)));
+            row.addView(handle);
+        }
         TextView more = EtNative.text(this, "⋯", 20, EtNative.MUTED, false);
         more.setGravity(Gravity.CENTER);
         more.setLayoutParams(new LinearLayout.LayoutParams(EtNative.dp(this, 34), EtNative.dp(this, 34)));
@@ -1646,11 +1960,16 @@ public class NativeHomeActivity extends AppCompatActivity {
                 if (bc != null && bc > 0) dots.addView(calendarDot(Color.parseColor("#3B6FD4")));
                 if (ec != null && ec > 0) dots.addView(calendarDot(extColors.containsKey(date) ? extColors.get(date) : Color.parseColor("#7C5CD6")));
                 cell.addView(dots);
+                cell.setOnDragListener((v, event) -> handleMonthCellDrag(v, event, date));
                 row.addView(cell);
             }
             grid.addView(row);
         }
         col.addView(grid);
+        TextView dragHint = EtNative.text(this, "长按下方任务或时间块，拖到上面的日期格即可改期 / 跨日移动时间块（点击仍打开详情）。", 11, EtNative.MUTED, false);
+        dragHint.setLineSpacing(EtNative.dp(this, 1), 1f);
+        dragHint.setPadding(0, EtNative.dp(this, 4), 0, EtNative.dp(this, 2));
+        col.addView(dragHint);
         if (monthLoading) {
             TextView loading = EtNative.text(this, "正在加载月历…", 11, EtNative.MUTED, false);
             loading.setGravity(Gravity.CENTER);
@@ -1711,6 +2030,17 @@ public class NativeHomeActivity extends AppCompatActivity {
                 row.setLayoutParams(rlp);
                 row.setClickable(true);
                 row.setOnClickListener(v -> showBlockDialog(blockRef, null));
+                final long blockId = b.optLong("id", 0);
+                if (blockId > 0) {
+                    row.setOnLongClickListener(v -> {
+                        startMonthDrag(v, "block", blockId, selectedDate);
+                        return true;
+                    });
+                    TextView handle = EtNative.text(this, "⠿", 16, EtNative.MUTED, false);
+                    handle.setGravity(Gravity.CENTER);
+                    handle.setPadding(EtNative.dp(this, 8), 0, EtNative.dp(this, 4), 0);
+                    row.addView(handle);
+                }
                 TextView time = EtNative.text(this, EtNative.str(b, "startTime", "") + "–" + EtNative.str(b, "endTime", ""), 12, EtNative.ACCENT, true);
                 time.setLayoutParams(new LinearLayout.LayoutParams(EtNative.dp(this, 92), ViewGroup.LayoutParams.WRAP_CONTENT));
                 row.addView(time);
@@ -1744,7 +2074,7 @@ public class NativeHomeActivity extends AppCompatActivity {
         if (dayInsts.isEmpty()) {
             addEmptyCard(col, monthLoading && monthData.length() == 0 ? "正在加载月历数据…" : "这一天没有安排任务。");
         } else {
-            for (JSONObject it : dayInsts) addTaskRow(col, it);
+            for (JSONObject it : dayInsts) addTaskRow(col, it, selectedDate);
         }
 
         // 外部日历事件
@@ -1804,6 +2134,179 @@ public class NativeHomeActivity extends AppCompatActivity {
             }
         }
 
+    }
+
+    private void startMonthDrag(View source, String kind, long id, String fromDate) {
+        if (source == null || id <= 0 || fromDate == null || fromDate.isEmpty()) return;
+        try {
+            ClipData data = ClipData.newPlainText("etoe-month-drag", kind + ":" + id + ":" + fromDate);
+            MonthDragPayload payload = new MonthDragPayload(kind, id, fromDate);
+            source.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+            source.startDragAndDrop(data, new View.DragShadowBuilder(source), payload, 0);
+        } catch (Exception e) {
+            Log.w("EtNativeSync", "start month drag failed", e);
+        }
+    }
+
+    private boolean handleMonthCellDrag(View cell, DragEvent event, String targetDate) {
+        Object local = event.getLocalState();
+        if (!(local instanceof MonthDragPayload)) return false;
+        MonthDragPayload payload = (MonthDragPayload) local;
+        switch (event.getAction()) {
+            case DragEvent.ACTION_DRAG_STARTED:
+                return true;
+            case DragEvent.ACTION_DRAG_ENTERED:
+                cell.setAlpha(0.55f);
+                return true;
+            case DragEvent.ACTION_DRAG_EXITED:
+                cell.setAlpha(1f);
+                return true;
+            case DragEvent.ACTION_DRAG_ENDED:
+                cell.setAlpha(1f);
+                return true;
+            case DragEvent.ACTION_DROP:
+                cell.setAlpha(1f);
+                if (targetDate != null && !targetDate.equals(payload.fromDate)) {
+                    moveMonthItemToDate(payload, targetDate);
+                }
+                return true;
+            default:
+                return true;
+        }
+    }
+
+    private void moveMonthItemToDate(final MonthDragPayload payload, final String targetDate) {
+        if ("block".equals(payload.kind)) {
+            boolean changed = false;
+            JSONArray mb = monthData.optJSONArray("blocks");
+            if (mb != null) {
+                for (int i = 0; i < mb.length(); i++) {
+                    JSONObject b = mb.optJSONObject(i);
+                    if (b != null && b.optLong("id", 0) == payload.id) {
+                        try { b.put("date", targetDate); changed = true; } catch (Exception ignored) {}
+                    }
+                }
+            }
+            JSONArray rb = blocksRoot.optJSONArray("blocks");
+            if (rb != null) {
+                for (int i = 0; i < rb.length(); i++) {
+                    JSONObject b = rb.optJSONObject(i);
+                    if (b != null && b.optLong("id", 0) == payload.id) {
+                        try { b.put("date", targetDate); } catch (Exception ignored) {}
+                    }
+                }
+            }
+            if (!changed) {
+                toast("时间块已更新，请刷新月历后重试");
+                return;
+            }
+            selectedDate = targetDate;
+            saveLocalCache();
+            saveBlocks();
+            try { if (!monthKey.isEmpty() && monthData.length() > 0) EtStore.saveMonth(getApplicationContext(), monthKey, monthData.toString()); } catch (Exception ignored) {}
+            render();
+            toast("已移动时间块到 " + EtNative.dateShort(targetDate, today));
+            new Thread(() -> {
+                try {
+                    JSONObject body = new JSONObject();
+                    body.put("date", targetDate);
+                    EtApi.patch(getApplicationContext(), "/blocks/" + payload.id, body.toString());
+                    runOnUiThread(() -> {
+                        if (destroyed) return;
+                        refreshAfterRemote();
+                    });
+                } catch (Exception e) {
+                    Log.w("EtNativeSync", "move block failed", e);
+                    if (isNetworkFailure(e)) {
+                        try {
+                            JSONObject a = EtNativeOutbox.action("block-patch");
+                            a.put("blockId", payload.id);
+                            JSONObject body = new JSONObject();
+                            body.put("date", targetDate);
+                            a.put("body", body);
+                            EtNativeOutbox.enqueue(getApplicationContext(), a);
+                            runOnUiThread(() -> {
+                                if (destroyed) return;
+                                toast("已离线保存移动，联网后自动同步");
+                                updateHeader();
+                            });
+                        } catch (Exception ignored) {}
+                    } else {
+                        final String msg = EtNative.messageOf(e);
+                        runOnUiThread(() -> {
+                            if (destroyed) return;
+                            toast("移动失败：" + msg);
+                            refreshAfterRemote();
+                            loadMonth(monthKey, true);
+                        });
+                    }
+                }
+            }, "etoe-native-month-block-move").start();
+        } else if ("task".equals(payload.kind)) {
+            boolean changed = false;
+            JSONArray mi = monthData.optJSONArray("items");
+            if (mi != null) {
+                for (int i = 0; i < mi.length(); i++) {
+                    JSONObject it = mi.optJSONObject(i);
+                    if (it != null && it.optLong("id", 0) == payload.id) {
+                        try { it.put("dueDate", targetDate); changed = true; } catch (Exception ignored) {}
+                    }
+                }
+            }
+            JSONObject instRoot = boot.optJSONObject("instances");
+            JSONArray bi = instRoot == null ? null : instRoot.optJSONArray("items");
+            if (bi != null) {
+                for (int i = 0; i < bi.length(); i++) {
+                    JSONObject it = bi.optJSONObject(i);
+                    if (it != null && it.optLong("id", 0) == payload.id) {
+                        try { it.put("dueDate", targetDate); } catch (Exception ignored) {}
+                    }
+                }
+            }
+            if (!changed) {
+                toast("任务记录已更新，请刷新月历后重试");
+                return;
+            }
+            selectedDate = targetDate;
+            saveLocalCache();
+            try { if (!monthKey.isEmpty() && monthData.length() > 0) EtStore.saveMonth(getApplicationContext(), monthKey, monthData.toString()); } catch (Exception ignored) {}
+            render();
+            toast("已改期到 " + EtNative.dateShort(targetDate, today));
+            new Thread(() -> {
+                try {
+                    JSONObject body = new JSONObject();
+                    body.put("dueDate", targetDate);
+                    EtApi.patch(getApplicationContext(), "/instances/" + payload.id, body.toString());
+                    runOnUiThread(() -> {
+                        if (destroyed) return;
+                        refreshAfterRemote();
+                    });
+                } catch (Exception e) {
+                    Log.w("EtNativeSync", "move instance failed", e);
+                    if (isNetworkFailure(e)) {
+                        try {
+                            JSONObject a = EtNativeOutbox.action("instance-postpone");
+                            a.put("instanceId", payload.id);
+                            a.put("dueDate", targetDate);
+                            EtNativeOutbox.enqueue(getApplicationContext(), a);
+                            runOnUiThread(() -> {
+                                if (destroyed) return;
+                                toast("已离线改期，联网后自动同步");
+                                updateHeader();
+                            });
+                        } catch (Exception ignored) {}
+                    } else {
+                        final String msg = EtNative.messageOf(e);
+                        runOnUiThread(() -> {
+                            if (destroyed) return;
+                            toast("改期失败：" + msg);
+                            refreshAfterRemote();
+                            loadMonth(monthKey, true);
+                        });
+                    }
+                }
+            }, "etoe-native-month-task-move").start();
+        }
     }
 
     private TextView calendarDot(int color) {
@@ -2514,6 +3017,159 @@ public class NativeHomeActivity extends AppCompatActivity {
     }
 
     // ---------------- 收集箱 ----------------
+
+    // ---------------- 底部标签页：目标 / 回顾 / 回收站 / 保存的视图 ----------------
+
+    private void renderGoalsPage() {
+        ScrollView sv = newScroll();
+        LinearLayout col = newColumn();
+        TextView desc = EtNative.text(this, "数值型目标手动记录进度；完成后可重新开始，删除会进入回收站。", 12, EtNative.MUTED, false);
+        desc.setLineSpacing(EtNative.dp(this, 2), 1f);
+        desc.setPadding(0, EtNative.dp(this, 2), 0, EtNative.dp(this, 8));
+        col.addView(desc);
+        TextView addBtn = pillButton("＋ 新建目标", true);
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        alp.setMargins(0, 0, 0, EtNative.dp(this, 8));
+        addBtn.setLayoutParams(alp);
+        col.addView(addBtn);
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        col.addView(body);
+        addBtn.setOnClickListener(v -> showGoalEditor(null, () -> loadGoalsList(body)));
+        loadGoalsList(body);
+        sv.addView(col);
+        contentView.addView(sv);
+    }
+
+    private void renderHistoryPage() {
+        ScrollView sv = newScroll();
+        LinearLayout col = newColumn();
+        final int[] days = { 7 };
+        LinearLayout topRow = new LinearLayout(this);
+        topRow.setOrientation(LinearLayout.HORIZONTAL);
+        topRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams trlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        trlp.setMargins(0, EtNative.dp(this, 2), 0, EtNative.dp(this, 6));
+        topRow.setLayoutParams(trlp);
+        final TextView[] chips = new TextView[2];
+        final int[] presets = { 7, 30 };
+        for (int i = 0; i < presets.length; i++) {
+            final int d = presets[i];
+            TextView chip = chipButton("最近 " + d + " 天", days[0] == d);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            if (i > 0) lp.setMargins(EtNative.dp(this, 7), 0, 0, 0);
+            chip.setLayoutParams(lp);
+            chips[i] = chip;
+            topRow.addView(chip);
+        }
+        col.addView(topRow);
+        final TextView summary = EtNative.text(this, "加载中…", 12, EtNative.MUTED, false);
+        summary.setPadding(0, 0, 0, EtNative.dp(this, 4));
+        col.addView(summary);
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        col.addView(body);
+        for (int i = 0; i < presets.length; i++) {
+            final int idx = i;
+            chips[i].setOnClickListener(v -> {
+                days[0] = presets[idx];
+                for (int k = 0; k < presets.length; k++) {
+                    boolean on = k == idx;
+                    TextView c = chips[k];
+                    c.setTextColor(on ? EtNative.ACCENT : EtNative.INK);
+                    c.setTypeface(on ? android.graphics.Typeface.DEFAULT_BOLD : android.graphics.Typeface.DEFAULT);
+                    c.setBackgroundResource(on ? R.drawable.native_chip_on : R.drawable.native_chip);
+                }
+                loadHistoryList(days[0], body, summary);
+            });
+        }
+        loadHistoryList(7, body, summary);
+        sv.addView(col);
+        contentView.addView(sv);
+    }
+
+    private void renderTrashPage() {
+        ScrollView sv = newScroll();
+        LinearLayout col = newColumn();
+        TextView desc = EtNative.text(this, "删除的任务、项目、目标、时间块与速记会先放在这里，可恢复或彻底删除。", 12, EtNative.MUTED, false);
+        desc.setLineSpacing(EtNative.dp(this, 2), 1f);
+        desc.setPadding(0, EtNative.dp(this, 2), 0, EtNative.dp(this, 8));
+        col.addView(desc);
+        final int[] currentTotal = { 0 };
+        final Dialog[] holder = new Dialog[1];
+        final TextView clearBtn = pillButton("清空回收站", false);
+        clearBtn.setTextColor(EtNative.DANGER);
+        LinearLayout topRow = new LinearLayout(this);
+        topRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams trlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        trlp.setMargins(0, 0, 0, EtNative.dp(this, 8));
+        topRow.setLayoutParams(trlp);
+        topRow.addView(clearBtn);
+        TextView refreshBtn = pillButton("刷新", true);
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        rlp.setMargins(EtNative.dp(this, 8), 0, 0, 0);
+        refreshBtn.setLayoutParams(rlp);
+        topRow.addView(refreshBtn);
+        col.addView(topRow);
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        col.addView(body);
+        clearBtn.setOnClickListener(v -> {
+            if (currentTotal[0] <= 0) return;
+            showTypedConfirmSheet(
+                "清空回收站",
+                "此操作会彻底删除回收站里的所有任务、项目、目标、时间块与速记，且无法恢复。",
+                "清空回收站",
+                "彻底清空",
+                () -> emptyTrash(holder, currentTotal, false)
+            );
+        });
+        refreshBtn.setOnClickListener(v -> loadTrashList(body, clearBtn, currentTotal));
+        loadTrashList(body, clearBtn, currentTotal);
+        sv.addView(col);
+        contentView.addView(sv);
+    }
+
+    private void renderSavedViewPage(JSONObject view) {
+        ScrollView sv = newScroll();
+        LinearLayout col = newColumn();
+        JSONObject filters = view.optJSONObject("filters");
+        if (filters == null) filters = new JSONObject();
+        final JSONObject viewRef = view;
+        List<JSONObject> matched = filterTasksForSavedView(filters, EtNative.arr(boot, "tasks"));
+
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        TextView title = EtNative.text(this, savedViewTitle(view), 18, EtNative.INK, true);
+        title.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        title.setMaxLines(1);
+        title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        head.addView(title);
+        TextView edit = cardAction("编辑");
+        edit.setOnClickListener(v -> showSavedViewEditor(viewRef, () -> {
+            saveLocalCache();
+            render();
+        }));
+        head.addView(edit);
+        TextView manage = cardAction("管理");
+        manage.setOnClickListener(v -> showSavedViews());
+        head.addView(manage);
+        col.addView(head);
+
+        TextView summary = EtNative.text(this, savedViewSummary(filters) + " · " + matched.size() + " 个任务", 11.5f, EtNative.MUTED, false);
+        summary.setLineSpacing(EtNative.dp(this, 2), 1f);
+        summary.setPadding(0, EtNative.dp(this, 6), 0, EtNative.dp(this, 10));
+        col.addView(summary);
+        if (matched.isEmpty()) {
+            addEmptyCard(col, "没有匹配当前筛选条件的任务。点击上方「编辑」调整筛选，或到任务页新建任务。");
+        } else {
+            for (JSONObject t : matched) addViewTaskCard(col, t);
+        }
+        sv.addView(col);
+        contentView.addView(sv);
+    }
 
     private void renderInbox() {
         ScrollView sv = newScroll();
@@ -5083,7 +5739,10 @@ public class NativeHomeActivity extends AppCompatActivity {
         today = EtNative.todayKey(this);
         selectedDate = "";
         inboxDraft = "";
-        tab = 0;
+        activeTabKey = "today";
+        navSignature = "";
+        navTabs.clear();
+        navTabViews.clear();
         showLogin();
     }
 
@@ -6694,6 +7353,10 @@ public class NativeHomeActivity extends AppCompatActivity {
             if (holder[0] != null) holder[0].dismiss();
             showDataSettings();
         });
+        addMoreItem(box, "底部标签", "选择 1–4 个底部入口，可把保存的视图固定到底部；末尾始终保留「我的」", false, v -> {
+            if (holder[0] != null) holder[0].dismiss();
+            showBottomTabsSettings();
+        });
         addMoreItem(box, "外观", "深色模式：跟随系统 / 浅色 / 深色", false, v -> {
             if (holder[0] != null) holder[0].dismiss();
             showAppearanceSettings();
@@ -6711,6 +7374,179 @@ public class NativeHomeActivity extends AppCompatActivity {
         holder[0] = showSheet(box, 0.86f);
         close.setOnClickListener(v -> {
             if (holder[0] != null) holder[0].dismiss();
+        });
+    }
+
+    private void showBottomTabsSettings() {
+        LinearLayout box = sheetColumn();
+        box.addView(sheetHeader("底部标签"));
+        TextView desc = EtNative.text(this, "从内置页面与已保存的视图中选 1–4 个固定到底部导航，安卓端末尾始终保留「我的」（对应网页端的「更多」）；改动会同步到账号设置。", 12, EtNative.MUTED, false);
+        desc.setLineSpacing(EtNative.dp(this, 2), 1f);
+        desc.setPadding(0, 0, 0, EtNative.dp(this, 6));
+        box.addView(desc);
+        final TextView status = EtNative.text(this, "", 12, EtNative.MUTED, false);
+        status.setPadding(0, 0, 0, EtNative.dp(this, 6));
+        box.addView(status);
+        final TextView error = EtNative.text(this, "", 12.5f, EtNative.DANGER, false);
+        error.setVisibility(View.GONE);
+        error.setPadding(0, EtNative.dp(this, 6), 0, 0);
+        box.addView(error);
+
+        final List<String> selected = new ArrayList<>(configuredMobileTabKeys());
+        final LinearLayout rows = new LinearLayout(this);
+        rows.setOrientation(LinearLayout.VERTICAL);
+        box.addView(rows);
+
+        final Runnable[] renderRows = new Runnable[1];
+        renderRows[0] = () -> {
+            rows.removeAllViews();
+            status.setText("已选 " + selected.size() + " / 4（至少 1 个）");
+            List<String[]> options = new ArrayList<>();
+            for (String key : BUILTIN_TAB_KEYS) {
+                String sub;
+                if ("today".equals(key)) sub = "今天的待办、逾期与已完成";
+                else if ("calendar".equals(key)) sub = "列表 / 月历、时间块与外部日历";
+                else if ("inbox".equals(key)) sub = "随手记下的想法与速记";
+                else if ("goals".equals(key)) sub = "数值目标与进度追踪";
+                else if ("history".equals(key)) sub = "最近 7 / 30 天完成与跳过记录";
+                else sub = "已删除内容恢复与彻底删除";
+                options.add(new String[] { key, builtinTabLabel(key), sub });
+            }
+            JSONArray views = EtNative.arr(boot, "savedViews");
+            for (int i = 0; i < views.length(); i++) {
+                JSONObject v = views.optJSONObject(i);
+                if (v == null) continue;
+                long id = v.optLong("id", 0);
+                if (id <= 0) continue;
+                JSONObject f = v.optJSONObject("filters");
+                options.add(new String[] { "view:" + id, savedViewTitle(v), savedViewSummary(f == null ? new JSONObject() : f) });
+            }
+            for (String[] opt : options) {
+                final String key = opt[0];
+                boolean on = selected.contains(key);
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setBackgroundResource(R.drawable.native_card);
+                row.setPadding(EtNative.dp(this, 13), EtNative.dp(this, 10), EtNative.dp(this, 11), EtNative.dp(this, 10));
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                lp.setMargins(0, 0, 0, EtNative.dp(this, 7));
+                row.setLayoutParams(lp);
+                LinearLayout texts = new LinearLayout(this);
+                texts.setOrientation(LinearLayout.VERTICAL);
+                texts.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                texts.addView(EtNative.text(this, opt[1], 14, EtNative.INK, on));
+                TextView sub = EtNative.text(this, opt[2], 11.5f, EtNative.MUTED, false);
+                sub.setPadding(0, EtNative.dp(this, 3), 0, 0);
+                sub.setMaxLines(2);
+                sub.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                texts.addView(sub);
+                row.addView(texts);
+                TextView chip = chipButton(on ? "已固定" : "添加", on);
+                LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                clp.setMargins(EtNative.dp(this, 8), 0, 0, 0);
+                chip.setLayoutParams(clp);
+                chip.setOnClickListener(v -> {
+                    error.setVisibility(View.GONE);
+                    if (selected.contains(key)) {
+                        if (selected.size() <= 1) {
+                            error.setText("至少保留 1 个底部标签");
+                            error.setVisibility(View.VISIBLE);
+                            return;
+                        }
+                        selected.remove(key);
+                    } else {
+                        if (selected.size() >= 4) {
+                            error.setText("最多选 4 个底部标签");
+                            error.setVisibility(View.VISIBLE);
+                            return;
+                        }
+                        selected.add(key);
+                    }
+                    renderRows[0].run();
+                });
+                row.addView(chip);
+                rows.addView(row);
+            }
+        };
+        renderRows[0].run();
+
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        alp.setMargins(0, EtNative.dp(this, 6), 0, 0);
+        actions.setLayoutParams(alp);
+        TextView reset = pillButton("恢复默认", false);
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.8f);
+        reset.setLayoutParams(rlp);
+        actions.addView(reset);
+        TextView save = pillButton("保存底部标签", true);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.2f);
+        slp.setMargins(EtNative.dp(this, 8), 0, 0, 0);
+        save.setLayoutParams(slp);
+        actions.addView(save);
+        box.addView(actions);
+        TextView close = pillButton("关闭", false);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        clp.setMargins(0, EtNative.dp(this, 8), 0, 0);
+        close.setLayoutParams(clp);
+        box.addView(close);
+
+        final Dialog[] holder = new Dialog[1];
+        holder[0] = showSheet(box, 0.9f);
+        close.setOnClickListener(v -> {
+            if (holder[0] != null) holder[0].dismiss();
+        });
+        reset.setOnClickListener(v -> {
+            selected.clear();
+            for (String k : DEFAULT_MOBILE_TABS) selected.add(k);
+            error.setVisibility(View.GONE);
+            renderRows[0].run();
+        });
+        final boolean[] saving = { false };
+        save.setOnClickListener(v -> {
+            if (saving[0]) return;
+            if (selected.isEmpty()) {
+                error.setText("至少选 1 个底部标签");
+                error.setVisibility(View.VISIBLE);
+                return;
+            }
+            saving[0] = true;
+            save.setText("保存中…");
+            error.setVisibility(View.GONE);
+            final List<String> finalKeys = new ArrayList<>(selected);
+            new Thread(() -> {
+                try {
+                    JSONObject payload = new JSONObject();
+                    JSONArray arr = new JSONArray();
+                    for (String k : finalKeys) arr.put(k);
+                    payload.put("mobileTabs", arr);
+                    String raw = EtApi.patchForString(getApplicationContext(), "/settings", payload.toString(), null);
+                    JSONObject fresh = new JSONObject(raw);
+                    runOnUiThread(() -> {
+                        if (destroyed) return;
+                        try {
+                            boot.put("settings", fresh);
+                            saveLocalCache();
+                        } catch (Exception ignored) {}
+                        if (holder[0] != null) holder[0].dismiss();
+                        navSignature = "";
+                        rebuildNavTabs();
+                        render();
+                        toast("底部标签已保存");
+                    });
+                } catch (Exception e) {
+                    Log.w("EtNativeSync", "save mobile tabs failed", e);
+                    final String msg = EtNative.messageOf(e);
+                    runOnUiThread(() -> {
+                        if (destroyed) return;
+                        saving[0] = false;
+                        save.setText("保存底部标签");
+                        error.setText("保存失败：" + msg);
+                        error.setVisibility(View.VISIBLE);
+                    });
+                }
+            }, "etoe-native-mobile-tabs").start();
         });
     }
 
@@ -7716,6 +8552,10 @@ public class NativeHomeActivity extends AppCompatActivity {
     }
 
     private void emptyTrash(Dialog[] trashHolder, int[] currentTotal) {
+        emptyTrash(trashHolder, currentTotal, true);
+    }
+
+    private void emptyTrash(Dialog[] trashHolder, int[] currentTotal, boolean reopenSheet) {
         currentTotal[0] = 0;
         new Thread(() -> {
             try {
@@ -7728,8 +8568,8 @@ public class NativeHomeActivity extends AppCompatActivity {
                 runOnUiThread(() -> {
                     if (destroyed) return;
                     toast("已清空回收站" + (tasks > 0 ? "，删除 " + tasks + " 个任务" : ""));
-                    if (trashHolder[0] != null) trashHolder[0].dismiss();
-                    showTrash();
+                    if (trashHolder != null && trashHolder[0] != null) trashHolder[0].dismiss();
+                    if (reopenSheet) showTrash();
                     refreshAfterRemote();
                 });
             } catch (Exception e) {
@@ -8669,6 +9509,10 @@ public class NativeHomeActivity extends AppCompatActivity {
         addMoreItem(box, "问题反馈", "整理问题描述与诊断信息，复制或分享给部署管理员", false, v -> {
             if (holder[0] != null) holder[0].dismiss();
             showFeedback();
+        });
+        addMoreItem(box, "查看启动引导", "重新查看 eToe 的自托管、今日重点与日程离线介绍", false, v -> {
+            if (holder[0] != null) holder[0].dismiss();
+            showOnboarding(true);
         });
         addMoreItem(box, "在浏览器中打开网页版", "API 令牌、Webhook" + ("admin".equals(role) ? "、管理员后台" : "") + " 等高级功能请在浏览器中管理", false, v -> openExternalBrowser());
         TextView close = pillButton("关闭", false);
