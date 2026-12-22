@@ -99,6 +99,10 @@ public sealed partial class MainForm : Form
         AddNav("today", "今日");
         AddNav("schedule", "日程");
         AddNav("inbox", "收集箱");
+        AddNavGroup("组织");
+        AddNav("views", "保存视图");
+        AddNav("templates", "模板");
+        AddNav("projects", "项目与标签");
         AddNavGroup("回顾");
         AddNav("goals", "目标");
         AddNav("focus", "专注");
@@ -137,7 +141,7 @@ public sealed partial class MainForm : Form
         var actions = new FlowLayoutPanel
         {
             Dock = DockStyle.Right,
-            Width = 390,
+            Width = 344,
             FlowDirection = FlowDirection.RightToLeft,
             WrapContents = false,
             BackColor = Ui.Bg,
@@ -153,6 +157,17 @@ public sealed partial class MainForm : Form
         actions.Controls.Add(newBtn);
         actions.Controls.Add(refreshBtn);
         topbar.Controls.Add(actions);
+
+        _searchBox = new UiTextBox("搜索任务、实例…   Enter") { Location = new Point(330, 17), Width = 248, Height = 38 };
+        _searchBox.Inner.KeyDown += async (_, e) =>
+        {
+            if (e.KeyCode != Keys.Enter) return;
+            e.SuppressKeyPress = true;
+            _searchQuery = _searchBox.Value.Trim();
+            if (_searchQuery.Length == 0) return;
+            await NavigateAsync("search");
+        };
+        topbar.Controls.Add(_searchBox);
         _main.Controls.Add(topbar);
 
         _stack = new FlowLayoutPanel
@@ -256,9 +271,10 @@ public sealed partial class MainForm : Form
 
     private void MarkNav()
     {
+        var navKey = _page == "view" ? "views" : _page;
         foreach (var (key, btn) in _navButtons)
         {
-            var on = key == _page;
+            var on = key == navKey;
             btn.Selected = on;
             btn.Font = Ui.F(10f, on);
             btn.Invalidate();
@@ -290,8 +306,17 @@ public sealed partial class MainForm : Form
             ["review"] = ("统计与复盘", "趋势、投入与周期回顾"),
             ["trash"] = ("回收站", "恢复误删内容或彻底清理"),
             ["settings"] = ("设置", "账号、通知、备份与高级管理"),
+            ["projects"] = ("项目与标签", "整理项目与标签"),
+            ["views"] = ("保存视图", "把常用筛选保存为视图"),
+            ["templates"] = ("模板", "复用常用任务"),
+            ["search"] = ("搜索", "搜索任务与历史实例"),
         };
-        if (titles.TryGetValue(page, out var t))
+        if (page == "view" && _activeView != null)
+        {
+            _titleLabel.Text = "视图 · " + Jx.S(_activeView, "name", "保存视图");
+            _subtitleLabel.Text = "按保存的筛选条件匹配任务";
+        }
+        else if (titles.TryGetValue(page, out var t))
         {
             _titleLabel.Text = t.Item1;
             _subtitleLabel.Text = t.Item2;
@@ -333,6 +358,11 @@ public sealed partial class MainForm : Form
                 case "review": await LoadReviewAsync(seq); break;
                 case "trash": await LoadTrashAsync(seq); break;
                 case "settings": await LoadSettingsAsync(seq); break;
+                case "projects": await LoadProjectsAsync(seq); break;
+                case "views": await LoadViewsAsync(seq); break;
+                case "view": await LoadViewDetailAsync(seq); break;
+                case "templates": await LoadTemplatesAsync(seq); break;
+                case "search": await LoadSearchAsync(seq); break;
             }
         }
         catch (Exception ex)
@@ -409,6 +439,7 @@ public sealed partial class MainForm : Form
                 case ScheduleBlockRow block: block.ShowSeparator = !last; break;
                 case InboxRowControl inbox: inbox.ShowSeparator = !last; break;
                 case TrashRowControl trash: trash.ShowSeparator = !last; break;
+                case ExternalEventRow ext: ext.ShowSeparator = !last; break;
             }
             row.Location = new Point(inset, inset + i * rowHeight);
             row.Width = CardW - inset * 2;
@@ -763,6 +794,19 @@ public sealed partial class MainForm : Form
         {
             if (_boot == null) _boot = await _api.GetNodeAsync(_state.Server, _state.Token ?? "", "/bootstrap");
             _stack.Controls.Add(RowsCard(dayInsts.Select(n => BuildInstanceRow(n, today, false))));
+        }
+
+        // 外部日历只读事件
+        var extEvents = new List<JsonNode>();
+        foreach (var ev in Jx.A(cal, "externalEvents"))
+        {
+            if (ev != null && Jx.S(ev, "date") == _selectedDate) extEvents.Add(ev);
+        }
+        if (extEvents.Count > 0)
+        {
+            _stack.Controls.Add(SectionLabel($"外部日历 · {extEvents.Count}"));
+            var eventRows = extEvents.Select(ev => (Control)new ExternalEventRow(ev, ev2 => ShowExternalEventDetail(ev2))).ToList();
+            _stack.Controls.Add(RowsCard(eventRows, 58));
         }
 
         // 待安排任务

@@ -371,6 +371,9 @@ public sealed class Api
     public async Task<JsonNode?> PatchNodeAsync(string server, string token, string path, object body, CancellationToken ct = default)
         => await SendNodeAsync(HttpMethod.Patch, server, token, path, body, ct);
 
+    public async Task<JsonNode?> PutNodeAsync(string server, string token, string path, object? body = null, CancellationToken ct = default)
+        => await SendNodeAsync(HttpMethod.Put, server, token, path, body, ct);
+
     public async Task DeleteNodeAsync(string server, string token, string path, CancellationToken ct = default)
         => await SendNodeAsync(HttpMethod.Delete, server, token, path, null, ct);
 

@@ -889,8 +889,28 @@ public sealed partial class MainForm
         hookCard.Height = 84 + hookHost.PreferredSize.Height + 12;
         _stack.Controls.Add(hookCard);
 
+        // 外部日历订阅
+        var calCard = NewCard(104);
+        var calHint = Ui.Label("外部日历订阅：把 ICS 链接只读聚合到日程页，可刷新、停用或删除。", 9f, Ui.Muted);
+        calHint.Location = new Point(18, 40);
+        var calBtn = new UiButton("管理外部日历订阅…", UiButtonKind.Soft) { Location = new Point(CardW - 190, 33), Width = 170, Height = 38 };
+        calBtn.Click += async (_, _) =>
+        {
+            using var form = new CalendarSubscriptionForm(_api, _state);
+            form.ShowDialog(this);
+            if (form.Changed)
+            {
+                _calendarCache = null;
+                _syncNow();
+                await RefreshPageAsync();
+            }
+        };
+        calCard.Controls.Add(calHint);
+        calCard.Controls.Add(calBtn);
+        _stack.Controls.Add(calCard);
+
         var tipCard = NewCard(72);
-        var tip = Ui.Label("外部日历订阅、CalDAV、保存的视图、模板与管理员后台请在网页版管理。", 8.5f, Ui.Faint);
+        var tip = Ui.Label("CalDAV、保存的视图与模板、管理员后台等高级功能也可在网页版管理。", 8.5f, Ui.Faint);
         tip.Location = new Point(18, 26);
         tipCard.Controls.Add(tip);
         _stack.Controls.Add(tipCard);

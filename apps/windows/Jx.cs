@@ -82,6 +82,14 @@ public static class Jx
         return new JsonArray();
     }
 
+    public static JsonArray List(JsonNode? root, string key = "items")
+    {
+        if (root is JsonArray arr) return arr;
+        return A(root, key);
+    }
+
+    public static string PriorityLabel(int priority) => priority >= 2 ? "高优先级" : priority == 1 ? "普通" : "低";
+
     public static JsonObject? O(JsonNode? n, string key)
     {
         if (n is JsonObject o && o.TryGetPropertyValue(key, out var v) && v is JsonObject jo) return jo;

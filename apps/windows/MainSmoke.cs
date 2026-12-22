@@ -35,11 +35,12 @@ internal static class MainSmoke
                     form.Activate();
                     await Task.Delay(1800);
                     log.AppendLine("init=" + (string.IsNullOrEmpty(form.LastPageError) ? "ok" : form.LastPageError));
-                    var pages = new[] { "today", "schedule", "inbox", "goals", "focus", "review", "trash", "settings" };
+                    var pages = new[] { "today", "schedule", "inbox", "goals", "focus", "review", "trash", "settings", "projects", "views", "templates", "search" };
                     foreach (var page in pages)
                     {
                         try
                         {
+                            if (page == "search") form.SetSearchQueryForSmoke("发布");
                             await form.GotoPageForSmokeAsync(page);
                             await Task.Delay(180);
                             form.Invalidate(true);
@@ -56,6 +57,37 @@ internal static class MainSmoke
                             log.AppendLine(page + "=exception " + ex.ToString().Replace("\r", " ").Replace("\n", " | "));
                         }
                     }
+                    try
+                    {
+                        if (await form.OpenFirstViewForSmokeAsync())
+                        {
+                            log.AppendLine("view=" + (string.IsNullOrEmpty(form.LastPageError) ? "ok" : "error " + form.LastPageError.Replace("\r", " ").Replace("\n", " | ")));
+                            await Task.Delay(120);
+                            form.Invalidate(true);
+                            form.Update();
+                            Application.DoEvents();
+                            using var bmp = new Bitmap(form.Width, form.Height);
+                            using (var g = Graphics.FromImage(bmp))
+                                g.CopyFromScreen(form.Location, Point.Empty, form.Size);
+                            bmp.Save(Path.Combine(outDir, "view.png"), System.Drawing.Imaging.ImageFormat.Png);
+                        }
+                    }
+                    catch (Exception ex) { log.AppendLine("view=exception " + ex.Message); }
+                    try
+                    {
+                        form.SetScheduleDateForSmoke(Jx.DateKey(DateTime.Today.AddDays(1)));
+                        await form.GotoPageForSmokeAsync("schedule");
+                        await Task.Delay(160);
+                        form.Invalidate(true);
+                        form.Update();
+                        Application.DoEvents();
+                        using var bmp = new Bitmap(form.Width, form.Height);
+                        using (var g = Graphics.FromImage(bmp))
+                            g.CopyFromScreen(form.Location, Point.Empty, form.Size);
+                        bmp.Save(Path.Combine(outDir, "schedule-ext.png"), System.Drawing.Imaging.ImageFormat.Png);
+                        log.AppendLine("schedule-ext=" + (string.IsNullOrEmpty(form.LastPageError) ? "ok" : "error " + form.LastPageError.Replace("\r", " ").Replace("\n", " | ")));
+                    }
+                    catch (Exception ex) { log.AppendLine("schedule-ext=exception " + ex.Message); }
                 }
                 catch (Exception ex)
                 {
