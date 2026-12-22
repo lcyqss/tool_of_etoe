@@ -6284,3 +6284,15 @@ html[data-theme="dark"] * { scrollbar-color: #3b433d transparent; }
 .shared-members { border-top: 1px solid var(--line-soft); padding-top: 10px; display: flex; flex-direction: column; gap: 6px; }
 .shared-member { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; padding: 4px 0; }
 .shared-member-name { display: inline-flex; align-items: center; gap: 6px; font-size: 13.5px; color: var(--ink); }
+
+/* BYOK AI 设置与预览 */
+.ai-form { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; max-width: 640px; }
+.ai-form .control { height: 38px; border-radius: 10px; background: #fbfaf7; }
+.ai-actions { margin-top: 8px; flex-wrap: wrap; gap: 8px; }
+.ai-draft { margin-top: 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--bg); }
+.ai-draft pre { margin: 8px 0 0; white-space: pre-wrap; word-break: break-word; font-family: inherit; font-size: 13.5px; line-height: 1.6; color: var(--ink); }
+
+/* AI 拆解预览条目 */
+.ai-lines { justify-content: space-between; align-items: center; gap: 8px; }
+.ai-step-text { font-size: 13.5px; color: var(--ink); line-height: 1.5; }
+.ai-draft .check-item { padding: 3px 0; }

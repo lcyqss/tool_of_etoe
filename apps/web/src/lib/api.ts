@@ -114,6 +114,27 @@ export function setSession(base: string, token: string | null): void {
   else localStorage.removeItem("etoe.token");
 }
 
+export interface ApiAiConfig {
+  enabled: boolean;
+  baseUrl: string;
+  model: string;
+  hasApiKey: boolean;
+  apiKeyHint: string;
+  configured: boolean;
+  updatedAt: string | null;
+}
+
+export interface ApiAiQuickParseResult {
+  title: string;
+  date: string | null;
+  time: string | null;
+  projectName: string | null;
+  tags: string[];
+  priority: 0 | 1 | 2;
+  estimateMinutes: number | null;
+  remindOffsets: number[] | null;
+}
+
 export interface ApiPasskey {
   id: number;
   name: string;
@@ -883,6 +904,25 @@ export const api = {
     request<{ user: ApiUser }>("/auth/login", {
       method: "POST",
       body: JSON.stringify({ username, password, ...(totp ? { totp } : {}), timezone: deviceTimezone() }),
+    }),
+  aiConfig: () => request<ApiAiConfig>("/ai/config"),
+  updateAiConfig: (patch: Partial<{ enabled: boolean; baseUrl: string; model: string; apiKey: string; clearApiKey: boolean }>) =>
+    request<ApiAiConfig>("/ai/config", { method: "PUT", body: JSON.stringify(patch) }),
+  aiTest: () => request<{ ok: boolean; reply: string; model: string }>("/ai/test", { method: "POST", body: "{}" }),
+  aiQuickParse: (text: string) =>
+    request<{ result: ApiAiQuickParseResult; model: string }>("/ai/quick-parse", {
+      method: "POST",
+      body: JSON.stringify({ text }),
+    }),
+  aiTaskBreakdown: (payload: { title: string; notes?: string; count?: number }) =>
+    request<{ steps: string[]; model: string }>("/ai/task-breakdown", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  aiReviewDraft: (markdown: string) =>
+    request<{ draft: string; model: string }>("/ai/review-draft", {
+      method: "POST",
+      body: JSON.stringify({ markdown }),
     }),
   sharedLists: () => request<SharedListsSnapshot>("/shared-lists"),
   createSharedList: (payload: { name: string; color?: string }) =>

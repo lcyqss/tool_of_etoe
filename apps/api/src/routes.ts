@@ -5559,6 +5559,7 @@ export async function registerRoutes(app: FastifyInstance) {
       ).run(id);
       db.prepare("DELETE FROM shared_list_member WHERE user_id = ?").run(id);
       db.prepare("DELETE FROM shared_list WHERE owner_id = ?").run(id);
+      db.prepare("DELETE FROM ai_config WHERE user_id = ?").run(id);
       db.prepare("DELETE FROM calendar_subscription WHERE user_id = ?").run(id);
       db.prepare("DELETE FROM webhook_endpoint WHERE user_id = ?").run(id);
       db.prepare("DELETE FROM api_token WHERE user_id = ?").run(id);

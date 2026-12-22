@@ -21,6 +21,7 @@ import { ReviewDialog } from "./components/ReviewDialog";
 import { FocusTimer } from "./components/FocusTimer";
 import { TokenPanel } from "./components/TokenPanel";
 import { PasskeyPanel } from "./components/PasskeyPanel";
+import { AiPanel } from "./components/AiPanel";
 import { SharedListsView } from "./components/SharedListsView";
 import { WebhookPanel } from "./components/WebhookPanel";
 import { CalendarSubscriptionPanel } from "./components/CalendarSubscriptionPanel";
@@ -3175,6 +3176,7 @@ function SettingsView() {
       {settingsTab === "automation" && (
         <>
           <TokenPanel />
+          <AiPanel />
           <WebhookPanel />
           <CalendarSubscriptionPanel />
           <ExternalCalendarPanel />

@@ -22,6 +22,34 @@ export function ReviewDialog({
   const [review, setReview] = useState<ApiReview | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [aiEnabled, setAiEnabled] = useState(false);
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiDraft, setAiDraft] = useState("");
+  const [aiError, setAiError] = useState("");
+
+  useEffect(() => {
+    api
+      .aiConfig()
+      .then((cfg) => setAiEnabled(!!cfg.configured))
+      .catch(() => setAiEnabled(false));
+  }, []);
+
+  async function aiDraftMarkdown() {
+    if (!review || aiBusy) return;
+    setAiBusy(true);
+    setAiError("");
+    try {
+      const r = await api.aiReviewDraft(review.markdown);
+      setAiDraft(r.draft);
+      notify("AI 已生成复盘草稿，请预览后决定是否使用");
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "AI 润色失败";
+      setAiError(msg);
+      notify(msg);
+    } finally {
+      setAiBusy(false);
+    }
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -142,6 +170,47 @@ export function ReviewDialog({
               </div>
             </div>
             <pre className="review-md">{review.markdown}</pre>
+            {aiEnabled && (
+              <div className="ai-draft">
+                <div className="inline" style={{ width: "100%" }}>
+                  <strong>AI 复盘草稿（可选）</strong>
+                  <span className="hint">仅在你点击时把上面的报告发送到已配置的 AI 服务；原报告不变</span>
+                  <span style={{ flex: 1 }} />
+                  <button
+                    className="ghost sm"
+                    disabled={aiBusy || loading}
+                    onClick={() => void aiDraftMarkdown()}
+                  >
+                    {aiBusy ? "AI 润色中…" : aiDraft ? "重新生成草稿" : "AI 润色草稿"}
+                  </button>
+                  {aiDraft && (
+                    <>
+                      <button
+                        className="ghost sm"
+                        onClick={async () => {
+                          try {
+                            await navigator.clipboard.writeText(aiDraft);
+                            notify("已复制 AI 草稿");
+                          } catch {
+                            notify("复制失败，请手动选择文本复制");
+                          }
+                        }}
+                      >
+                        复制草稿
+                      </button>
+                      <button
+                        className="ghost sm"
+                        onClick={() => download(`etoe-${label}-${to}-ai-draft.md`, aiDraft, "text/markdown")}
+                      >
+                        下载草稿
+                      </button>
+                    </>
+                  )}
+                </div>
+                {aiError && <div className="field-error">{aiError}</div>}
+                {aiDraft && <pre>{aiDraft}</pre>}
+              </div>
+            )}
             <div className="review-foot">
               <span className="hint">可下载 Markdown 保存，或复制到笔记 / 邮件</span>
               <div className="inline">

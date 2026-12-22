@@ -453,6 +453,19 @@ function initSharedLists(): void {
   `);
 }
 
+function initAiConfig(): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS ai_config (
+      user_id        INTEGER PRIMARY KEY,
+      enabled        INTEGER NOT NULL DEFAULT 0,
+      base_url       TEXT NOT NULL DEFAULT '',
+      model          TEXT NOT NULL DEFAULT '',
+      api_key_cipher TEXT NOT NULL DEFAULT '',
+      updated_at     TEXT NOT NULL
+    );
+  `);
+}
+
 function initPasskeys(): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS passkey (
@@ -586,6 +599,7 @@ function runMigrations(): void {
     { version: 23, name: "audit-log", up: initAuditLog },
     { version: 24, name: "passkeys", up: initPasskeys },
     { version: 25, name: "shared-lists", up: initSharedLists },
+    { version: 26, name: "ai-config", up: initAiConfig },
   ];
   for (const m of migrations) {
     if (applied.has(m.version)) continue;

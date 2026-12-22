@@ -141,6 +141,7 @@ before(async () => {
       ETOE_WEBHOOK_RETRY_BASE_MS: "20",
       ETOE_WEBHOOK_WORKER_MS: "30",
       ETOE_CALENDAR_ALLOW_PRIVATE: "1",
+      ETOE_AI_ALLOW_PRIVATE: "1",
       ETOE_TRASH_WORKER_MS: "150",
     },
     stdio: ["ignore", "pipe", "pipe"],
@@ -4416,4 +4417,168 @@ test("Passkeys：注册/登录选项、挑战一次性与回调白名单", async
     401,
   );
   assert.equal((await anon.post("/auth/passkey/exchange", { code: "bad" })).status, 400);
+});
+test("协作共享清单：邀请接受、角色权限、条目增删改与导出排除", async () => {
+  const invitee = new Client();
+  assert.equal((await invitee.post("/auth/login", { username: "tzuser", password: "password123" })).status, 200);
+  const created = await admin.post("/shared-lists", { name: `周末采购-${Date.now()}`, color: "#1F6F5C" });
+  assert.equal(created.status, 201, created.text);
+  const list = created.data.lists.find((l: any) => l.name.startsWith("周末采购-"));
+  assert.ok(list && list.role === "owner");
+  assert.equal((await admin.post(`/shared-lists/${list.id}/invite`, { username: "nobody_xyz" })).status, 404);
+  assert.equal((await admin.post(`/shared-lists/${list.id}/invite`, { username: "admin" })).status, 400);
+  const inv = await admin.post(`/shared-lists/${list.id}/invite`, { username: "tzuser", role: "editor" });
+  assert.equal(inv.status, 200, inv.text);
+  assert.ok(
+    inv.data.lists
+      .find((l: any) => l.id === list.id)
+      .members.some((m: any) => m.username === "tzuser" && m.status === "invited"),
+  );
+  const invList = await invitee.get("/shared-lists");
+  assert.ok(invList.data.invitations.some((i: any) => i.listId === list.id && i.role === "editor"));
+  assert.ok(!invList.data.lists.some((l: any) => l.id === list.id));
+  assert.equal((await invitee.post(`/shared-lists/${list.id}/items`, { text: "x" })).status, 404);
+
+  const acc = await invitee.post(`/shared-lists/${list.id}/respond`, { accept: true });
+  assert.equal(acc.status, 200, acc.text);
+  assert.ok(acc.data.lists.some((l: any) => l.id === list.id && l.role === "editor"));
+  const added = await invitee.post(`/shared-lists/${list.id}/items`, { text: "买牛奶" });
+  assert.equal(added.status, 200, added.text);
+  const item = added.data.lists.find((l: any) => l.id === list.id).items[0];
+  assert.equal(item.text, "买牛奶");
+  assert.equal(item.createdByName, "tzuser");
+
+  const done = await admin.patch(`/shared-lists/${list.id}/items/${item.id}`, { done: true });
+  assert.equal(done.status, 200, done.text);
+  assert.equal(done.data.lists.find((l: any) => l.id === list.id).items.find((i: any) => i.id === item.id).done, true);
+
+  const ownerSnap = await admin.get("/shared-lists");
+  const uid = ownerSnap.data.lists
+    .find((l: any) => l.id === list.id)
+    .members.find((m: any) => m.username === "tzuser").userId;
+  assert.equal((await admin.patch(`/shared-lists/${list.id}/members/${uid}`, { role: "viewer" })).status, 200);
+  assert.equal((await invitee.post(`/shared-lists/${list.id}/items`, { text: "不应写入" })).status, 403);
+  assert.equal((await invitee.patch(`/shared-lists/${list.id}/items/${item.id}`, { done: false })).status, 403);
+
+  const left = await invitee.post(`/shared-lists/${list.id}/leave`, {});
+  assert.equal(left.status, 200, left.text);
+  assert.ok(!left.data.lists.some((l: any) => l.id === list.id));
+  assert.ok(!left.data.invitations.some((i: any) => i.listId === list.id));
+
+  const exp = await admin.get("/export.json");
+  assert.equal(exp.text.includes(list.name), false, "共享清单不应进入个人导出备份");
+  assert.equal((await admin.delete(`/shared-lists/${list.id}`)).status, 200);
+  const after = await invitee.get("/shared-lists");
+  assert.ok(!after.data.lists.some((l: any) => l.id === list.id));
+});
+test("BYOK AI：默认关闭、密钥加密掩码、显式调用解析/拆解/复盘草稿与审计不泄漏", async () => {
+  const captured: { path: string; auth: string; body: any }[] = [];
+  const aiServer = createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const c of req) chunks.push(c as Buffer);
+    const raw = Buffer.concat(chunks).toString("utf8");
+    const body = JSON.parse(raw || "{}");
+    captured.push({ path: req.url ?? "", auth: String(req.headers.authorization ?? ""), body });
+    const system = String(body.messages?.[0]?.content ?? "");
+    const userText = String(body.messages?.[1]?.content ?? "");
+    let content = "{}";
+    if (system.includes("快速记")) {
+      let projects: string[] = [];
+      try {
+        projects = JSON.parse(userText).projects ?? [];
+      } catch {
+        /* ignore */
+      }
+      content = JSON.stringify({
+        title: "交周报",
+        date: "2031-07-02",
+        time: "09:00",
+        projectName: projects[0] ?? "不存在的项目",
+        tags: ["#汇报", " 工作 ", "", 123, "#汇报"],
+        priority: 2,
+        estimateMinutes: 90,
+        remindOffsets: [-60, 0, -60, 5],
+      });
+    } else if (system.includes("拆解")) {
+      content = "```json\n" + JSON.stringify({ steps: ["   1. 列出要点", "完成初稿", "完成初稿", "2、 校对并发送", "归档"] }) + "\n```";
+    } else if (system.includes("复盘")) {
+      content = "## 本周期亮点\n- 按计划完成\n## 卡点\n- 无\n## 下周期三个重点\n- 继续推进";
+    } else {
+      content = "OK";
+    }
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ choices: [{ message: { content } }] }));
+  });
+  await new Promise<void>((resolve) => aiServer.listen(0, "127.0.0.1", () => resolve()));
+  const aiPort = (aiServer.address() as net.AddressInfo).port;
+  const base = `http://127.0.0.1:${aiPort}/v1`;
+  const secret = "sk-test-secret-1234";
+  try {
+    const beforeCfg = await admin.post("/ai/quick-parse", { text: "明天 9 点交周报" });
+    assert.equal(beforeCfg.status, 409, beforeCfg.text);
+    assert.equal(beforeCfg.data.error.code, "AI_NOT_CONFIGURED");
+
+    const save = await admin.raw("PUT", "/ai/config", {
+      baseUrl: base,
+      model: "mock-1",
+      apiKey: secret,
+      enabled: false,
+    });
+    assert.equal(save.status, 200, save.text);
+    assert.equal(save.data.enabled, false);
+    assert.equal(save.data.hasApiKey, true);
+    assert.equal(save.data.apiKeyHint, "••••1234");
+    assert.equal(save.text.includes(secret), false, "保存响应不能回显密钥");
+    assert.equal((await admin.post("/ai/test", {})).status, 409, "未启用时拒绝调用");
+    assert.equal(captured.length, 0, "未启用时不应向外发请求");
+
+    const enable = await admin.raw("PUT", "/ai/config", { enabled: true });
+    assert.equal(enable.status, 200, enable.text);
+    assert.equal(enable.data.configured, true);
+    assert.equal(enable.text.includes(secret), false);
+
+    const ping = await admin.post("/ai/test", {});
+    assert.equal(ping.status, 200, ping.text);
+    assert.equal(ping.data.reply, "OK");
+    assert.equal(captured.at(-1)!.auth, `Bearer ${secret}`);
+    assert.equal(captured.at(-1)!.path, "/v1/chat/completions");
+
+    const qp = await admin.post("/ai/quick-parse", { text: "明天 9 点交周报 @项目 #汇报 90分钟 提前1小时" });
+    assert.equal(qp.status, 200, qp.text);
+    assert.equal(qp.data.result.title, "交周报");
+    assert.equal(qp.data.result.date, "2031-07-02");
+    assert.equal(qp.data.result.time, "09:00");
+    assert.equal(qp.data.result.priority, 2);
+    assert.equal(qp.data.result.estimateMinutes, 90);
+    assert.deepEqual(qp.data.result.tags, ["汇报", "工作"]);
+    assert.ok(Array.isArray(qp.data.result.remindOffsets));
+    assert.ok(qp.data.result.remindOffsets.every((n: number) => typeof n === "number" && n <= 0));
+    const boot = await bootstrap(admin);
+    const firstProject = boot.projects[0]?.name ?? null;
+    assert.equal(qp.data.result.projectName, firstProject);
+
+    const tb = await admin.post("/ai/task-breakdown", { title: "写周报", notes: "本周进展", count: 5 });
+    assert.equal(tb.status, 200, tb.text);
+    assert.deepEqual(tb.data.steps, ["列出要点", "完成初稿", "校对并发送", "归档"]);
+
+    const rd = await admin.post("/ai/review-draft", { markdown: "# 周报\n完成 3 件" });
+    assert.equal(rd.status, 200, rd.text);
+    assert.ok(rd.data.draft.includes("本周期亮点"));
+
+    const cfgGet = await admin.get("/ai/config");
+    assert.equal(cfgGet.text.includes(secret), false, "读取配置不能返回明文密钥");
+    const audit = await admin.get("/admin/audit?limit=50");
+    assert.equal(audit.status, 200, audit.text);
+    assert.equal(audit.text.includes(secret), false, "审计日志不能记录密钥");
+
+    const incomplete = await admin.raw("PUT", "/ai/config", { clearApiKey: true, enabled: true });
+    assert.equal(incomplete.status, 400, incomplete.text);
+    assert.equal(incomplete.data.error.code, "AI_CONFIG_INCOMPLETE");
+    const cleared = await admin.raw("PUT", "/ai/config", { clearApiKey: true, enabled: false });
+    assert.equal(cleared.status, 200, cleared.text);
+    assert.equal(cleared.data.hasApiKey, false);
+    assert.equal((await admin.post("/ai/quick-parse", { text: "测试" })).status, 409);
+  } finally {
+    await new Promise<void>((resolve) => aiServer.close(() => resolve()));
+  }
 });

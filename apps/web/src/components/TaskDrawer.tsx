@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { Priority, Repeat, Subtask, Task } from "../types";
 import { useStore } from "../store";
 import { nextOccurrence, remindLabel, repeatLabel } from "../lib/recurrence";
@@ -60,6 +60,53 @@ export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void 
   const [checkText, setCheckText] = useState("");
   const [subtasks, setSubtasks] = useState<Subtask[]>(task.subtasks ?? []);
   const [subTaskText, setSubTaskText] = useState("");
+  const [aiEnabled, setAiEnabled] = useState(false);
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiSteps, setAiSteps] = useState<string[] | null>(null);
+  const [aiPicked, setAiPicked] = useState<number[]>([]);
+  const [aiError, setAiError] = useState("");
+
+  useEffect(() => {
+    api
+      .aiConfig()
+      .then((cfg) => setAiEnabled(!!cfg.configured))
+      .catch(() => setAiEnabled(false));
+  }, []);
+
+  async function aiBreakdown() {
+    const text = title.trim() || task.title;
+    if (!text || aiBusy) return;
+    setAiBusy(true);
+    setAiError("");
+    try {
+      const r = await api.aiTaskBreakdown({ title: text, notes, count: 5 });
+      setAiSteps(r.steps);
+      setAiPicked(r.steps.map((_, i) => i));
+      notify("AI 已生成子任务建议，请确认后应用");
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "AI 拆解失败";
+      setAiError(msg);
+      notify(msg);
+    } finally {
+      setAiBusy(false);
+    }
+  }
+
+  function applyAiSteps() {
+    if (!aiSteps) return;
+    const existing = new Set(subtasks.map((s) => s.title.trim()));
+    const next = [...subtasks];
+    for (const idx of aiPicked) {
+      const step = aiSteps[idx];
+      if (!step || existing.has(step) || next.length >= 30) continue;
+      existing.add(step);
+      next.push({ title: step, done: false });
+    }
+    setSubtasks(next);
+    setAiSteps(null);
+    setAiPicked([]);
+    notify("已应用 AI 子任务建议");
+  }
   const [notes, setNotes] = useState(task.notes ?? "");
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [fromToday, setFromToday] = useState(true);
@@ -810,7 +857,59 @@ export function TaskDrawer({ task, onClose }: { task: Task; onClose: () => void 
                 </div>
               )}
             </div>
-            <div className="hint mt6">最多 30 项，每项 80 字；可与任务一起勾选并保存</div>
+            <div className="hint mt6 inline ai-lines">
+              <span>最多 30 项，每项 80 字；可与任务一起勾选并保存</span>
+              {aiEnabled && (
+                <button
+                  type="button"
+                  className="ghost sm"
+                  disabled={aiBusy || !(title.trim() || task.title).trim()}
+                  title="把任务标题和备注发给已配置的 AI 服务，先预览再决定是否加入子任务"
+                  onClick={() => void aiBreakdown()}
+                >
+                  {aiBusy ? "AI 拆解中…" : "AI 拆解子任务"}
+                </button>
+              )}
+            </div>
+            {aiError && <div className="field-error">{aiError}</div>}
+            {aiSteps && (
+              <div className="ai-draft">
+                <div className="inline">
+                  <strong>AI 建议的子任务</strong>
+                  <span className="hint">勾选要加入的条目</span>
+                </div>
+                {aiSteps.map((step, idx) => (
+                  <label className="check-item" key={idx}>
+                    <span className="check-box">
+                      <input
+                        type="checkbox"
+                        checked={aiPicked.includes(idx)}
+                        onChange={(e) =>
+                          setAiPicked((cur) =>
+                            e.target.checked ? [...cur, idx] : cur.filter((i) => i !== idx),
+                          )
+                        }
+                      />
+                      <span />
+                    </span>
+                    <span className="ai-step-text">{step}</span>
+                  </label>
+                ))}
+                <div className="inline ai-actions">
+                  <button type="button" className="ghost sm" onClick={() => setAiSteps(null)}>
+                    取消
+                  </button>
+                  <button
+                    type="button"
+                    className="primary sm"
+                    disabled={aiPicked.length === 0}
+                    onClick={applyAiSteps}
+                  >
+                    应用所选（{aiPicked.length}）
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="field advanced-field field-checklist">
