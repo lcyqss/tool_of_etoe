@@ -1,6 +1,7 @@
 package eu.pidexe.etoe;
 
 import android.content.Context;
+import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -8,6 +9,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import androidx.appcompat.app.AppCompatDelegate;
 import java.text.SimpleDateFormat;
 import java.util.Calendar;
 import java.util.Date;
@@ -18,18 +20,115 @@ import org.json.JSONObject;
 
 /** 原生界面共用的小工具：颜色、dp、日期与 JSON 读取。 */
 public final class EtNative {
-    public static final int BG = Color.parseColor("#F6F5F2");
-    public static final int CARD = Color.parseColor("#FFFFFF");
-    public static final int INK = Color.parseColor("#1C1B18");
-    public static final int MUTED = Color.parseColor("#7A776F");
-    public static final int LINE = Color.parseColor("#E6E3DC");
-    public static final int ACCENT = Color.parseColor("#1F6F5C");
-    public static final int ACCENT_WEAK = Color.parseColor("#E9F1EE");
-    public static final int WARN = Color.parseColor("#B45309");
-    public static final int WARN_WEAK = Color.parseColor("#FDF4E8");
-    public static final int DANGER = Color.parseColor("#B42318");
+    /** 外观偏好：system / light / dark（与账号无关，退出登录保留） */
+    public static final String KEY_THEME = "app_theme";
+    public static final String THEME_SYSTEM = "system";
+    public static final String THEME_LIGHT = "light";
+    public static final String THEME_DARK = "dark";
+
+    // 语义色：由 applyTheme(Context) / applySystemTheme(Context) 按深浅色刷新；
+    // 同时与 res/values/colors.xml、res/values-night/colors.xml 保持同值。
+    public static int BG = Color.parseColor("#F6F5F2");
+    public static int CARD = Color.parseColor("#FFFFFF");
+    public static int INK = Color.parseColor("#1C1B18");
+    public static int INK_SOFT = Color.parseColor("#57544C");
+    public static int MUTED = Color.parseColor("#7A776F");
+    public static int MUTED_2 = Color.parseColor("#9A978E");
+    public static int LINE = Color.parseColor("#E6E3DC");
+    public static int LINE_STRONG = Color.parseColor("#D9D6CD");
+    public static int CHIP = Color.parseColor("#EEECE6");
+    public static int ACCENT = Color.parseColor("#1F6F5C");
+    public static int ACCENT_FILL = Color.parseColor("#1F6F5C");
+    public static int ACCENT_WEAK = Color.parseColor("#E9F1EE");
+    public static int WARN = Color.parseColor("#B45309");
+    public static int WARN_WEAK = Color.parseColor("#FDF4E8");
+    public static int DANGER = Color.parseColor("#B42318");
+    public static int HINT = Color.parseColor("#A6A197");
+    public static int TRACK = Color.parseColor("#D9E7E2");
+    public static boolean DARK = false;
 
     private EtNative() {}
+
+    public static String themePref(Context c) {
+        String v = EtStore.prefs(c).getString(KEY_THEME, THEME_SYSTEM);
+        if (!THEME_LIGHT.equals(v) && !THEME_DARK.equals(v)) v = THEME_SYSTEM;
+        return v;
+    }
+
+    public static void saveThemePref(Context c, String mode) {
+        if (!THEME_LIGHT.equals(mode) && !THEME_DARK.equals(mode)) mode = THEME_SYSTEM;
+        EtStore.prefs(c).edit().putString(KEY_THEME, mode).apply();
+    }
+
+    public static int nightModeForPref(Context c) {
+        return nightModeFor(themePref(c));
+    }
+
+    public static int nightModeFor(String mode) {
+        if (THEME_LIGHT.equals(mode)) return AppCompatDelegate.MODE_NIGHT_NO;
+        if (THEME_DARK.equals(mode)) return AppCompatDelegate.MODE_NIGHT_YES;
+        return AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM;
+    }
+
+    private static boolean systemNight(Context c) {
+        return (c.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    /** 主界面/弹层：按应用外观偏好刷新静态配色（强制浅/深或跟随系统） */
+    public static void applyTheme(Context c) {
+        String pref = themePref(c);
+        boolean dark;
+        if (THEME_DARK.equals(pref)) dark = true;
+        else if (THEME_LIGHT.equals(pref)) dark = false;
+        else dark = systemNight(c);
+        applyPalette(dark);
+    }
+
+    /** 桌面小部件/系统宿主场景：跟随系统深浅色，与 values-night 资源保持一致 */
+    public static void applySystemTheme(Context c) {
+        applyPalette(systemNight(c));
+    }
+
+    private static void applyPalette(boolean dark) {
+        DARK = dark;
+        if (dark) {
+            BG = Color.parseColor("#101312");
+            CARD = Color.parseColor("#1A1E1C");
+            INK = Color.parseColor("#ECEAE3");
+            INK_SOFT = Color.parseColor("#BBB7AC");
+            MUTED = Color.parseColor("#9B978C");
+            MUTED_2 = Color.parseColor("#76736B");
+            LINE = Color.parseColor("#2A2E2B");
+            LINE_STRONG = Color.parseColor("#383D39");
+            CHIP = Color.parseColor("#262A27");
+            ACCENT = Color.parseColor("#58C2A3");
+            ACCENT_FILL = Color.parseColor("#237A66");
+            ACCENT_WEAK = Color.parseColor("#1A302A");
+            WARN = Color.parseColor("#E0A458");
+            WARN_WEAK = Color.parseColor("#3A2C1A");
+            DANGER = Color.parseColor("#F0796B");
+            HINT = Color.parseColor("#7E7B72");
+            TRACK = Color.parseColor("#2E3A36");
+        } else {
+            BG = Color.parseColor("#F6F5F2");
+            CARD = Color.parseColor("#FFFFFF");
+            INK = Color.parseColor("#1C1B18");
+            INK_SOFT = Color.parseColor("#57544C");
+            MUTED = Color.parseColor("#7A776F");
+            MUTED_2 = Color.parseColor("#9A978E");
+            LINE = Color.parseColor("#E6E3DC");
+            LINE_STRONG = Color.parseColor("#D9D6CD");
+            CHIP = Color.parseColor("#EEECE6");
+            ACCENT = Color.parseColor("#1F6F5C");
+            ACCENT_FILL = Color.parseColor("#1F6F5C");
+            ACCENT_WEAK = Color.parseColor("#E9F1EE");
+            WARN = Color.parseColor("#B45309");
+            WARN_WEAK = Color.parseColor("#FDF4E8");
+            DANGER = Color.parseColor("#B42318");
+            HINT = Color.parseColor("#A6A197");
+            TRACK = Color.parseColor("#D9E7E2");
+        }
+    }
 
     public static int dp(Context c, float v) {
         return Math.round(v * c.getResources().getDisplayMetrics().density);

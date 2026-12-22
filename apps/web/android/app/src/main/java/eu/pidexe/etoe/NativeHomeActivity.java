@@ -41,6 +41,7 @@ import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.appcompat.app.AppCompatDelegate;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 import androidx.core.content.FileProvider;
@@ -138,9 +139,19 @@ public class NativeHomeActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        EtNative.applyTheme(this);
         setContentView(R.layout.activity_native_home);
         applyInsets();
         bindViews();
+        if (savedInstanceState != null) {
+            // 切换深浅色会重建 Activity：保留当前页、选中日期与月历状态
+            tab = Math.max(0, Math.min(TAB_LABELS.length - 1, savedInstanceState.getInt("native_tab", 0)));
+            String sd = savedInstanceState.getString("native_selected_date", "");
+            if (sd != null && !sd.isEmpty()) selectedDate = sd;
+            scheduleMonthMode = savedInstanceState.getBoolean("native_month_mode", false);
+            String mk = savedInstanceState.getString("native_month_key", "");
+            if (mk != null && !mk.isEmpty()) monthKey = mk;
+        }
         registerNetworkRetry();
         if (EtStore.token(this).isEmpty()) {
             showLogin();
@@ -150,6 +161,15 @@ public class NativeHomeActivity extends AppCompatActivity {
             render();
             refreshFromServer(true);
         }
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        outState.putInt("native_tab", tab);
+        outState.putString("native_selected_date", selectedDate);
+        outState.putBoolean("native_month_mode", scheduleMonthMode);
+        outState.putString("native_month_key", monthKey);
     }
 
     /** 断网恢复后自动补交离线队列并刷新缓存，不用用户手动点同步 */
@@ -174,6 +194,8 @@ public class NativeHomeActivity extends AppCompatActivity {
 
     private void applyInsets() {
         getWindow().setBackgroundDrawable(new ColorDrawable(EtNative.BG));
+        getWindow().setStatusBarColor(EtNative.BG);
+        getWindow().setNavigationBarColor(EtNative.CARD);
         View root = findViewById(R.id.native_root);
         ViewCompat.setOnApplyWindowInsetsListener(root, (v, insets) -> {
             Insets bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
@@ -182,8 +204,8 @@ public class NativeHomeActivity extends AppCompatActivity {
         });
         WindowInsetsControllerCompat ctl = ViewCompat.getWindowInsetsController(root);
         if (ctl != null) {
-            ctl.setAppearanceLightStatusBars(true);
-            ctl.setAppearanceLightNavigationBars(true);
+            ctl.setAppearanceLightStatusBars(!EtNative.DARK);
+            ctl.setAppearanceLightNavigationBars(!EtNative.DARK);
         }
     }
 
@@ -2511,7 +2533,7 @@ public class NativeHomeActivity extends AppCompatActivity {
         input.setBackgroundResource(R.drawable.native_input);
         input.setHint("想到什么先记下来…");
         input.setTextColor(EtNative.INK);
-        input.setHintTextColor(Color.parseColor("#A6A197"));
+        input.setHintTextColor(EtNative.HINT);
         input.setTextSize(15);
         input.setMinLines(2);
         input.setMaxLines(4);
@@ -2879,7 +2901,8 @@ public class NativeHomeActivity extends AppCompatActivity {
         addSectionHeader(col, "账号与数据", 0, EtNative.MUTED);
         int trashCount = boot.optInt("trashCount", 0);
         addMoreItem(col, "回收站", trashCount > 0 ? trashCount + " 项已删除内容，可恢复或彻底删除" : "恢复或彻底删除已删除内容", false, v -> showTrash());
-        addMoreItem(col, "设置", "提醒与时间、同步与设备、账号安全、数据备份", false, v -> showSettings());
+        addMoreItem(col, "外观", "深色模式：跟随系统 / 浅色 / 深色", false, v -> showAppearanceSettings());
+        addMoreItem(col, "设置", "提醒与时间、同步与设备、账号安全、外观与数据备份", false, v -> showSettings());
         addMoreItem(col, "退出登录", "清除本机登录状态和缓存，停止提醒与后台同步", true, v -> confirmLogout());
 
         TextView foot = EtNative.text(
@@ -3638,7 +3661,7 @@ public class NativeHomeActivity extends AppCompatActivity {
             doneVals,
             totalVals,
             EtNative.ACCENT,
-            Color.parseColor("#D9E7E2")
+            EtNative.TRACK
         );
         LinearLayout.LayoutParams chartLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, EtNative.dp(this, 126));
         chartLp.setMargins(0, EtNative.dp(this, 6), 0, 0);
@@ -3714,6 +3737,7 @@ public class NativeHomeActivity extends AppCompatActivity {
                 bar.setMax(maxDone);
                 bar.setProgress(Math.min(maxDone, p.optInt("done", 0)));
                 bar.setProgressTintList(android.content.res.ColorStateList.valueOf(color));
+                bar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(EtNative.TRACK));
                 LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(0, EtNative.dp(this, 8), 1f);
                 blp.setMargins(0, 0, EtNative.dp(this, 8), 0);
                 bar.setLayoutParams(blp);
@@ -3799,7 +3823,7 @@ public class NativeHomeActivity extends AppCompatActivity {
             body.addView(trendTitle);
             TextView trendHint = EtNative.text(this, "峰值 " + peak + " 件/天 · 共完成 " + done + " 件", 11.5f, EtNative.MUTED, false);
             body.addView(trendHint);
-            EtBarChartView chart = new EtBarChartView(this, doneVals, totalVals, EtNative.ACCENT, Color.parseColor("#D9E7E2"));
+            EtBarChartView chart = new EtBarChartView(this, doneVals, totalVals, EtNative.ACCENT, EtNative.TRACK);
             LinearLayout.LayoutParams chartLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, EtNative.dp(this, 104));
             chartLp.setMargins(0, EtNative.dp(this, 6), 0, 0);
             chart.setLayoutParams(chartLp);
@@ -4437,6 +4461,7 @@ public class NativeHomeActivity extends AppCompatActivity {
             bar.setMax(100);
             bar.setProgress(capacityPct);
             bar.setProgressTintList(android.content.res.ColorStateList.valueOf(capacityOver ? EtNative.WARN : EtNative.ACCENT));
+        bar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(EtNative.TRACK));
             cap.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, EtNative.dp(this, 8)));
             String capHint = capacityOver
                 ? "预计占用 " + EtNative.durationLabel(capacityLoad) + "，已超过可用时长约 " + EtNative.durationLabel(capacityLoad - capacity) + "；可以考虑顺延、精简重点或调整时间块。"
@@ -5072,7 +5097,7 @@ public class NativeHomeActivity extends AppCompatActivity {
         input.setBackgroundResource(R.drawable.native_input);
         input.setHint("今天 18点 写周报 #工作 90分钟");
         input.setTextColor(EtNative.INK);
-        input.setHintTextColor(Color.parseColor("#A6A197"));
+        input.setHintTextColor(EtNative.HINT);
         input.setTextSize(16);
         input.setSingleLine(false);
         input.setMaxLines(3);
@@ -5966,7 +5991,7 @@ public class NativeHomeActivity extends AppCompatActivity {
         et.setHint(hint);
         et.setText(value);
         et.setTextColor(EtNative.INK);
-        et.setHintTextColor(Color.parseColor("#A6A197"));
+        et.setHintTextColor(EtNative.HINT);
         et.setTextSize(15);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.setMargins(0, EtNative.dp(this, 6), 0, 0);
@@ -5984,7 +6009,22 @@ public class NativeHomeActivity extends AppCompatActivity {
 
     private Spinner spinner(List<String> labels) {
         Spinner sp = new Spinner(this);
-        ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, labels);
+        ArrayAdapter<String> adapter = new ArrayAdapter<String>(this, android.R.layout.simple_spinner_item, labels) {
+            @Override
+            public View getView(int position, View convertView, ViewGroup parent) {
+                TextView v = (TextView) super.getView(position, convertView, parent);
+                v.setTextColor(EtNative.INK);
+                return v;
+            }
+
+            @Override
+            public View getDropDownView(int position, View convertView, ViewGroup parent) {
+                TextView v = (TextView) super.getDropDownView(position, convertView, parent);
+                v.setTextColor(EtNative.INK);
+                v.setBackgroundColor(EtNative.CARD);
+                return v;
+            }
+        };
         adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         sp.setAdapter(adapter);
         sp.setBackgroundResource(R.drawable.native_input);
@@ -6654,6 +6694,10 @@ public class NativeHomeActivity extends AppCompatActivity {
             if (holder[0] != null) holder[0].dismiss();
             showDataSettings();
         });
+        addMoreItem(box, "外观", "深色模式：跟随系统 / 浅色 / 深色", false, v -> {
+            if (holder[0] != null) holder[0].dismiss();
+            showAppearanceSettings();
+        });
         addMoreItem(box, "关于", "版本信息与浏览器高级管理", false, v -> {
             if (holder[0] != null) holder[0].dismiss();
             showAboutSettings();
@@ -6665,6 +6709,71 @@ public class NativeHomeActivity extends AppCompatActivity {
         close.setLayoutParams(clp);
         box.addView(close);
         holder[0] = showSheet(box, 0.86f);
+        close.setOnClickListener(v -> {
+            if (holder[0] != null) holder[0].dismiss();
+        });
+    }
+
+    private void showAppearanceSettings() {
+        LinearLayout box = sheetColumn();
+        box.addView(sheetHeader("外观"));
+        TextView desc = EtNative.text(this, "深色模式会立即应用并记住本机选择，主界面、底部弹层与系统对话框一起切换；桌面小部件跟随手机系统的深浅色设置。", 12, EtNative.MUTED, false);
+        desc.setLineSpacing(EtNative.dp(this, 2), 1f);
+        desc.setPadding(0, 0, 0, EtNative.dp(this, 8));
+        box.addView(desc);
+
+        final Dialog[] holder = new Dialog[1];
+        final String current = EtNative.themePref(this);
+        String[][] options = {
+            { EtNative.THEME_SYSTEM, "跟随系统", "随手机的深色模式自动切换" },
+            { EtNative.THEME_LIGHT, "浅色", "始终使用浅色界面" },
+            { EtNative.THEME_DARK, "深色", "始终使用深色界面，夜间更护眼" }
+        };
+        for (String[] opt : options) {
+            final String mode = opt[0];
+            boolean selected = mode.equals(current);
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setBackgroundResource(R.drawable.native_card);
+            row.setPadding(EtNative.dp(this, 14), EtNative.dp(this, 12), EtNative.dp(this, 12), EtNative.dp(this, 12));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.setMargins(0, 0, 0, EtNative.dp(this, 8));
+            row.setLayoutParams(lp);
+            LinearLayout texts = new LinearLayout(this);
+            texts.setOrientation(LinearLayout.VERTICAL);
+            texts.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            texts.addView(EtNative.text(this, opt[1], 14, EtNative.INK, selected));
+            TextView sub = EtNative.text(this, opt[2], 11.5f, EtNative.MUTED, false);
+            sub.setPadding(0, EtNative.dp(this, 3), 0, 0);
+            texts.addView(sub);
+            row.addView(texts);
+            if (selected) {
+                TextView tag = chipButton("当前", true);
+                LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                tlp.setMargins(EtNative.dp(this, 10), 0, 0, 0);
+                tag.setLayoutParams(tlp);
+                row.addView(tag);
+            }
+            row.setClickable(true);
+            row.setFocusable(true);
+            row.setOnClickListener(v -> {
+                if (holder[0] != null) holder[0].dismiss();
+                if (mode.equals(current)) return;
+                EtNative.saveThemePref(getApplicationContext(), mode);
+                EtNative.applyTheme(getApplicationContext());
+                AppCompatDelegate.setDefaultNightMode(EtNative.nightModeFor(mode));
+                toast(mode.equals(EtNative.THEME_SYSTEM) ? "已切换为跟随系统" : mode.equals(EtNative.THEME_DARK) ? "已切换为深色模式" : "已切换为浅色模式");
+            });
+            box.addView(row);
+        }
+
+        TextView close = pillButton("关闭", false);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        clp.setMargins(0, EtNative.dp(this, 4), 0, 0);
+        close.setLayoutParams(clp);
+        box.addView(close);
+        holder[0] = showSheet(box, 0.62f);
         close.setOnClickListener(v -> {
             if (holder[0] != null) holder[0].dismiss();
         });
@@ -9327,6 +9436,7 @@ public class NativeHomeActivity extends AppCompatActivity {
         bar.setMax(100);
         bar.setProgress(pct);
         bar.setProgressTintList(android.content.res.ColorStateList.valueOf(isDone ? EtNative.MUTED : EtNative.ACCENT));
+        bar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(EtNative.TRACK));
         LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, EtNative.dp(this, 8));
         blp.setMargins(0, EtNative.dp(this, 9), 0, 0);
         bar.setLayoutParams(blp);
@@ -10493,6 +10603,7 @@ public class NativeHomeActivity extends AppCompatActivity {
         progressBar.setMax(100);
         progressBar.setProgress(0);
         progressBar.setProgressTintList(android.content.res.ColorStateList.valueOf(EtNative.ACCENT));
+        progressBar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(EtNative.TRACK));
         content.addView(progressBar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, EtNative.dp(this, 8)));
         final TextView statusView = EtNative.text(this, "准备下载…（0%）", 12.5f, EtNative.MUTED, false);
         statusView.setPadding(0, EtNative.dp(this, 8), 0, 0);

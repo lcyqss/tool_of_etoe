@@ -20,7 +20,7 @@
             android:layout_weight="1"
             android:textSize="13sp"
             android:textStyle="bold"
-            android:textColor="#1C1B18"
+            android:textColor="@color/etoe_ink"
             android:text="今天" />
 
         <TextView
@@ -28,55 +28,55 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:textSize="11sp"
-            android:textColor="#7A776F" />
+            android:textColor="@color/etoe_muted" />
     </LinearLayout>
 
     <LinearLayout android:id="@+id/widget_row1" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical" android:layout_marginTop="4dp" android:paddingTop="3dp" android:paddingBottom="3dp">
         <TextView android:id="@+id/widget_check1" android:layout_width="26dp" android:layout_height="26dp" android:gravity="center" android:textSize="13sp" android:textColor="#FFFFFF" android:background="@drawable/widget_check_bg" />
-        <TextView android:id="@+id/widget_t1" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="10dp" android:maxLines="1" android:ellipsize="end" android:textSize="13sp" android:textColor="#1C1B18" />
-        <TextView android:id="@+id/widget_time1" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="6dp" android:textSize="11sp" android:textColor="#7A776F" />
+        <TextView android:id="@+id/widget_t1" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="10dp" android:maxLines="1" android:ellipsize="end" android:textSize="13sp" android:textColor="@color/etoe_ink" />
+        <TextView android:id="@+id/widget_time1" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="6dp" android:textSize="11sp" android:textColor="@color/etoe_muted" />
     </LinearLayout>
 
     <LinearLayout android:id="@+id/widget_row2" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical" android:layout_marginTop="4dp" android:paddingTop="3dp" android:paddingBottom="3dp">
         <TextView android:id="@+id/widget_check2" android:layout_width="26dp" android:layout_height="26dp" android:gravity="center" android:textSize="13sp" android:textColor="#FFFFFF" android:background="@drawable/widget_check_bg" />
-        <TextView android:id="@+id/widget_t2" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="10dp" android:maxLines="1" android:ellipsize="end" android:textSize="13sp" android:textColor="#1C1B18" />
-        <TextView android:id="@+id/widget_time2" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="6dp" android:textSize="11sp" android:textColor="#7A776F" />
+        <TextView android:id="@+id/widget_t2" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="10dp" android:maxLines="1" android:ellipsize="end" android:textSize="13sp" android:textColor="@color/etoe_ink" />
+        <TextView android:id="@+id/widget_time2" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="6dp" android:textSize="11sp" android:textColor="@color/etoe_muted" />
     </LinearLayout>
 
     <LinearLayout android:id="@+id/widget_row3" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical" android:layout_marginTop="4dp" android:paddingTop="3dp" android:paddingBottom="3dp">
         <TextView android:id="@+id/widget_check3" android:layout_width="26dp" android:layout_height="26dp" android:gravity="center" android:textSize="13sp" android:textColor="#FFFFFF" android:background="@drawable/widget_check_bg" />
-        <TextView android:id="@+id/widget_t3" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="10dp" android:maxLines="1" android:ellipsize="end" android:textSize="13sp" android:textColor="#1C1B18" />
-        <TextView android:id="@+id/widget_time3" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="6dp" android:textSize="11sp" android:textColor="#7A776F" />
+        <TextView android:id="@+id/widget_t3" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="10dp" android:maxLines="1" android:ellipsize="end" android:textSize="13sp" android:textColor="@color/etoe_ink" />
+        <TextView android:id="@+id/widget_time3" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="6dp" android:textSize="11sp" android:textColor="@color/etoe_muted" />
     </LinearLayout>
 
     <LinearLayout android:id="@+id/widget_row4" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical" android:layout_marginTop="4dp" android:paddingTop="3dp" android:paddingBottom="3dp">
         <TextView android:id="@+id/widget_check4" android:layout_width="26dp" android:layout_height="26dp" android:gravity="center" android:textSize="13sp" android:textColor="#FFFFFF" android:background="@drawable/widget_check_bg" />
-        <TextView android:id="@+id/widget_t4" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="10dp" android:maxLines="1" android:ellipsize="end" android:textSize="13sp" android:textColor="#1C1B18" />
-        <TextView android:id="@+id/widget_time4" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="6dp" android:textSize="11sp" android:textColor="#7A776F" />
+        <TextView android:id="@+id/widget_t4" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="10dp" android:maxLines="1" android:ellipsize="end" android:textSize="13sp" android:textColor="@color/etoe_ink" />
+        <TextView android:id="@+id/widget_time4" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="6dp" android:textSize="11sp" android:textColor="@color/etoe_muted" />
     </LinearLayout>
 
     <LinearLayout android:id="@+id/widget_row5" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical" android:layout_marginTop="4dp" android:paddingTop="3dp" android:paddingBottom="3dp">
         <TextView android:id="@+id/widget_check5" android:layout_width="26dp" android:layout_height="26dp" android:gravity="center" android:textSize="13sp" android:textColor="#FFFFFF" android:background="@drawable/widget_check_bg" />
-        <TextView android:id="@+id/widget_t5" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="10dp" android:maxLines="1" android:ellipsize="end" android:textSize="13sp" android:textColor="#1C1B18" />
-        <TextView android:id="@+id/widget_time5" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="6dp" android:textSize="11sp" android:textColor="#7A776F" />
+        <TextView android:id="@+id/widget_t5" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="10dp" android:maxLines="1" android:ellipsize="end" android:textSize="13sp" android:textColor="@color/etoe_ink" />
+        <TextView android:id="@+id/widget_time5" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="6dp" android:textSize="11sp" android:textColor="@color/etoe_muted" />
     </LinearLayout>
 
     <LinearLayout android:id="@+id/widget_row6" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical" android:layout_marginTop="4dp" android:paddingTop="3dp" android:paddingBottom="3dp">
         <TextView android:id="@+id/widget_check6" android:layout_width="26dp" android:layout_height="26dp" android:gravity="center" android:textSize="13sp" android:textColor="#FFFFFF" android:background="@drawable/widget_check_bg" />
-        <TextView android:id="@+id/widget_t6" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="10dp" android:maxLines="1" android:ellipsize="end" android:textSize="13sp" android:textColor="#1C1B18" />
-        <TextView android:id="@+id/widget_time6" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="6dp" android:textSize="11sp" android:textColor="#7A776F" />
+        <TextView android:id="@+id/widget_t6" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="10dp" android:maxLines="1" android:ellipsize="end" android:textSize="13sp" android:textColor="@color/etoe_ink" />
+        <TextView android:id="@+id/widget_time6" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="6dp" android:textSize="11sp" android:textColor="@color/etoe_muted" />
     </LinearLayout>
 
     <LinearLayout android:id="@+id/widget_row7" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical" android:layout_marginTop="4dp" android:paddingTop="3dp" android:paddingBottom="3dp">
         <TextView android:id="@+id/widget_check7" android:layout_width="26dp" android:layout_height="26dp" android:gravity="center" android:textSize="13sp" android:textColor="#FFFFFF" android:background="@drawable/widget_check_bg" />
-        <TextView android:id="@+id/widget_t7" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="10dp" android:maxLines="1" android:ellipsize="end" android:textSize="13sp" android:textColor="#1C1B18" />
-        <TextView android:id="@+id/widget_time7" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="6dp" android:textSize="11sp" android:textColor="#7A776F" />
+        <TextView android:id="@+id/widget_t7" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="10dp" android:maxLines="1" android:ellipsize="end" android:textSize="13sp" android:textColor="@color/etoe_ink" />
+        <TextView android:id="@+id/widget_time7" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="6dp" android:textSize="11sp" android:textColor="@color/etoe_muted" />
     </LinearLayout>
 
     <LinearLayout android:id="@+id/widget_row8" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical" android:layout_marginTop="4dp" android:paddingTop="3dp" android:paddingBottom="3dp">
         <TextView android:id="@+id/widget_check8" android:layout_width="26dp" android:layout_height="26dp" android:gravity="center" android:textSize="13sp" android:textColor="#FFFFFF" android:background="@drawable/widget_check_bg" />
-        <TextView android:id="@+id/widget_t8" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="10dp" android:maxLines="1" android:ellipsize="end" android:textSize="13sp" android:textColor="#1C1B18" />
-        <TextView android:id="@+id/widget_time8" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="6dp" android:textSize="11sp" android:textColor="#7A776F" />
+        <TextView android:id="@+id/widget_t8" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="10dp" android:maxLines="1" android:ellipsize="end" android:textSize="13sp" android:textColor="@color/etoe_ink" />
+        <TextView android:id="@+id/widget_time8" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="6dp" android:textSize="11sp" android:textColor="@color/etoe_muted" />
     </LinearLayout>
 
     <!-- 竖直弹簧：把分页栏顶到小部件最下方，位置固定好点 -->
@@ -99,7 +99,7 @@
             android:gravity="center"
             android:text="‹"
             android:textSize="17sp"
-            android:textColor="#7A776F" />
+            android:textColor="@color/etoe_muted" />
 
         <TextView
             android:id="@+id/widget_page"
@@ -108,7 +108,7 @@
             android:layout_marginStart="2dp"
             android:layout_marginEnd="2dp"
             android:textSize="11sp"
-            android:textColor="#7A776F"
+            android:textColor="@color/etoe_muted"
             android:text="1/1" />
 
         <TextView
@@ -118,7 +118,7 @@
             android:gravity="center"
             android:text="›"
             android:textSize="17sp"
-            android:textColor="#7A776F" />
+            android:textColor="@color/etoe_muted" />
 
         <!-- 占位弹簧：RemoteViews 只支持白名单控件，不能用裸 View，所以用空 TextView -->
         <TextView
@@ -131,7 +131,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:textSize="11sp"
-            android:textColor="#7A776F"
+            android:textColor="@color/etoe_muted"
             android:text="打开" />
     </LinearLayout>
 </LinearLayout>

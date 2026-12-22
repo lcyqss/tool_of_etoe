@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="colorPrimary">#237A66</color>
+    <color name="colorPrimaryDark">#101312</color>
+    <color name="colorAccent">#58C2A3</color>
+
+    <!-- 深色主题：保持同一组语义色名，界面与原生代码共用 -->
+    <color name="etoe_on_accent">#FFFFFF</color>
+    <color name="etoe_bg">#101312</color>
+    <color name="etoe_card">#1A1E1C</color>
+    <color name="etoe_ink">#ECEAE3</color>
+    <color name="etoe_ink_soft">#BBB7AC</color>
+    <color name="etoe_muted">#9B978C</color>
+    <color name="etoe_muted_2">#76736B</color>
+    <color name="etoe_line">#2A2E2B</color>
+    <color name="etoe_line_strong">#383D39</color>
+    <color name="etoe_chip">#262A27</color>
+    <color name="etoe_circle_stroke">#5C6059</color>
+    <color name="etoe_accent">#58C2A3</color>
+    <color name="etoe_accent_fill">#237A66</color>
+    <color name="etoe_accent_weak">#1A302A</color>
+    <color name="etoe_warn">#E0A458</color>
+    <color name="etoe_warn_weak">#3A2C1A</color>
+    <color name="etoe_danger">#F0796B</color>
+    <color name="etoe_hint">#7E7B72</color>
+    <color name="etoe_track">#2E3A36</color>
+    <color name="etoe_check_stroke">#3D6B5D</color>
+    <color name="etoe_done_bg">#1D2F2A</color>
+</resources>

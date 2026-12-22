@@ -15,17 +15,16 @@
         <item name="android:background">@null</item>
     </style>
 
-
     <style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen">
         <item name="android:background">@drawable/splash</item>
     </style>
 
-    <style name="AppTheme.Native" parent="Theme.AppCompat.Light.NoActionBar">
+    <!-- 原生主界面：跟随系统/应用内深浅色设置（DayNight + 同名夜间资源） -->
+    <style name="AppTheme.Native" parent="Theme.AppCompat.DayNight.NoActionBar">
         <item name="android:fontFamily">sans</item>
-        <item name="android:windowLightStatusBar">true</item>
-        <item name="android:statusBarColor">#F6F5F2</item>
-        <item name="android:navigationBarColor">#FFFFFF</item>
-        <item name="android:windowLightNavigationBar">true</item>
-        <item name="android:colorAccent">#1F6F5C</item>
+        <item name="android:windowBackground">@color/etoe_bg</item>
+        <item name="android:statusBarColor">@color/etoe_bg</item>
+        <item name="android:navigationBarColor">@color/etoe_card</item>
+        <item name="android:colorAccent">@color/etoe_accent</item>
     </style>
 </resources>

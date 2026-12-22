@@ -27,6 +27,7 @@ public class EtProgressWidgetProvider extends AppWidgetProvider {
     }
 
     static RemoteViews build(Context c) {
+        EtNative.applySystemTheme(c);
         RemoteViews rv = new RemoteViews(c.getPackageName(), R.layout.etoe_progress_widget);
 
         int total = 0;
@@ -52,6 +53,9 @@ public class EtProgressWidgetProvider extends AppWidgetProvider {
         int left = Math.max(0, total - done);
         rv.setTextViewText(R.id.progress_value, done + "/" + total);
         rv.setTextViewText(R.id.progress_left, total == 0 ? "今天空着" : (left == 0 ? "全部完成" : "还剩 " + left + " 件"));
+        rv.setTextColor(R.id.progress_title, EtNative.MUTED);
+        rv.setTextColor(R.id.progress_value, EtNative.INK);
+        rv.setTextColor(R.id.progress_left, EtNative.MUTED);
         rv.setProgressBar(R.id.progress_bar, Math.max(1, total), done, false);
 
         Intent open = new Intent(c, NativeHomeActivity.class);

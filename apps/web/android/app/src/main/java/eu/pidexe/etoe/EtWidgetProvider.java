@@ -83,6 +83,7 @@ public class EtWidgetProvider extends AppWidgetProvider {
     }
 
     private static RemoteViews build(Context c, int widgetId) {
+        EtNative.applySystemTheme(c);
         RemoteViews rv = new RemoteViews(c.getPackageName(), R.layout.etoe_widget);
         AppWidgetManager manager = AppWidgetManager.getInstance(c);
 
@@ -151,7 +152,7 @@ public class EtWidgetProvider extends AppWidgetProvider {
             rv.setTextViewText(TITLE_IDS[0], "今天空着");
             rv.setTextViewText(TIME_IDS[0], "");
             rv.setInt(TITLE_IDS[0], "setPaintFlags", 0);
-            rv.setTextColor(TITLE_IDS[0], android.graphics.Color.parseColor("#1C1B18"));
+            rv.setTextColor(TITLE_IDS[0], EtNative.INK);
             rv.setOnClickPendingIntent(ROW_IDS[0], openPi);
             for (int i = 1; i < MAX_ROWS; i++) rv.setViewVisibility(ROW_IDS[i], View.GONE);
         } else {
@@ -174,7 +175,7 @@ public class EtWidgetProvider extends AppWidgetProvider {
                     rv.setInt(CHECK_IDS[i], "setBackgroundResource", R.drawable.widget_check_bg_done);
                     rv.setTextViewText(CHECK_IDS[i], "✓");
                     rv.setInt(TITLE_IDS[i], "setPaintFlags", android.graphics.Paint.STRIKE_THRU_TEXT_FLAG);
-                    rv.setTextColor(TITLE_IDS[i], android.graphics.Color.parseColor("#9A978E"));
+                    rv.setTextColor(TITLE_IDS[i], EtNative.MUTED_2);
                     // 刚点完的行在原地亮一下，别让它跑到别的页去
                     rv.setInt(ROW_IDS[i], "setBackgroundResource", R.drawable.widget_row_done_bg);
                     rv.setOnClickPendingIntent(ROW_IDS[i], openPi);
@@ -184,7 +185,7 @@ public class EtWidgetProvider extends AppWidgetProvider {
                     // 未完成时不画勾，空圆圈就是"点我完成"的按钮
                     rv.setTextViewText(CHECK_IDS[i], "");
                     rv.setInt(TITLE_IDS[i], "setPaintFlags", 0);
-                    rv.setTextColor(TITLE_IDS[i], android.graphics.Color.parseColor("#1C1B18"));
+                    rv.setTextColor(TITLE_IDS[i], EtNative.INK);
                     rv.setInt(ROW_IDS[i], "setBackgroundResource", R.drawable.widget_row_bg);
                     rv.setOnClickPendingIntent(ROW_IDS[i], openPi);
 
@@ -206,8 +207,8 @@ public class EtWidgetProvider extends AppWidgetProvider {
         rv.setViewVisibility(R.id.widget_page, many ? View.VISIBLE : View.INVISIBLE);
         if (many) {
             rv.setTextViewText(R.id.widget_page, (page + 1) + "/" + pages);
-            rv.setTextColor(R.id.widget_prev, page > 0 ? android.graphics.Color.parseColor("#57544C") : android.graphics.Color.parseColor("#D9D6CD"));
-            rv.setTextColor(R.id.widget_next, page < pages - 1 ? android.graphics.Color.parseColor("#57544C") : android.graphics.Color.parseColor("#D9D6CD"));
+            rv.setTextColor(R.id.widget_prev, page > 0 ? EtNative.INK_SOFT : EtNative.LINE_STRONG);
+            rv.setTextColor(R.id.widget_next, page < pages - 1 ? EtNative.INK_SOFT : EtNative.LINE_STRONG);
 
             rv.setOnClickPendingIntent(R.id.widget_prev, pagePi(c, widgetId, -1));
             rv.setOnClickPendingIntent(R.id.widget_next, pagePi(c, widgetId, +1));
