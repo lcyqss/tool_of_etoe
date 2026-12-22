@@ -8,7 +8,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import type { AppState, DailyPlan, DailyPlanPatch, GoalInput, Instance, Row, SavedView, SavedViewFilters, Settings, Task } from "./types";
+import type { AppState, DailyPlan, DailyPlanPatch, GoalInput, Instance, Row, SavedView, SavedViewFilters, Settings, SharedList, SharedListInvitation, SharedListsSnapshot, Task } from "./types";
 import { addDays, deviceTimezone, todayKey, todayKeyInZone } from "./lib/date";
 import { toRows } from "./lib/recurrence";
 import {
@@ -99,6 +99,10 @@ interface StoreValue {
   queueOffline: (op: NewOutboxOp) => void;
   /** 设置保存成功的时刻（毫秒），0 表示还没保存过 */
   settingsSavedAt: number;
+  /** 协作共享清单（账号对账号共享，不进入导出备份） */
+  sharedLists: SharedList[];
+  sharedInvitations: SharedListInvitation[];
+  setSharedData: (snapshot: SharedListsSnapshot) => void;
   toast: ToastState | null;
   notify: (msg: string, action?: ToastState["action"]) => void;
   dismiss: () => void;
@@ -268,6 +272,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const flushingRef = useRef(false);
   /** 最近一次设置保存成功的时间，用来给用户"已保存"的反馈 */
   const [settingsSavedAt, setSettingsSavedAt] = useState(0);
+  const [sharedLists, setSharedLists] = useState<SharedList[]>([]);
+  const [sharedInvitations, setSharedInvitations] = useState<SharedListInvitation[]>([]);
+  const setSharedData = useCallback((snapshot: SharedListsSnapshot) => {
+    setSharedLists(snapshot.lists);
+    setSharedInvitations(snapshot.invitations);
+  }, []);
   const timer = useRef<number | undefined>(undefined);
   const syncTimer = useRef<number | undefined>(undefined);
   // 实时通道用：当前计划版本 + 最新的 reload 函数
@@ -581,6 +591,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const loadAll = useCallback(async () => {
     // 首屏一次请求拿全（到美西 RTT 大，6 个请求串起来很慢）
     const boot = await api.bootstrap();
+    try {
+      const shared = await api.sharedLists();
+      setSharedLists(shared.lists);
+      setSharedInvitations(shared.invitations);
+    } catch {
+      /* 共享清单加载失败不阻塞主流程 */
+    }
     const projects = boot.projects;
     const active = boot.tasks.filter((t) => t.status !== "archived");
     const archived = boot.tasks.filter((t) => t.status === "archived");
@@ -804,6 +821,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       clearBlockCache();
       setPendingOps(0);
       setState(EMPTY_STATE);
+      setSharedLists([]);
+      setSharedInvitations([]);
       setStatus("anon");
       setOffline(false);
     }
@@ -1963,6 +1982,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     pendingOps,
     queueOffline: queueOp,
     settingsSavedAt,
+    sharedLists,
+    sharedInvitations,
+    setSharedData,
     toast,
     notify,
     dismiss,

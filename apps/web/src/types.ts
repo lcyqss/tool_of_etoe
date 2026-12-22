@@ -1,3 +1,48 @@
+export interface SharedListItem {
+  id: number;
+  text: string;
+  done: boolean;
+  createdBy: number | null;
+  createdByName: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SharedListMember {
+  userId: number;
+  username: string;
+  role: "editor" | "viewer";
+  status: "invited" | "accepted";
+  createdAt: string;
+}
+
+export interface SharedList {
+  id: number;
+  name: string;
+  color: string;
+  ownerId: number;
+  ownerName: string | null;
+  role: "owner" | "editor" | "viewer";
+  createdAt: string;
+  updatedAt: string;
+  items: SharedListItem[];
+  members: SharedListMember[] | null;
+}
+
+export interface SharedListInvitation {
+  listId: number;
+  listName: string;
+  color: string;
+  ownerName: string;
+  role: "editor" | "viewer";
+  createdAt: string;
+}
+
+export interface SharedListsSnapshot {
+  lists: SharedList[];
+  invitations: SharedListInvitation[];
+}
+
 export type Priority = 0 | 1 | 2;
 
 /** 循环规则：与 docs/spec/02 §1.1 一致，只做 4 类 */

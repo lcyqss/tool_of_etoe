@@ -5548,6 +5548,17 @@ export async function registerRoutes(app: FastifyInstance) {
       db.prepare("DELETE FROM task_subtask WHERE user_id = ?").run(id);
       db.prepare("DELETE FROM task_template WHERE user_id = ?").run(id);
       db.prepare("DELETE FROM external_calendar WHERE user_id = ?").run(id);
+      db.prepare("DELETE FROM passkey WHERE user_id = ?").run(id);
+      db.prepare("DELETE FROM passkey_challenge WHERE user_id = ?").run(id);
+      db.prepare("DELETE FROM passkey_login_code WHERE user_id = ?").run(id);
+      db.prepare(
+        "DELETE FROM shared_list_item WHERE list_id IN (SELECT id FROM shared_list WHERE owner_id = ?)",
+      ).run(id);
+      db.prepare(
+        "DELETE FROM shared_list_member WHERE list_id IN (SELECT id FROM shared_list WHERE owner_id = ?)",
+      ).run(id);
+      db.prepare("DELETE FROM shared_list_member WHERE user_id = ?").run(id);
+      db.prepare("DELETE FROM shared_list WHERE owner_id = ?").run(id);
       db.prepare("DELETE FROM calendar_subscription WHERE user_id = ?").run(id);
       db.prepare("DELETE FROM webhook_endpoint WHERE user_id = ?").run(id);
       db.prepare("DELETE FROM api_token WHERE user_id = ?").run(id);

@@ -5,6 +5,7 @@ import websocket from "@fastify/websocket";
 import { db, setState, type UserRow } from "./db.ts";
 import { registerRoutes, recordAuditEvent } from "./routes.ts";
 import { registerPasskeyRoutes } from "./passkeys.ts";
+import { registerSharedListRoutes } from "./sharedLists.ts";
 import { registerCalDav } from "./caldav.ts";
 import { materialize } from "./materialize.ts";
 import { runDueWebhookDeliveries } from "./webhooks.ts";
@@ -63,6 +64,7 @@ await app.register(cors, {
 });
 await registerRoutes(app);
 registerPasskeyRoutes(app, recordAuditEvent);
+registerSharedListRoutes(app, recordAuditEvent);
 registerCalDav(app);
 
 /** 调度 tick：补齐实例 + 心跳时间（docs/spec/02 §2.1） */

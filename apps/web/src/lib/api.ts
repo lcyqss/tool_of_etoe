@@ -1,6 +1,6 @@
 import type { AuthenticationResponseJSON, PublicKeyCredentialCreationOptionsJSON, PublicKeyCredentialRequestOptionsJSON, RegistrationResponseJSON } from "@simplewebauthn/browser";
 import { deviceTimezone } from "./date";
-import type { DailyPlan, DailyPlanPatch, ExternalCalendar, ExternalEventSegment, Goal, GoalInput, Instance, Project, Repeat, SavedView, SavedViewFilters, Settings, Subtask, Task, TaskTemplate, TaskTemplateData, TimeBlock, TimeBlockInput } from "../types";
+import type { DailyPlan, DailyPlanPatch, ExternalCalendar, ExternalEventSegment, Goal, GoalInput, Instance, Project, Repeat, SavedView, SavedViewFilters, Settings, SharedListsSnapshot, Subtask, Task, TaskTemplate, TaskTemplateData, TimeBlock, TimeBlockInput } from "../types";
 
 export class ApiError extends Error {
   status: number;
@@ -884,6 +884,41 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ username, password, ...(totp ? { totp } : {}), timezone: deviceTimezone() }),
     }),
+  sharedLists: () => request<SharedListsSnapshot>("/shared-lists"),
+  createSharedList: (payload: { name: string; color?: string }) =>
+    request<SharedListsSnapshot>("/shared-lists", { method: "POST", body: JSON.stringify(payload) }),
+  updateSharedList: (id: number, patch: { name?: string; color?: string }) =>
+    request<SharedListsSnapshot>(`/shared-lists/${id}`, { method: "PATCH", body: JSON.stringify(patch) }),
+  deleteSharedList: (id: number) =>
+    request<SharedListsSnapshot>(`/shared-lists/${id}`, { method: "DELETE" }),
+  inviteSharedList: (id: number, username: string, role: "editor" | "viewer") =>
+    request<SharedListsSnapshot>(`/shared-lists/${id}/invite`, {
+      method: "POST",
+      body: JSON.stringify({ username, role }),
+    }),
+  updateSharedMember: (id: number, userId: number, role: "editor" | "viewer") =>
+    request<SharedListsSnapshot>(`/shared-lists/${id}/members/${userId}`, {
+      method: "PATCH",
+      body: JSON.stringify({ role }),
+    }),
+  removeSharedMember: (id: number, userId: number) =>
+    request<SharedListsSnapshot>(`/shared-lists/${id}/members/${userId}`, { method: "DELETE" }),
+  respondSharedInvite: (id: number, accept: boolean) =>
+    request<SharedListsSnapshot>(`/shared-lists/${id}/respond`, {
+      method: "POST",
+      body: JSON.stringify({ accept }),
+    }),
+  leaveSharedList: (id: number) =>
+    request<SharedListsSnapshot>(`/shared-lists/${id}/leave`, { method: "POST", body: "{}" }),
+  createSharedItem: (id: number, text: string) =>
+    request<SharedListsSnapshot>(`/shared-lists/${id}/items`, { method: "POST", body: JSON.stringify({ text }) }),
+  updateSharedItem: (id: number, itemId: number, patch: { text?: string; done?: boolean }) =>
+    request<SharedListsSnapshot>(`/shared-lists/${id}/items/${itemId}`, {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    }),
+  deleteSharedItem: (id: number, itemId: number) =>
+    request<SharedListsSnapshot>(`/shared-lists/${id}/items/${itemId}`, { method: "DELETE" }),
   passkeys: () => request<{ items: ApiPasskey[] }>("/auth/passkeys"),
   passkeyRegisterOptions: (name?: string) =>
     request<{ challengeId: string; options: PublicKeyCredentialCreationOptionsJSON }>(

@@ -416,6 +416,43 @@ function initAuditLog(): void {
   `);
 }
 
+function initSharedLists(): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS shared_list (
+      id         INTEGER PRIMARY KEY,
+      owner_id   INTEGER NOT NULL,
+      name       TEXT NOT NULL,
+      color      TEXT NOT NULL DEFAULT '#3B6FD4',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      deleted_at TEXT
+    );
+    CREATE TABLE IF NOT EXISTS shared_list_member (
+      list_id    INTEGER NOT NULL,
+      user_id    INTEGER NOT NULL,
+      role       TEXT NOT NULL DEFAULT 'editor',
+      status     TEXT NOT NULL DEFAULT 'invited',
+      invited_by INTEGER NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (list_id, user_id)
+    );
+    CREATE TABLE IF NOT EXISTS shared_list_item (
+      id         INTEGER PRIMARY KEY,
+      list_id    INTEGER NOT NULL,
+      text       TEXT NOT NULL,
+      done       INTEGER NOT NULL DEFAULT 0,
+      position   INTEGER NOT NULL DEFAULT 0,
+      created_by INTEGER,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS ix_shared_list_owner ON shared_list(owner_id, deleted_at);
+    CREATE INDEX IF NOT EXISTS ix_shared_list_member_user ON shared_list_member(user_id, status);
+    CREATE INDEX IF NOT EXISTS ix_shared_list_item_list ON shared_list_item(list_id, position, id);
+  `);
+}
+
 function initPasskeys(): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS passkey (
@@ -548,6 +585,7 @@ function runMigrations(): void {
     { version: 22, name: "webhook-filters-response", up: initWebhookFiltersAndResponse },
     { version: 23, name: "audit-log", up: initAuditLog },
     { version: 24, name: "passkeys", up: initPasskeys },
+    { version: 25, name: "shared-lists", up: initSharedLists },
   ];
   for (const m of migrations) {
     if (applied.has(m.version)) continue;

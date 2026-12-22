@@ -21,6 +21,7 @@ import { ReviewDialog } from "./components/ReviewDialog";
 import { FocusTimer } from "./components/FocusTimer";
 import { TokenPanel } from "./components/TokenPanel";
 import { PasskeyPanel } from "./components/PasskeyPanel";
+import { SharedListsView } from "./components/SharedListsView";
 import { WebhookPanel } from "./components/WebhookPanel";
 import { CalendarSubscriptionPanel } from "./components/CalendarSubscriptionPanel";
 import { ReminderDiagnosticsPanel } from "./components/ReminderDiagnosticsPanel";
@@ -43,6 +44,7 @@ type View =
   | { kind: "today" }
   | { kind: "calendar" }
   | { kind: "inbox" }
+  | { kind: "shared" }
   | { kind: "goals" }
   | { kind: "project"; id: number }
   | { kind: "tag"; name: string }
@@ -249,7 +251,9 @@ function Shell() {
         ? "日历"
         : view.kind === "inbox"
           ? "收集箱"
-          : view.kind === "goals"
+          : view.kind === "shared"
+            ? "共享清单"
+            : view.kind === "goals"
             ? "目标"
             : view.kind === "project"
               ? state.projects.find((p) => p.id === view.id)?.name ?? "项目"
@@ -369,6 +373,7 @@ function Shell() {
             />
           )}
           {view.kind === "inbox" && <InboxView onOpen={setEditing} />}
+          {view.kind === "shared" && <SharedListsView />}
           {view.kind === "goals" && <GoalsView />}
           {view.kind === "project" && (
             <TaskList
@@ -579,7 +584,7 @@ function Sidebar({
   onNewView: () => void;
   onEditView: (v: SavedView) => void;
 }) {
-  const { state, me, today } = useStore();
+  const { state, me, today, sharedInvitations } = useStore();
   const [projectsOpen, setProjectsOpen] = useState(true);
   const [tagsOpen, setTagsOpen] = useState(true);
   const [viewsOpen, setViewsOpen] = useState(true);
@@ -649,6 +654,11 @@ function Sidebar({
           <Inbox size={16} />
           收集箱
           {inboxCount > 0 && <span className="count">{inboxCount}</span>}
+        </button>
+        <button className={`nav${view.kind === "shared" ? " on" : ""}`} onClick={() => setView({ kind: "shared" })}>
+          <Users size={16} />
+          共享清单
+          {sharedInvitations.length > 0 && <span className="count">{sharedInvitations.length}</span>}
         </button>
         <button className={`nav${view.kind === "goals" ? " on" : ""}`} onClick={() => setView({ kind: "goals" })}>
           <Target size={16} />
@@ -953,6 +963,13 @@ function MoreSheet({
           >
             <Target size={18} />
             <span>目标</span>
+          </button>
+          <button
+            className={`more-item${view.kind === "shared" ? " on" : ""}`}
+            onClick={() => setView({ kind: "shared" })}
+          >
+            <Users size={18} />
+            <span>共享清单</span>
           </button>
           <button className="more-item" onClick={onOpenTemplates}>
             <Bookmark size={18} />
