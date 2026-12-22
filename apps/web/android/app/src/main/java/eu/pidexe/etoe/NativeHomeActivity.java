@@ -43,14 +43,20 @@ import android.widget.Toast;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
+import androidx.core.content.FileProvider;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Calendar;
@@ -76,6 +82,8 @@ public class NativeHomeActivity extends AppCompatActivity {
     private static final int REQ_IMPORT_JSON = 9203;
     private String pendingExportContent = "";
     private String pendingExportName = "";
+    private volatile boolean updateDownloadCancel = false;
+    private String pendingInstallPath = "";
     private static final String DEFAULT_SERVER = "https://etoe.pidexe.eu.org";
     private static final String[] TAB_LABELS = { "今日", "日程", "收集箱", "我的" };
     private static final String[] CAL_COLORS = { "#7c5cd6", "#3b6fd4", "#1f8a6d", "#d97706", "#c2410c", "#0e7490" };
@@ -367,6 +375,15 @@ public class NativeHomeActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (!pendingInstallPath.isEmpty()) {
+            boolean canInstall = Build.VERSION.SDK_INT < 26 || getPackageManager().canRequestPackageInstalls();
+            if (canInstall) {
+                String path = pendingInstallPath;
+                pendingInstallPath = "";
+                File apk = new File(path);
+                if (apk.exists()) installDownloadedApk(apk);
+            }
+        }
         if (EtStore.token(this).isEmpty()) return;
         loadCache();
         render();
@@ -10443,7 +10460,6 @@ public class NativeHomeActivity extends AppCompatActivity {
         final int latestCode = manifest.optInt("versionCode", 0);
         String latestName = EtNative.str(manifest, "versionName", "");
         String notes = EtNative.str(manifest, "notes", "");
-        final String apkUrl = EtAppUpdate.resolveApkUrl(this, manifest);
         String current = EtAppUpdate.versionName(this);
         String message = (notes.isEmpty() ? "包含最新改进与修复。" : notes) + "\n\n当前版本：v" + current + "\n新版本：v" + latestName;
         new AlertDialog.Builder(this)
@@ -10451,14 +10467,193 @@ public class NativeHomeActivity extends AppCompatActivity {
             .setMessage(message)
             .setNegativeButton("稍后", null)
             .setNeutralButton("跳过此版本", (d, w) -> EtStore.prefs(getApplicationContext()).edit().putInt("app_update_skip_code", latestCode).apply())
-            .setPositiveButton("下载更新", (d, w) -> {
-                try {
-                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(apkUrl)));
-                } catch (Exception e) {
-                    toast("无法打开浏览器，请手动访问 " + apkUrl);
-                }
-            })
+            .setPositiveButton("应用内更新", (d, w) -> startInAppUpdate(manifest))
             .show();
+    }
+
+    private String bytesToHex(byte[] data) {
+        StringBuilder sb = new StringBuilder(data.length * 2);
+        for (byte b : data) sb.append(String.format(Locale.US, "%02x", b & 0xff));
+        return sb.toString();
+    }
+
+    private void startInAppUpdate(final JSONObject manifest) {
+        final int code = manifest.optInt("versionCode", 0);
+        final String versionName = EtNative.str(manifest, "versionName", "");
+        final String url = EtAppUpdate.resolveApkUrl(this, manifest);
+        final String expectedSha = EtNative.str(manifest, "sha256", "").trim().toLowerCase(Locale.ROOT);
+        if (url.isEmpty() || code <= 0) {
+            toast("更新信息不完整，请稍后重试");
+            return;
+        }
+        final LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(EtNative.dp(this, 22), EtNative.dp(this, 8), EtNative.dp(this, 22), 0);
+        final android.widget.ProgressBar progressBar = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        progressBar.setMax(100);
+        progressBar.setProgress(0);
+        progressBar.setProgressTintList(android.content.res.ColorStateList.valueOf(EtNative.ACCENT));
+        content.addView(progressBar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, EtNative.dp(this, 8)));
+        final TextView statusView = EtNative.text(this, "准备下载…（0%）", 12.5f, EtNative.MUTED, false);
+        statusView.setPadding(0, EtNative.dp(this, 8), 0, 0);
+        content.addView(statusView);
+        updateDownloadCancel = false;
+        final AlertDialog dialog = new AlertDialog.Builder(this)
+            .setTitle("正在下载 v" + versionName)
+            .setView(content)
+            .setCancelable(false)
+            .setNegativeButton("取消", (d, w) -> updateDownloadCancel = true)
+            .create();
+        dialog.show();
+        new Thread(() -> {
+            File part = null;
+            File target = null;
+            HttpURLConnection conn = null;
+            InputStream in = null;
+            FileOutputStream out = null;
+            try {
+                File dir = new File(getCacheDir(), "updates");
+                if (!dir.exists() && !dir.mkdirs()) throw new IllegalStateException("无法创建更新缓存目录");
+                final int expectedCode = code;
+                target = new File(dir, "etoe-update-" + expectedCode + ".apk");
+                part = new File(dir, "etoe-update-" + expectedCode + ".apk.part");
+                if (part.exists()) part.delete();
+                if (target.exists()) target.delete();
+                URL u = new URL(url);
+                conn = (HttpURLConnection) u.openConnection();
+                conn.setConnectTimeout(15000);
+                conn.setReadTimeout(30000);
+                conn.setInstanceFollowRedirects(true);
+                conn.setRequestProperty("Accept", "application/octet-stream");
+                int resp = conn.getResponseCode();
+                if (resp >= 400) throw new IllegalStateException("HTTP " + resp);
+                long total = conn.getContentLengthLong();
+                in = conn.getInputStream();
+                out = new FileOutputStream(part);
+                MessageDigest digest = expectedSha.isEmpty() ? null : MessageDigest.getInstance("SHA-256");
+                byte[] buf = new byte[16384];
+                int n;
+                long done = 0;
+                long lastUi = 0;
+                while ((n = in.read(buf)) > 0) {
+                    if (updateDownloadCancel) break;
+                    out.write(buf, 0, n);
+                    if (digest != null) digest.update(buf, 0, n);
+                    done += n;
+                    long now = System.currentTimeMillis();
+                    if (now - lastUi > 150) {
+                        lastUi = now;
+                        final long fDone = done;
+                        final long fTotal = total;
+                        final int pct = fTotal > 0 ? (int) Math.min(99L, fDone * 100L / fTotal) : -1;
+                        runOnUiThread(() -> {
+                            if (destroyed) return;
+                            if (pct >= 0) progressBar.setProgress(pct);
+                            if (fTotal > 0) {
+                                statusView.setText(String.format(Locale.US, "已下载 %d%% · %.2f / %.2f MB", pct, fDone / 1048576.0, fTotal / 1048576.0));
+                            } else {
+                                statusView.setText(String.format(Locale.US, "已下载 %.2f MB", fDone / 1048576.0));
+                            }
+                        });
+                    }
+                }
+                out.flush();
+                out.close();
+                out = null;
+                in.close();
+                in = null;
+                conn.disconnect();
+                conn = null;
+                if (updateDownloadCancel) {
+                    if (part.exists()) part.delete();
+                    return;
+                }
+                if (done == 0) throw new IllegalStateException("下载内容为空");
+                if (total > 0 && done != total) throw new IllegalStateException("下载不完整，请重试");
+                if (digest != null) {
+                    String actualSha = bytesToHex(digest.digest());
+                    if (!actualSha.equalsIgnoreCase(expectedSha)) {
+                        throw new IllegalStateException("安装包校验失败（SHA-256 不匹配）");
+                    }
+                }
+                if (target.exists()) target.delete();
+                if (!part.renameTo(target)) throw new IllegalStateException("保存安装包失败");
+                android.content.pm.PackageInfo archive = getPackageManager().getPackageArchiveInfo(target.getAbsolutePath(), 0);
+                if (archive == null) throw new IllegalStateException("下载的文件不是有效安装包");
+                if (!getPackageName().equals(archive.packageName)) throw new IllegalStateException("安装包包名不匹配");
+                if (Build.VERSION.SDK_INT >= 28 && archive.getLongVersionCode() < expectedCode) {
+                    throw new IllegalStateException("安装包版本低于更新说明");
+                }
+                final File ready = target;
+                runOnUiThread(() -> {
+                    if (destroyed) return;
+                    dialog.dismiss();
+                    toast("下载完成，正在打开安装程序");
+                    installDownloadedApk(ready);
+                });
+            } catch (Exception e) {
+                Log.w("EtNativeSync", "in-app update download failed", e);
+                if (part != null && part.exists()) part.delete();
+                final boolean cancelled = updateDownloadCancel;
+                final String msg = EtNative.messageOf(e);
+                runOnUiThread(() -> {
+                    if (destroyed) return;
+                    dialog.dismiss();
+                    if (cancelled) {
+                        toast("已取消下载");
+                        return;
+                    }
+                    new AlertDialog.Builder(this)
+                        .setTitle("下载更新失败")
+                        .setMessage(msg + "\n\n可以改用系统浏览器下载安装包。")
+                        .setNegativeButton("关闭", null)
+                        .setPositiveButton("浏览器下载", (d, w) -> {
+                            try {
+                                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+                            } catch (Exception ex) {
+                                toast("无法打开浏览器，请手动访问 " + url);
+                            }
+                        })
+                        .show();
+                });
+            } finally {
+                try { if (out != null) out.close(); } catch (Exception ignored) {}
+                try { if (in != null) in.close(); } catch (Exception ignored) {}
+                try { if (conn != null) conn.disconnect(); } catch (Exception ignored) {}
+            }
+        }, "etoe-app-update-download").start();
+    }
+
+    private void installDownloadedApk(File apk) {
+        if (apk == null || !apk.exists()) {
+            toast("安装包已不存在，请重新检查更新");
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
+            pendingInstallPath = apk.getAbsolutePath();
+            new AlertDialog.Builder(this)
+                .setTitle("允许安装更新")
+                .setMessage("系统需要允许 eToe 安装应用更新。跳转后打开「允许来自此来源的应用」，返回后会自动继续；系统仍会要求确认覆盖安装。")
+                .setNegativeButton("取消", (d, w) -> pendingInstallPath = "")
+                .setPositiveButton("去允许", (d, w) -> {
+                    try {
+                        startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
+                    } catch (Exception e) {
+                        toast("请在系统设置中允许 eToe 安装未知应用");
+                    }
+                })
+                .show();
+            return;
+        }
+        try {
+            Uri uri = FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", apk);
+            Intent i = new Intent(Intent.ACTION_VIEW);
+            i.setDataAndType(uri, "application/vnd.android.package-archive");
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(i);
+        } catch (Exception e) {
+            toast("无法打开安装程序：" + EtNative.messageOf(e));
+        }
     }
 
     private void showDeleteAccountSheet() {
