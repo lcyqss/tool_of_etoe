@@ -3575,16 +3575,16 @@ public class NativeHomeActivity extends AppCompatActivity {
         LinearLayout profile = new LinearLayout(this);
         profile.setOrientation(LinearLayout.HORIZONTAL);
         profile.setGravity(Gravity.CENTER_VERTICAL);
-        profile.setBackgroundResource(R.drawable.native_card_soft);
-        profile.setPadding(EtNative.dp(this, 16), EtNative.dp(this, 15), EtNative.dp(this, 16), EtNative.dp(this, 15));
+        profile.setBackgroundResource(R.drawable.native_card);
+        profile.setPadding(EtNative.dp(this, 16), EtNative.dp(this, 14), EtNative.dp(this, 16), EtNative.dp(this, 14));
         LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        plp.setMargins(0, EtNative.dp(this, 4), 0, EtNative.dp(this, 6));
+        plp.setMargins(0, EtNative.dp(this, 4), 0, EtNative.dp(this, 2));
         profile.setLayoutParams(plp);
 
         TextView avatar = EtNative.text(this, username.isEmpty() ? "e" : username.substring(0, 1).toUpperCase(Locale.US), 18, EtNative.ACCENT, true);
         avatar.setGravity(Gravity.CENTER);
-        avatar.setBackground(EtNative.rounded(EtNative.ACCENT_WEAK, Color.TRANSPARENT, EtNative.dp(this, 21)));
-        avatar.setLayoutParams(new LinearLayout.LayoutParams(EtNative.dp(this, 42), EtNative.dp(this, 42)));
+        avatar.setBackground(EtNative.rounded(EtNative.ACCENT_WEAK, Color.TRANSPARENT, EtNative.dp(this, 22)));
+        avatar.setLayoutParams(new LinearLayout.LayoutParams(EtNative.dp(this, 44), EtNative.dp(this, 44)));
         profile.addView(avatar);
 
         LinearLayout info = new LinearLayout(this);
@@ -3592,11 +3592,11 @@ public class NativeHomeActivity extends AppCompatActivity {
         LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         ilp.setMargins(EtNative.dp(this, 12), 0, 0, 0);
         info.setLayoutParams(ilp);
-        info.addView(EtNative.text(this, username.isEmpty() ? "已登录" : username, 17, EtNative.INK, true));
+        info.addView(EtNative.text(this, username.isEmpty() ? "已登录" : username, 19, EtNative.INK, true));
         String serverText = EtStore.server(this).replaceFirst("^https?://", "");
         if (!version.isEmpty()) serverText = serverText.isEmpty() ? "v" + version : "v" + version + " · " + serverText;
         if (!serverText.isEmpty()) {
-            TextView serverView = EtNative.text(this, serverText, 11.5f, EtNative.MUTED, false);
+            TextView serverView = EtNative.text(this, serverText, 12, EtNative.MUTED, false);
             serverView.setPadding(0, EtNative.dp(this, 3), 0, 0);
             info.addView(serverView);
         }
@@ -3606,35 +3606,38 @@ public class NativeHomeActivity extends AppCompatActivity {
             : "尚未同步";
         if (!EtStore.lastError(this).isEmpty()) syncText = "离线 · 显示缓存";
         if (pending > 0) syncText += " · " + pending + " 项待同步";
-        TextView syncView = EtNative.text(this, syncText, 11.5f, EtNative.MUTED, false);
+        TextView syncView = EtNative.text(this, syncText, 12, EtNative.MUTED, false);
         syncView.setPadding(0, EtNative.dp(this, 3), 0, 0);
         info.addView(syncView);
         profile.addView(info);
         col.addView(profile);
 
         addSectionHeader(col, "效率与回顾", 0, EtNative.MUTED);
-        addMoreItem(col, "统计与复盘", "数据统计、专注趋势与周期复盘报告", false, v -> showReviewStats("stats", 30));
-        addMoreItem(col, "每日规划与日终收尾", "今日重点、容量与收尾记录（离线可用）", false, v -> showDailyRitual("plan"));
-        addMoreItem(col, "专注计时", "番茄钟 / 正计时，结束后自动记录", false, v -> showFocusDialog());
-        addMoreItem(col, "模板管理", "使用、编辑、删除模板，或从已有任务覆盖更新", false, v -> showTemplatePicker());
+        LinearLayout groupEfficiency = addRowGroup(col);
+        addFlatMoreItem(groupEfficiency, "统计与复盘", "数据统计、专注趋势与周期复盘", false, v -> showReviewStats("stats", 30));
+        addFlatMoreItem(groupEfficiency, "每日规划与日终收尾", "今日重点、容量与收尾记录", false, v -> showDailyRitual("plan"));
+        addFlatMoreItem(groupEfficiency, "专注计时", "番茄钟 / 正计时，结束后自动记录", false, v -> showFocusDialog());
+        addFlatMoreItem(groupEfficiency, "模板管理", "使用、编辑或覆盖任务模板", false, v -> showTemplatePicker());
 
         addSectionHeader(col, "组织与检索", 0, EtNative.MUTED);
-        addMoreItem(col, "目标", "追踪数值型目标、进度与截止日期", false, v -> showGoals());
-        addMoreItem(col, "项目与标签", "新建 / 编辑 / 删除项目，按标签查看任务", false, v -> showProjectsTags());
-        addMoreItem(col, "历史记录", "按天查看最近 7 / 30 天的完成与跳过记录", false, v -> showHistory());
-        addMoreItem(col, "保存的视图", "组合关键词、项目、标签、优先级与截止日期筛选", false, v -> showSavedViews());
+        LinearLayout groupOrg = addRowGroup(col);
+        addFlatMoreItem(groupOrg, "目标", "追踪数值目标、进度与截止日期", false, v -> showGoals());
+        addFlatMoreItem(groupOrg, "项目与标签", "管理项目、标签重命名与删除", false, v -> showProjectsTags());
+        addFlatMoreItem(groupOrg, "历史记录", "最近 7 / 30 天完成与跳过记录", false, v -> showHistory());
+        addFlatMoreItem(groupOrg, "保存的视图", "按筛选条件组合保存常用任务列表", false, v -> showSavedViews());
 
         addSectionHeader(col, "日程与同步", 0, EtNative.MUTED);
-        addMoreItem(col, "外部日历", "管理 ICS 订阅、刷新与启停", false, v -> showCalendarManager());
-        addMoreItem(col, "立即同步", "刷新任务、收件箱与日程，补交离线队列", false, v -> refreshFromServer(true));
+        LinearLayout groupSync = addRowGroup(col);
+        addFlatMoreItem(groupSync, "外部日历", "管理 ICS 订阅、刷新与启停", false, v -> showCalendarManager());
+        addFlatMoreItem(groupSync, "立即同步", "刷新任务、收件箱、日程并补交队列", false, v -> refreshFromServer(true));
         if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
             != PackageManager.PERMISSION_GRANTED) {
-            addMoreItem(col, "允许通知", "开启后才能收到到点提醒", false, v -> requestNotificationPermission());
+            addFlatMoreItem(groupSync, "允许通知", "开启后才能收到到点提醒", false, v -> requestNotificationPermission());
         }
         if (Build.VERSION.SDK_INT >= 31) {
             android.app.AlarmManager am = (android.app.AlarmManager) getSystemService(ALARM_SERVICE);
             if (am != null && !am.canScheduleExactAlarms()) {
-                addMoreItem(col, "开启精确闹钟", "避免提醒被系统延迟", false, v -> {
+                addFlatMoreItem(groupSync, "开启精确闹钟", "避免提醒被系统延迟", false, v -> {
                     try {
                         Intent i = new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:" + getPackageName()));
                         startActivity(i);
@@ -3646,11 +3649,12 @@ public class NativeHomeActivity extends AppCompatActivity {
         }
 
         addSectionHeader(col, "账号与数据", 0, EtNative.MUTED);
+        LinearLayout groupAccount = addRowGroup(col);
         int trashCount = boot.optInt("trashCount", 0);
-        addMoreItem(col, "回收站", trashCount > 0 ? trashCount + " 项已删除内容，可恢复或彻底删除" : "恢复或彻底删除已删除内容", false, v -> showTrash());
-        addMoreItem(col, "外观", "深色模式：跟随系统 / 浅色 / 深色", false, v -> showAppearanceSettings());
-        addMoreItem(col, "设置", "提醒与时间、同步与设备、账号安全、外观与数据备份", false, v -> showSettings());
-        addMoreItem(col, "退出登录", "清除本机登录状态和缓存，停止提醒与后台同步", true, v -> confirmLogout());
+        addFlatMoreItem(groupAccount, "回收站", trashCount > 0 ? trashCount + " 项已删除内容，可恢复或彻底删除" : "恢复或彻底删除已删除内容", false, v -> showTrash());
+        addFlatMoreItem(groupAccount, "外观", "跟随系统 / 浅色 / 深色", false, v -> showAppearanceSettings());
+        addFlatMoreItem(groupAccount, "设置", "提醒、设备、账号安全与数据备份", false, v -> showSettings());
+        addFlatMoreItem(groupAccount, "退出登录", "清除本机登录状态和缓存", true, v -> confirmLogout());
 
         TextView foot = EtNative.text(
             this,
@@ -3691,6 +3695,43 @@ public class NativeHomeActivity extends AppCompatActivity {
         row.addView(texts);
         row.addView(EtNative.text(this, "›", 20, EtNative.MUTED, false));
         parent.addView(row);
+    }
+
+    private void addFlatMoreItem(LinearLayout group, String title, String subtitle, boolean danger, View.OnClickListener onClick) {
+        addGroupDivider(group);
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setBackgroundColor(Color.TRANSPARENT);
+        row.setPadding(EtNative.dp(this, 8), EtNative.dp(this, 13), EtNative.dp(this, 4), EtNative.dp(this, 13));
+        row.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        row.setClickable(true);
+        row.setOnClickListener(onClick);
+
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        texts.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView titleView = EtNative.text(this, title, 15f, danger ? EtNative.DANGER : EtNative.INK, false);
+        titleView.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL));
+        texts.addView(titleView);
+        if (subtitle != null && !subtitle.isEmpty()) {
+            TextView sub = EtNative.text(this, subtitle, 12f, EtNative.MUTED, false);
+            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            slp.setMargins(0, EtNative.dp(this, 3), 0, 0);
+            sub.setLayoutParams(slp);
+            sub.setMaxLines(1);
+            sub.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            texts.addView(sub);
+        }
+        row.addView(texts);
+        TextView arrow = EtNative.text(this, "›", 18, hazardColor(danger), false);
+        arrow.setPadding(EtNative.dp(this, 8), 0, 0, 0);
+        row.addView(arrow);
+        group.addView(row);
+    }
+
+    private static int hazardColor(boolean danger) {
+        return danger ? EtNative.DANGER : EtNative.MUTED;
     }
 
     // ---------------- 原生外部日历订阅管理 ----------------
@@ -4189,15 +4230,17 @@ public class NativeHomeActivity extends AppCompatActivity {
 
         LinearLayout tabRow = new LinearLayout(this);
         tabRow.setOrientation(LinearLayout.HORIZONTAL);
+        tabRow.setBackground(EtNative.rounded(EtNative.CHIP, Color.TRANSPARENT, EtNative.dp(this, 12)));
+        tabRow.setPadding(EtNative.dp(this, 3), EtNative.dp(this, 3), EtNative.dp(this, 3), EtNative.dp(this, 3));
         LinearLayout.LayoutParams tabLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        tabLp.setMargins(0, EtNative.dp(this, 2), 0, EtNative.dp(this, 7));
+        tabLp.setMargins(0, EtNative.dp(this, 2), 0, EtNative.dp(this, 8));
         tabRow.setLayoutParams(tabLp);
-        TextView statsTab = chipButton("数据统计", tab.equals("stats"));
+        TextView statsTab = segmentButton("数据统计", tab.equals("stats"), v -> {});
         statsTab.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         tabRow.addView(statsTab);
-        TextView reviewTab = chipButton("复盘报告", tab.equals("review"));
+        TextView reviewTab = segmentButton("复盘报告", tab.equals("review"), v -> {});
         LinearLayout.LayoutParams rtlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        rtlp.setMargins(EtNative.dp(this, 7), 0, 0, 0);
+        rtlp.setMargins(EtNative.dp(this, 3), 0, 0, 0);
         reviewTab.setLayoutParams(rtlp);
         tabRow.addView(reviewTab);
         box.addView(tabRow);
@@ -4205,21 +4248,22 @@ public class NativeHomeActivity extends AppCompatActivity {
         final Dialog[] holder = new Dialog[1];
         LinearLayout rangeRow = new LinearLayout(this);
         rangeRow.setOrientation(LinearLayout.HORIZONTAL);
+        rangeRow.setBackground(EtNative.rounded(EtNative.CHIP, Color.TRANSPARENT, EtNative.dp(this, 11)));
+        rangeRow.setPadding(EtNative.dp(this, 3), EtNative.dp(this, 3), EtNative.dp(this, 3), EtNative.dp(this, 3));
         LinearLayout.LayoutParams rangeLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rangeLp.setMargins(0, 0, 0, EtNative.dp(this, 8));
+        rangeLp.setMargins(0, 0, 0, EtNative.dp(this, 10));
         rangeRow.setLayoutParams(rangeLp);
         int[] ranges = { 7, 14, 30, 90 };
         for (int i = 0; i < ranges.length; i++) {
             final int d = ranges[i];
-            TextView chip = chipButton(d + " 天", days == d);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            if (i > 0) lp.setMargins(EtNative.dp(this, 6), 0, 0, 0);
-            chip.setLayoutParams(lp);
-            chip.setOnClickListener(v -> {
+            TextView chip = segmentButton(d + " 天", days == d, v -> {
                 if (d == days) return;
                 if (holder[0] != null) holder[0].dismiss();
                 showReviewStats(tab, d);
             });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            if (i > 0) lp.setMargins(EtNative.dp(this, 2), 0, 0, 0);
+            chip.setLayoutParams(lp);
             rangeRow.addView(chip);
         }
         box.addView(rangeRow);
@@ -4306,20 +4350,20 @@ public class NativeHomeActivity extends AppCompatActivity {
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
             LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            rlp.setMargins(0, 0, 0, EtNative.dp(this, 6));
+            rlp.setMargins(0, 0, 0, EtNative.dp(this, 7));
             row.setLayoutParams(rlp);
             for (int c = 0; c < 2; c++) {
                 LinearLayout card = new LinearLayout(this);
                 card.setOrientation(LinearLayout.VERTICAL);
                 card.setBackgroundResource(R.drawable.native_card);
-                card.setPadding(EtNative.dp(this, 12), EtNative.dp(this, 10), EtNative.dp(this, 10), EtNative.dp(this, 10));
+                card.setPadding(EtNative.dp(this, 14), EtNative.dp(this, 12), EtNative.dp(this, 12), EtNative.dp(this, 12));
                 LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-                if (c == 1) clp.setMargins(EtNative.dp(this, 6), 0, 0, 0);
+                if (c == 1) clp.setMargins(EtNative.dp(this, 7), 0, 0, 0);
                 card.setLayoutParams(clp);
                 if (idx < cards.size()) {
                     String[] item = cards.get(idx);
-                    card.addView(EtNative.text(this, item[0], 10.5f, EtNative.MUTED, false));
-                    TextView value = EtNative.text(this, item[1], 18, EtNative.INK, true);
+                    card.addView(EtNative.text(this, item[0], 11.5f, EtNative.MUTED, false));
+                    TextView value = EtNative.text(this, item[1], 21, EtNative.INK, true);
                     LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
                     vlp.setMargins(0, EtNative.dp(this, 4), 0, 0);
                     value.setLayoutParams(vlp);
@@ -4327,7 +4371,7 @@ public class NativeHomeActivity extends AppCompatActivity {
                     value.setEllipsize(android.text.TextUtils.TruncateAt.END);
                     card.addView(value);
                     if (item.length > 2 && item[2] != null && !item[2].isEmpty()) {
-                        TextView sub = EtNative.text(this, item[2], 10, EtNative.MUTED, false);
+                        TextView sub = EtNative.text(this, item[2], 11.5f, EtNative.MUTED, false);
                         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
                         slp.setMargins(0, EtNative.dp(this, 4), 0, 0);
                         sub.setLayoutParams(slp);
@@ -7427,37 +7471,38 @@ public class NativeHomeActivity extends AppCompatActivity {
     private void showSettings() {
         LinearLayout box = sheetColumn();
         box.addView(sheetHeader("设置"));
-        TextView desc = EtNative.text(this, "账号与提醒策略会同步到你的所有设备；本机通知权限与静默状态可在对应页面管理。", 12, EtNative.MUTED, false);
+        TextView desc = EtNative.text(this, "账号与提醒策略会同步到你的所有设备。", 12, EtNative.MUTED, false);
         desc.setLineSpacing(EtNative.dp(this, 2), 1f);
         desc.setPadding(0, 0, 0, EtNative.dp(this, 8));
         box.addView(desc);
 
         final Dialog[] holder = new Dialog[1];
-        addMoreItem(box, "提醒与时间", "免打扰、静默、汇总、推迟、时区与每日可用时长", false, v -> {
+        LinearLayout group = addRowGroup(box);
+        addFlatMoreItem(group, "提醒与时间", "免打扰、静默、汇总与时间", false, v -> {
             if (holder[0] != null) holder[0].dismiss();
             showReminderSettings();
         });
-        addMoreItem(box, "同步与设备", "本机提醒开关、通知权限、测试提醒与已登录设备", false, v -> {
+        addFlatMoreItem(group, "同步与设备", "本机提醒、权限与已登录设备", false, v -> {
             if (holder[0] != null) holder[0].dismiss();
             showSyncSettings();
         });
-        addMoreItem(box, "账号与安全", "用户名、密码与两步验证", false, v -> {
+        addFlatMoreItem(group, "账号与安全", "用户名、密码与两步验证", false, v -> {
             if (holder[0] != null) holder[0].dismiss();
             showAccountSettings();
         });
-        addMoreItem(box, "数据与备份", "导出 JSON / ICS、导入恢复、自动备份与清空数据", false, v -> {
+        addFlatMoreItem(group, "数据与备份", "导出 / 导入备份与清空数据", false, v -> {
             if (holder[0] != null) holder[0].dismiss();
             showDataSettings();
         });
-        addMoreItem(box, "底部标签", "选择 1–4 个底部入口，可把保存的视图固定到底部；末尾始终保留「我的」", false, v -> {
+        addFlatMoreItem(group, "底部标签", "选择 1–4 个固定入口或保存的视图", false, v -> {
             if (holder[0] != null) holder[0].dismiss();
             showBottomTabsSettings();
         });
-        addMoreItem(box, "外观", "深色模式：跟随系统 / 浅色 / 深色", false, v -> {
+        addFlatMoreItem(group, "外观", "跟随系统 / 浅色 / 深色", false, v -> {
             if (holder[0] != null) holder[0].dismiss();
             showAppearanceSettings();
         });
-        addMoreItem(box, "关于", "版本信息与浏览器高级管理", false, v -> {
+        addFlatMoreItem(group, "关于", "版本、更新与高级管理", false, v -> {
             if (holder[0] != null) holder[0].dismiss();
             showAboutSettings();
         });
@@ -9593,24 +9638,25 @@ public class NativeHomeActivity extends AppCompatActivity {
         card.addView(EtNative.text(this, username + " · " + ("admin".equals(role) ? "管理员" : "成员") + " · " + EtStore.server(this), 11.5f, EtNative.MUTED, false));
         box.addView(card);
         final Dialog[] holder = new Dialog[1];
-        addMoreItem(box, "检查更新", "当前版本 " + ("v" + version) + " · 检查服务器上的 Android 新版本与更新说明", false, v -> checkAppUpdate(true));
-        addMoreItem(box, "隐私政策", "了解数据如何存储、权限用途与如何删除数据", false, v -> {
+        LinearLayout aboutItems = addRowGroup(box);
+        addFlatMoreItem(aboutItems, "检查更新", "当前版本 " + ("v" + version) + " · 检查 Android 新版本", false, v -> checkAppUpdate(true));
+        addFlatMoreItem(aboutItems, "隐私政策", "了解数据如何存储、权限用途与删除数据", false, v -> {
             if (holder[0] != null) holder[0].dismiss();
             showPrivacyPolicy();
         });
-        addMoreItem(box, "开源许可", "使用的开源组件与许可协议", false, v -> {
+        addFlatMoreItem(aboutItems, "开源许可", "使用的开源组件与许可协议", false, v -> {
             if (holder[0] != null) holder[0].dismiss();
             showOpenSourceLicenses();
         });
-        addMoreItem(box, "问题反馈", "整理问题描述与诊断信息，复制或分享给部署管理员", false, v -> {
+        addFlatMoreItem(aboutItems, "问题反馈", "整理问题与诊断信息，复制或分享", false, v -> {
             if (holder[0] != null) holder[0].dismiss();
             showFeedback();
         });
-        addMoreItem(box, "查看启动引导", "重新查看 eToe 的自托管、今日重点与日程离线介绍", false, v -> {
+        addFlatMoreItem(aboutItems, "查看启动引导", "重新查看自托管、今日重点与离线介绍", false, v -> {
             if (holder[0] != null) holder[0].dismiss();
             showOnboarding(true);
         });
-        addMoreItem(box, "在浏览器中打开网页版", "API 令牌、Webhook" + ("admin".equals(role) ? "、管理员后台" : "") + " 等高级功能请在浏览器中管理", false, v -> openExternalBrowser());
+        addFlatMoreItem(aboutItems, "在浏览器中打开网页版", "API 令牌、Webhook" + ("admin".equals(role) ? "、管理员后台" : "") + " 等高级功能", false, v -> openExternalBrowser());
         TextView close = pillButton("关闭", false);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.setMargins(0, EtNative.dp(this, 12), 0, 0);
@@ -12975,8 +13021,8 @@ public class NativeHomeActivity extends AppCompatActivity {
     private TextView sheetHeader(String title) {
         LinearLayout row = new LinearLayout(this);
         // 标题直接在 box 内左对齐展示；关闭依赖点击空白/返回键
-        TextView tv = EtNative.text(this, title, 17, EtNative.INK, true);
-        tv.setPadding(0, EtNative.dp(this, 6), 0, EtNative.dp(this, 4));
+        TextView tv = EtNative.text(this, title, 19, EtNative.INK, true);
+        tv.setPadding(0, EtNative.dp(this, 4), 0, EtNative.dp(this, 8));
         return tv;
     }
 
