@@ -4,60 +4,42 @@ using System.Windows.Forms;
 
 namespace EtEToe;
 
-/// <summary>托盘面板收集箱「编辑」：修改速记原文（Ctrl+Enter 保存）</summary>
+/// <summary>托盘面板收集箱「编辑」：修改速记原文（Ctrl+Enter 保存）。</summary>
 public sealed class InboxEditForm : Form
 {
-    private readonly TextBox _content = new()
-    {
-        Location = new Point(18, 18),
-        Width = 384,
-        Height = 122,
-        Multiline = true,
-        AcceptsReturn = true,
-        ScrollBars = ScrollBars.Vertical,
-        MaxLength = 2000,
-        Font = new Font("Microsoft YaHei UI", 10f),
-    };
+    private readonly UiTextBox _content = new("速记内容", multiline: true);
+    private readonly Label _error = Ui.Label("", 8.5f, Ui.Danger);
 
-    private readonly Label _error = new()
-    {
-        Location = new Point(18, 146),
-        Width = 384,
-        Height = 20,
-        ForeColor = Color.FromArgb(0xC0, 0x39, 0x2B),
-    };
-
-    public string ContentValue => _content.Text.Trim();
+    public string ContentValue => _content.Value.Trim();
 
     public InboxEditForm(string content)
     {
-        Text = "编辑速记";
+        Text = "编辑速记 · eToe";
         FormBorderStyle = FormBorderStyle.FixedDialog;
         StartPosition = FormStartPosition.CenterScreen;
         TopMost = true;
         ShowInTaskbar = false;
         MaximizeBox = false;
         MinimizeBox = false;
-        ClientSize = new Size(420, 214);
-        BackColor = Color.White;
-        Font = new Font("Microsoft YaHei UI", 9.5f);
+        ClientSize = new Size(480, 262);
+        Ui.ApplyForm(this);
+        AutoScaleMode = AutoScaleMode.None;
 
-        _content.Text = content;
+        _content.Location = new Point(18, 18);
+        _content.Size = new Size(444, 142);
+        _content.Value = content;
+        _content.Inner.MaxLength = 2000;
+        _error.Location = new Point(20, 168);
+        _error.AutoSize = false;
+        _error.Size = new Size(440, 20);
 
-        var save = new Button
-        {
-            Text = "保存",
-            Location = new Point(226, 172),
-            Width = 84,
-            Height = 30,
-            BackColor = Color.FromArgb(0x2F, 0x6F, 0x5E),
-            ForeColor = Color.White,
-            FlatStyle = FlatStyle.Flat,
-        };
-        save.FlatAppearance.BorderSize = 0;
+        var hint = Ui.Label("Ctrl+Enter 保存", 8.5f, Ui.Faint);
+        hint.Location = new Point(20, 214);
+        var cancel = new UiButton("取消", UiButtonKind.Secondary) { Location = new Point(266, 202), Width = 90, Height = 36, DialogResult = DialogResult.Cancel };
+        var save = new UiButton("保存", UiButtonKind.Primary) { Location = new Point(364, 202), Width = 96, Height = 36 };
         save.Click += (_, _) =>
         {
-            if (string.IsNullOrWhiteSpace(_content.Text))
+            if (string.IsNullOrWhiteSpace(_content.Value))
             {
                 _error.Text = "速记内容不能为空";
                 return;
@@ -65,16 +47,8 @@ public sealed class InboxEditForm : Form
             DialogResult = DialogResult.OK;
             Close();
         };
-        var cancel = new Button
-        {
-            Text = "取消",
-            Location = new Point(318, 172),
-            Width = 84,
-            Height = 30,
-            DialogResult = DialogResult.Cancel,
-        };
 
-        _content.KeyDown += (_, e) =>
+        _content.Inner.KeyDown += (_, e) =>
         {
             if (e.KeyCode == Keys.Enter && e.Control)
             {
@@ -82,18 +56,15 @@ public sealed class InboxEditForm : Form
                 save.PerformClick();
             }
         };
-        _content.TextChanged += (_, _) => _error.Text = "";
+        _content.Inner.TextChanged += (_, _) => _error.Text = "";
 
-        Controls.Add(_content);
-        Controls.Add(_error);
-        Controls.Add(save);
-        Controls.Add(cancel);
+        Controls.AddRange(new Control[] { _content, _error, hint, cancel, save });
         AcceptButton = save;
         CancelButton = cancel;
         Shown += (_, _) =>
         {
-            _content.Focus();
-            _content.SelectionStart = _content.TextLength;
+            _content.Inner.Focus();
+            _content.Inner.SelectionStart = _content.Inner.TextLength;
         };
     }
 }

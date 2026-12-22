@@ -5,6 +5,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
@@ -338,6 +339,40 @@ public sealed class Api
         if (!resp.IsSuccessStatusCode) throw new Exception(ErrorMessage(text) ?? $"HTTP {(int)resp.StatusCode}");
         return JsonSerializer.Deserialize<List<ProjectBrief>>(text) ?? new List<ProjectBrief>();
     }
+
+    /// <summary>
+    /// 通用 JSON 请求：供完整主窗口（日程、目标、专注、复盘、回收站、令牌、Webhook）复用。
+    /// path 以 / 开头且不含 /api/v1 前缀；返回解析后的 JsonNode（无响应体时为 null）。
+    /// </summary>
+    public async Task<JsonNode?> SendNodeAsync(
+        HttpMethod method, string server, string token, string path, object? body = null, CancellationToken ct = default)
+    {
+        using var req = new HttpRequestMessage(method, BaseOf(server) + "/api/v1" + path);
+        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        if (body != null)
+            req.Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
+        else if (method == HttpMethod.Post || method == HttpMethod.Patch || method == HttpMethod.Put)
+            req.Content = new StringContent("{}", Encoding.UTF8, "application/json");
+        var resp = await _http.SendAsync(req, ct);
+        var text = await resp.Content.ReadAsStringAsync(ct);
+        if (!resp.IsSuccessStatusCode)
+            throw new ApiException(ErrorMessage(text) ?? $"HTTP {(int)resp.StatusCode}", (int)resp.StatusCode);
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        try { return JsonNode.Parse(text); }
+        catch { return JsonValue.Create(text); }
+    }
+
+    public async Task<JsonNode?> GetNodeAsync(string server, string token, string path, CancellationToken ct = default)
+        => await SendNodeAsync(HttpMethod.Get, server, token, path, null, ct);
+
+    public async Task<JsonNode?> PostNodeAsync(string server, string token, string path, object? body = null, CancellationToken ct = default)
+        => await SendNodeAsync(HttpMethod.Post, server, token, path, body, ct);
+
+    public async Task<JsonNode?> PatchNodeAsync(string server, string token, string path, object body, CancellationToken ct = default)
+        => await SendNodeAsync(HttpMethod.Patch, server, token, path, body, ct);
+
+    public async Task DeleteNodeAsync(string server, string token, string path, CancellationToken ct = default)
+        => await SendNodeAsync(HttpMethod.Delete, server, token, path, null, ct);
 
     public async Task CreateTaskAsync(string server, string token, object payload, CancellationToken ct = default)
     {

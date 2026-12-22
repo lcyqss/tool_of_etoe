@@ -20,6 +20,24 @@ internal static class Program
             return;
         }
 
+        if (args.Any(a => a == "--main-preview"))
+        {
+            MainPreview.Save(args.Skip(1).FirstOrDefault() ?? "main.png");
+            return;
+        }
+
+        if (args.Any(a => a == "--editor-preview"))
+        {
+            EditorPreview.Save(args.Skip(1).FirstOrDefault() ?? "editor.png");
+            return;
+        }
+
+        if (args.Any(a => a == "--main-smoke"))
+        {
+            MainSmoke.Run(args.Skip(1).FirstOrDefault() ?? "main-smoke");
+            return;
+        }
+
         if (args.Any(a => a == "--settings-preview"))
         {
             SettingsPreview.Save(args.Skip(1).FirstOrDefault() ?? "settings.png");

@@ -88,7 +88,8 @@ public sealed class TrayApp : ApplicationContext
         _panel.Hidden += (_, _) => _suppressUntil = DateTime.Now.AddMilliseconds(1500);
 
         var menu = new ContextMenuStrip();
-        menu.Items.Add("打开今日", null, (_, _) => ToastHandler.OpenToday(_state.Server));
+        menu.Items.Add("打开主窗口", null, (_, _) => OpenMainWindow());
+        menu.Items.Add("在浏览器打开今日", null, (_, _) => ToastHandler.OpenToday(_state.Server));
         menu.Items.Add("快速添加…  Ctrl+Alt+N", null, (_, _) => OpenQuickAdd());
         var muteMenu = new ToolStripMenuItem("静默模式");
         muteMenu.DropDownItems.Add("30 分钟", null, async (_, _) => await SetMuteAsync(DateTimeOffset.Now.AddMinutes(30)));
@@ -124,7 +125,7 @@ public sealed class TrayApp : ApplicationContext
             Text = "eToe · 正在启动",
             ContextMenuStrip = menu,
         };
-        _tray.DoubleClick += (_, _) => ToastHandler.OpenToday(_state.Server);
+        _tray.DoubleClick += (_, _) => OpenMainWindow();
 
         // 悬浮小面板：停在图标上 500ms 才弹，左键点击立刻弹
 
@@ -187,6 +188,32 @@ public sealed class TrayApp : ApplicationContext
 
         if (string.IsNullOrEmpty(_state.Token)) BeginLogin();
         else _ = SyncAsync();
+    }
+
+    private MainForm? _mainForm;
+
+    private void OpenMainWindow()
+    {
+        if (string.IsNullOrEmpty(_state.Token))
+        {
+            BeginLogin();
+            if (string.IsNullOrEmpty(_state.Token)) return;
+        }
+        if (_mainForm != null && !_mainForm.IsDisposed)
+        {
+            if (_mainForm.WindowState == FormWindowState.Minimized) _mainForm.WindowState = FormWindowState.Normal;
+            _mainForm.Activate();
+            _mainForm.BringToFront();
+            return;
+        }
+        _mainForm = new MainForm(_state, _api, () =>
+        {
+            _ = SyncAsync();
+            if (_panel.Visible) _panel.RefreshContent();
+        });
+        _mainForm.FormClosed += (_, _) => _mainForm = null;
+        _mainForm.Show();
+        _mainForm.Activate();
     }
 
     // ---------- 全局热键快速添加 ----------
@@ -741,7 +768,6 @@ public sealed class TrayApp : ApplicationContext
     {
         if (string.IsNullOrEmpty(_state.Token) || item.TaskId <= 0) return;
         _panel.HidePanel();
-        var detail = await _api.GetTaskAsync(_state.Server, _state.Token, item.TaskId);
         var projects = new List<ProjectBrief>();
         try
         {
@@ -749,27 +775,10 @@ public sealed class TrayApp : ApplicationContext
         }
         catch
         {
-            // 项目列表拉取失败时仍可编辑其余字段（保持收件箱）
+            // 项目列表拉取失败时仍可编辑其余字段
         }
-        using var form = new TaskEditForm(detail, projects);
+        using var form = new TaskEditorForm(_api, _state, item.TaskId, projects);
         if (form.ShowDialog() != DialogResult.OK) return;
-        var payload = new Dictionary<string, object?>
-        {
-            ["title"] = form.TitleValue,
-            ["startDate"] = form.DateValue,
-            ["dueTime"] = form.DueTimeValue,
-            ["remindAt"] = form.RemindAtValue,
-            ["projectId"] = form.ProjectIdValue,
-            ["priority"] = form.PriorityValue,
-            ["notes"] = form.NotesValue,
-            ["tags"] = form.TagsValue,
-            ["kind"] = form.RepeatKindValue,
-            ["rrule"] = form.RruleValue,
-            ["remindOffsets"] = form.RemindOffsetsValue,
-            ["remindMax"] = form.RemindMaxValue,
-            ["checklist"] = form.ChecklistValue,
-        };
-        await _api.UpdateTaskAsync(_state.Server, _state.Token, detail.Id, payload, detail.Version);
         _tray.ShowBalloonTip(1500, "eToe", "已保存任务", ToolTipIcon.Info);
         await SyncThenRefreshPanelAsync();
     }

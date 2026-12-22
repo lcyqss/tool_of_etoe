@@ -53,9 +53,9 @@ public sealed class SettingsForm : Form
         StartPosition = FormStartPosition.CenterScreen;
         MaximizeBox = false;
         MinimizeBox = false;
-        ClientSize = new Size(470, 660);
-        Font = new Font("Microsoft YaHei UI", 9F);
-        BackColor = Color.FromArgb(0xFB, 0xFA, 0xF7);
+        ClientSize = new Size(490, 680);
+        Font = Ui.F(9f);
+        BackColor = Ui.Bg;
 
         _serverValue.Text = state.Server;
         _userValue.Text = state.Username ?? "读取中…";
@@ -112,7 +112,7 @@ public sealed class SettingsForm : Form
             Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
             FlowDirection = FlowDirection.LeftToRight,
             Padding = new Padding(14, 8, 12, 4),
-            BackColor = Color.FromArgb(0xFB, 0xFA, 0xF7),
+            BackColor = Ui.Bg,
         };
         var tabButtons = new List<Button>();
         void ShowTab(int index)
@@ -120,8 +120,9 @@ public sealed class SettingsForm : Form
             for (var i = 0; i < tableList.Length; i++) tableList[i].Visible = i == index;
             for (var i = 0; i < tabButtons.Count; i++)
             {
-                tabButtons[i].BackColor = i == index ? Color.FromArgb(0x1F, 0x6F, 0x5C) : Color.FromArgb(0xEB, 0xE9, 0xE2);
-                tabButtons[i].ForeColor = i == index ? Color.White : Color.FromArgb(0x57, 0x54, 0x4C);
+                tabButtons[i].BackColor = i == index ? Ui.AccentWeak : Ui.Card;
+                tabButtons[i].ForeColor = i == index ? Ui.Accent : Ui.Muted;
+                tabButtons[i].Font = Ui.F(9f, i == index);
             }
         }
         foreach (var (label, idx) in new[] { ("提醒", 0), ("账号与提醒策略", 1), ("连接与启动", 2), ("帮助与更新", 3) })
@@ -131,11 +132,14 @@ public sealed class SettingsForm : Form
             {
                 Text = label,
                 AutoSize = true,
-                Height = 28,
+                Height = 32,
                 FlatStyle = FlatStyle.Flat,
                 Margin = new Padding(0, 0, 6, 0),
-                Padding = new Padding(4, 0, 4, 0),
+                Padding = new Padding(8, 0, 8, 0),
                 Cursor = Cursors.Hand,
+                BackColor = Ui.Card,
+                ForeColor = Ui.Muted,
+                Font = Ui.F(9f),
             };
             tab.FlatAppearance.BorderSize = 0;
             tab.Click += (_, _) => ShowTab(idxLocal);
@@ -150,9 +154,10 @@ public sealed class SettingsForm : Form
             Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom,
             FlowDirection = FlowDirection.RightToLeft,
             Padding = new Padding(0, 8, 18, 0),
+            BackColor = Ui.Bg,
         };
-        var save = new Button { Text = "保存", Width = 90, Height = 30 };
-        var cancel = new Button { Text = "取消", DialogResult = DialogResult.Cancel, Width = 90, Height = 30 };
+        var save = new UiButton("保存", UiButtonKind.Primary) { Width = 94, Height = 34 };
+        var cancel = new UiButton("取消", UiButtonKind.Secondary) { Width = 88, Height = 34, DialogResult = DialogResult.Cancel };
         save.Click += async (_, _) => await SaveAsync(save);
         buttons.Controls.Add(save);
         buttons.Controls.Add(cancel);
@@ -245,11 +250,12 @@ public sealed class SettingsForm : Form
             ForeColor = Color.FromArgb(0xA0, 0x9C, 0x92),
         });
         Section(helpTable, "完整功能");
-        Hint(helpTable, "日历、目标、复盘、回收站、自动化令牌、Webhook、CalDAV 与导入导出请在网页版管理。");
+        Hint(helpTable, "主窗口已支持今日、日程/时间块、收集箱、目标、专注、统计与复盘、回收站、导出导入备份、API 令牌与出站 Webhook。");
+        Hint(helpTable, "外部日历订阅、CalDAV、管理员后台等高级功能仍可在网页版管理。");
         var openWeb = new Button { Text = "打开网页版", AutoSize = true, Height = 28 };
         openWeb.Click += (_, _) => ToastHandler.OpenToday(_state.Server);
         Row(helpTable, "", openWeb);
-        Hint(helpTable, "托盘面板支持今日清单、快记、收集箱速记编辑与转任务；右键任务可编辑、仅改这一次、跳过或删除。");
+        Hint(helpTable, "托盘悬浮面板支持今日清单、快记、收集箱速记编辑与转任务；双击托盘图标打开完整主窗口。");
 
         Load += async (_, _) =>
         {
@@ -409,9 +415,9 @@ public sealed class SettingsForm : Form
         {
             Text = text,
             AutoSize = true,
-            Font = new Font("Microsoft YaHei UI", 8.5F, FontStyle.Bold),
-            ForeColor = Color.FromArgb(0x8B, 0x87, 0x7D),
-            Margin = new Padding(0, 14, 0, 6),
+            Font = Ui.F(8.5f, true),
+            ForeColor = Ui.Muted,
+            Margin = new Padding(0, 16, 0, 6),
         };
         table.Controls.Add(label, 0, r);
         table.SetColumnSpan(label, 2);
@@ -440,7 +446,7 @@ public sealed class SettingsForm : Form
         {
             Text = text,
             AutoSize = true,
-            ForeColor = Color.FromArgb(0xA0, 0x9C, 0x92),
+            ForeColor = Ui.Faint,
             Margin = new Padding(0, 0, 0, 6),
         };
         table.Controls.Add(label, 0, r);
