@@ -184,6 +184,12 @@ export interface ApiTaskRevision {
   snapshot: ApiTaskSnapshot;
 }
 
+export interface ApiWebhookFilters {
+  projectIds: number[];
+  minPriority: 0 | 1 | 2 | null;
+  tags: string[];
+}
+
 export interface ApiWebhookEndpoint {
   id: number;
   name: string;
@@ -191,6 +197,7 @@ export interface ApiWebhookEndpoint {
   secret: string;
   events: string[];
   headers: Record<string, string>;
+  filters: ApiWebhookFilters;
   createdAt: string;
   updatedAt: string;
   lastDeliveryAt: string | null;
@@ -208,6 +215,7 @@ export interface ApiWebhookDelivery {
   maxAttempts: number;
   lastStatus: number | null;
   lastError: string | null;
+  lastResponse: string;
   nextAttemptAt: string;
   finishedAt: string | null;
   createdAt: string;
@@ -765,11 +773,23 @@ export const api = {
   revokeToken: (id: number) => request<{ ok: true }>(`/tokens/${id}`, { method: "DELETE" }),
 
   webhooks: () => request<{ items: ApiWebhookEndpoint[] }>("/webhooks"),
-  createWebhook: (payload: { name: string; url: string; events: string[]; headers?: Record<string, string> }) =>
+  createWebhook: (payload: {
+    name: string;
+    url: string;
+    events: string[];
+    headers?: Record<string, string>;
+    filters?: ApiWebhookFilters;
+  }) =>
     request<ApiWebhookEndpoint>("/webhooks", { method: "POST", body: JSON.stringify(payload) }),
   updateWebhook: (
     id: number,
-    patch: { name?: string; url?: string; events?: string[]; headers?: Record<string, string> },
+    patch: {
+      name?: string;
+      url?: string;
+      events?: string[];
+      headers?: Record<string, string>;
+      filters?: ApiWebhookFilters;
+    },
   ) => request<ApiWebhookEndpoint>(`/webhooks/${id}`, { method: "PATCH", body: JSON.stringify(patch) }),
   deleteWebhook: (id: number) => request<{ ok: true }>(`/webhooks/${id}`, { method: "DELETE" }),
   testWebhook: (id: number) =>

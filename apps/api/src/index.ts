@@ -7,6 +7,7 @@ import { registerRoutes } from "./routes.ts";
 import { registerCalDav } from "./caldav.ts";
 import { materialize } from "./materialize.ts";
 import { runDueWebhookDeliveries } from "./webhooks.ts";
+import { refreshStaleExternalCalendars } from "./externalCalendar.ts";
 import { nowIso } from "./time.ts";
 
 // 线上 API 在 Caddy / web 容器反代后面：信任 X-Forwarded-* 才能拿到真实客户端 IP、
@@ -90,3 +91,12 @@ const webhookTimer = setInterval(() => {
 }, webhookWorkerMs);
 webhookTimer.unref();
 void runDueWebhookDeliveries();
+
+// 外部日历后台刷新 worker：默认每 10 分钟扫一次超过 30 分钟未抓取的启用订阅（失败 10 分钟内不重试）
+const calendarWorkerRaw = Number(process.env.ETOE_EXTERNAL_CALENDAR_WORKER_MS ?? 10 * 60_000);
+if (Number.isFinite(calendarWorkerRaw) && calendarWorkerRaw > 0) {
+  const calendarTimer = setInterval(() => {
+    void refreshStaleExternalCalendars(30).catch((err) => app.log.error({ err }, "calendar worker failed"));
+  }, Math.max(1000, calendarWorkerRaw));
+  calendarTimer.unref();
+}

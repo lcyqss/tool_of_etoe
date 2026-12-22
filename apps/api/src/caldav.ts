@@ -92,6 +92,20 @@ interface ParsedTask {
   dueTime: string | null;
   rrule: Rrule | null;
   status: string;
+  hasProject: boolean;
+  projectId: number | null;
+  hasChecklist: boolean;
+  checklist: { text: string; done: boolean }[];
+  hasSubtasks: boolean;
+  subtasks: { title: string; done: boolean }[];
+  hasRemindOffsets: boolean;
+  remindOffsets: number[];
+  hasRemindMax: boolean;
+  remindMax: number;
+  hasRemindAt: boolean;
+  remindAt: string | null;
+  hasPauseUntil: boolean;
+  pauseUntil: string | null;
 }
 
 interface ParsedBlock {
@@ -329,6 +343,15 @@ function parseJsonStringArray(raw: string | null | undefined): string[] {
   }
 }
 
+function parseJsonNumberArray(raw: string | null | undefined): number[] {
+  try {
+    const parsed = JSON.parse(raw || "[]") as unknown;
+    return Array.isArray(parsed) ? parsed.filter((x): x is number => typeof x === "number" && Number.isInteger(x)) : [];
+  } catch {
+    return [];
+  }
+}
+
 function parseJsonRrule(raw: string | null | undefined): Rrule | null {
   if (!raw) return null;
   try {
@@ -337,6 +360,44 @@ function parseJsonRrule(raw: string | null | undefined): Rrule | null {
   } catch {
     return null;
   }
+}
+
+function parseStoredChecklist(raw: unknown): { text: string; done: boolean }[] {
+  if (typeof raw !== "string" || !raw.trim()) return [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((x): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x))
+      .map((x) => ({ text: typeof x.text === "string" ? x.text : "", done: x.done === true }))
+      .filter((x) => x.text.length > 0)
+      .slice(0, 20);
+  } catch {
+    return [];
+  }
+}
+
+function storedSubtasks(taskId: number): { title: string; done: boolean }[] {
+  const rows = db
+    .prepare("SELECT title, done FROM task_subtask WHERE task_id = ? ORDER BY sort, id")
+    .all(taskId) as unknown as { title: string; done: number }[];
+  return rows.map((r) => ({ title: r.title, done: r.done === 1 })).slice(0, 30);
+}
+
+function projectNameForTask(userId: number, projectId: number | null): string {
+  if (!projectId) return "";
+  const row = db
+    .prepare("SELECT name FROM project WHERE id = ? AND user_id = ? AND deleted_at IS NULL")
+    .get(projectId, userId) as { name: string } | undefined;
+  return row?.name ?? "";
+}
+
+function projectIdByName(userId: number, name: string): number | null {
+  if (!name) return null;
+  const row = db
+    .prepare("SELECT id FROM project WHERE user_id = ? AND name = ? COLLATE NOCASE AND deleted_at IS NULL")
+    .get(userId, name) as { id: number } | undefined;
+  return row?.id ?? null;
 }
 
 function taskToIcs(user: UserRow, task: TaskRow, uid: string): string {
@@ -367,6 +428,19 @@ function taskToIcs(user: UserRow, task: TaskRow, uid: string): string {
     lines.push(`RRULE:${rruleValue(rrule, !!task.due_time, task.due_time ?? "09:00", user.timezone)}`);
   }
   if (task.status === "paused") lines.push("X-ETOE-STATUS:PAUSED");
+  const projectName = projectNameForTask(user.id, task.project_id ?? null);
+  if (projectName) lines.push(`X-ETOE-PROJECT:${icsEscape(projectName)}`);
+  for (const item of parseStoredChecklist(task.checklist)) {
+    lines.push(`X-ETOE-CHECKLIST;DONE=${item.done ? "TRUE" : "FALSE"}:${icsEscape(item.text)}`);
+  }
+  for (const sub of storedSubtasks(task.id)) {
+    lines.push(`X-ETOE-SUBTASK;DONE=${sub.done ? "TRUE" : "FALSE"}:${icsEscape(sub.title)}`);
+  }
+  const offsets = parseJsonNumberArray(task.remind_offsets);
+  lines.push(`X-ETOE-REMIND-OFFSETS:${(offsets.length ? offsets : [0]).join(",")}`);
+  lines.push(`X-ETOE-REMIND-MAX:${typeof task.remind_max === "number" && task.remind_max >= 1 ? task.remind_max : 3}`);
+  if (task.remind_at) lines.push(`X-ETOE-REMIND-AT:${task.remind_at}`);
+  if (task.pause_until) lines.push(`X-ETOE-PAUSE-UNTIL:${task.pause_until}`);
   lines.push("END:VTODO", "END:VCALENDAR");
   return lines.join("\r\n") + "\r\n";
 }
@@ -736,7 +810,80 @@ function parseTaskPayload(user: UserRow, body: string): ParsedTask {
   const rruleProp = findProp(props, "RRULE");
   const rrule = rruleProp ? parseRruleValue(rruleProp.value, user.timezone, startDate) : null;
   const status = (findProp(props, "STATUS")?.value ?? "").trim().toUpperCase();
-  return { uid, title, notes, priority, tags, startDate, dueTime, rrule, status };
+
+  const projectProp = findProp(props, "X-ETOE-PROJECT");
+  const hasProject = !!projectProp;
+  const projectId = projectProp ? projectIdByName(user.id, icsUnescape(projectProp.value).trim().slice(0, 20)) : null;
+
+  const checklistProps = props.filter((p) => p.name === "X-ETOE-CHECKLIST");
+  const hasChecklist = checklistProps.length > 0;
+  const checklist: { text: string; done: boolean }[] = [];
+  for (const p of checklistProps) {
+    const text = icsUnescape(p.value).trim().slice(0, 60);
+    if (!text) continue;
+    checklist.push({ text, done: (p.params.DONE ?? "").toUpperCase() === "TRUE" });
+    if (checklist.length >= 20) break;
+  }
+
+  const subtaskProps = props.filter((p) => p.name === "X-ETOE-SUBTASK");
+  const hasSubtasks = subtaskProps.length > 0;
+  const subtasks: { title: string; done: boolean }[] = [];
+  for (const p of subtaskProps) {
+    const title = icsUnescape(p.value).trim().slice(0, 80);
+    if (!title) continue;
+    subtasks.push({ title, done: (p.params.DONE ?? "").toUpperCase() === "TRUE" });
+    if (subtasks.length >= 30) break;
+  }
+
+  const offsetsProp = findProp(props, "X-ETOE-REMIND-OFFSETS");
+  const hasRemindOffsets = !!offsetsProp;
+  const remindOffsets: number[] = [];
+  if (offsetsProp) {
+    for (const raw of offsetsProp.value.split(",")) {
+      const n = Number(raw.trim());
+      if (!Number.isInteger(n) || n < -1440 || n > 1440 || remindOffsets.includes(n)) continue;
+      remindOffsets.push(n);
+      if (remindOffsets.length >= 5) break;
+    }
+  }
+  const maxProp = findProp(props, "X-ETOE-REMIND-MAX");
+  const hasRemindMax = !!maxProp;
+  const maxNum = maxProp ? Number(maxProp.value.trim()) : 3;
+  const remindMax = Number.isInteger(maxNum) && maxNum >= 1 && maxNum <= 5 ? maxNum : 3;
+  const remindAtProp = findProp(props, "X-ETOE-REMIND-AT");
+  const hasRemindAt = !!remindAtProp;
+  const remindAtRaw = remindAtProp ? remindAtProp.value.trim() : "";
+  const remindAt = /^([01]\d|2[0-3]):[0-5]\d$/.test(remindAtRaw) ? remindAtRaw : null;
+  const pauseProp = findProp(props, "X-ETOE-PAUSE-UNTIL");
+  const hasPauseUntil = !!pauseProp;
+  const pauseRaw = pauseProp ? pauseProp.value.trim() : "";
+  const pauseUntil = /^\d{4}-\d{2}-\d{2}$/.test(pauseRaw) ? pauseRaw : null;
+
+  return {
+    uid,
+    title,
+    notes,
+    priority,
+    tags,
+    startDate,
+    dueTime,
+    rrule,
+    status,
+    hasProject,
+    projectId,
+    hasChecklist,
+    checklist,
+    hasSubtasks,
+    subtasks,
+    hasRemindOffsets,
+    remindOffsets,
+    hasRemindMax,
+    remindMax,
+    hasRemindAt,
+    remindAt,
+    hasPauseUntil,
+    pauseUntil,
+  };
 }
 
 function parseDurationMs(raw: string): number | null {
@@ -887,6 +1034,17 @@ function softDeleteBlock(user: UserRow, blockId: number): void {
   bumpPlan(user.id);
 }
 
+function replaceDavSubtasks(userId: number, taskId: number, subtasks: { title: string; done: boolean }[]): void {
+  db.prepare("DELETE FROM task_subtask WHERE task_id = ? AND user_id = ?").run(taskId, userId);
+  const stmt = db.prepare(
+    "INSERT INTO task_subtask(user_id, task_id, title, done, sort, created_at) VALUES(?,?,?,?,?,?)",
+  );
+  const ts = nowIso();
+  for (let i = 0; i < subtasks.length; i++) {
+    stmt.run(userId, taskId, subtasks[i].title, subtasks[i].done ? 1 : 0, i, ts);
+  }
+}
+
 function createTaskFromDav(user: UserRow, parsed: ParsedTask): TaskRow {
   const ts = nowIso();
   const info = db
@@ -898,30 +1056,31 @@ function createTaskFromDav(user: UserRow, parsed: ParsedTask): TaskRow {
     )
     .run(
       user.id,
-      null,
+      parsed.hasProject ? parsed.projectId : null,
       parsed.title,
       parsed.notes || null,
       parsed.priority,
       JSON.stringify(parsed.tags),
-      "[]",
+      JSON.stringify(parsed.hasChecklist ? parsed.checklist : []),
       parsed.rrule ? "recurring" : "once",
       parsed.startDate,
       parsed.dueTime,
-      user.all_day_remind_at || "09:00",
+      parsed.hasRemindAt ? parsed.remindAt : user.all_day_remind_at || "09:00",
       parsed.rrule ? JSON.stringify(parsed.rrule) : null,
-      "[0]",
-      3,
+      JSON.stringify(parsed.hasRemindOffsets ? parsed.remindOffsets : [0]),
+      parsed.hasRemindMax ? parsed.remindMax : 3,
       parsed.startDate,
       ts,
       ts,
     );
   const created = db.prepare("SELECT * FROM task WHERE id = ?").get(Number(info.lastInsertRowid)) as unknown as TaskRow;
+  if (parsed.hasSubtasks) replaceDavSubtasks(user.id, created.id, parsed.subtasks);
   recordTaskRevision(null, created);
   materialize(user);
   dispatchWebhookEvent(user.id, "task.created", {
     taskId: created.id,
     title: created.title,
-    projectId: null,
+    projectId: created.project_id,
     kind: created.kind,
     startDate: created.start_date,
     dueTime: created.due_time,
@@ -933,27 +1092,39 @@ function createTaskFromDav(user: UserRow, parsed: ParsedTask): TaskRow {
 function updateTaskFromDav(user: UserRow, before: TaskRow, parsed: ParsedTask): TaskRow {
   const ts = nowIso();
   const nextKind = parsed.rrule ? "recurring" : "once";
-  const remindAt = before.remind_at ?? (parsed.dueTime ? null : user.all_day_remind_at || "09:00");
+  const remindAt = parsed.hasRemindAt ? parsed.remindAt : (before.remind_at ?? (parsed.dueTime ? null : user.all_day_remind_at || "09:00"));
+  const projectId = parsed.hasProject ? parsed.projectId : before.project_id;
+  const checklist = parsed.hasChecklist ? parsed.checklist : parseStoredChecklist(before.checklist);
+  const remindOffsets = parsed.hasRemindOffsets ? parsed.remindOffsets : parseJsonNumberArray(before.remind_offsets);
+  const remindMax = parsed.hasRemindMax ? parsed.remindMax : (before.remind_max ?? 3);
+  const pauseUntil = parsed.hasPauseUntil ? parsed.pauseUntil : before.pause_until;
   db.prepare(
     `UPDATE task
-        SET title = ?, notes = ?, priority = ?, tags = ?, kind = ?, start_date = ?, due_time = ?,
-            rrule = ?, remind_at = ?, version = ?, updated_at = ?
+        SET project_id = ?, title = ?, notes = ?, priority = ?, tags = ?, checklist = ?, kind = ?, start_date = ?,
+            due_time = ?, rrule = ?, remind_at = ?, remind_offsets = ?, remind_max = ?, pause_until = ?,
+            version = ?, updated_at = ?
       WHERE id = ? AND user_id = ?`,
   ).run(
+    projectId,
     parsed.title,
     parsed.notes || null,
     parsed.priority,
     JSON.stringify(parsed.tags),
+    JSON.stringify(checklist),
     nextKind,
     parsed.startDate,
     parsed.dueTime,
     parsed.rrule ? JSON.stringify(parsed.rrule) : null,
     remindAt,
+    JSON.stringify(remindOffsets),
+    remindMax,
+    pauseUntil,
     before.version + 1,
     ts,
     before.id,
     user.id,
   );
+  if (parsed.hasSubtasks) replaceDavSubtasks(user.id, before.id, parsed.subtasks);
   const updated = db.prepare("SELECT * FROM task WHERE id = ?").get(before.id) as unknown as TaskRow;
   if (before.title !== updated.title) {
     db.prepare("UPDATE task_instance SET title_snapshot = ? WHERE task_id = ? AND status = 'pending'").run(

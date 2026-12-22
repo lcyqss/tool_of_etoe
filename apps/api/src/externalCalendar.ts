@@ -1,7 +1,8 @@
 /** 外部 ICS 日历订阅：安全抓取、VEVENT 解析与按区间展开（只读聚合）。 */
 import { lookup } from "node:dns/promises";
 import net from "node:net";
-import { addDays, diffDays, isoWeekday, localDate, localTime, zonedToUtc } from "./time.ts";
+import { db, bumpPlan } from "./db.ts";
+import { addDays, diffDays, isoWeekday, localDate, localTime, nowIso, zonedToUtc } from "./time.ts";
 
 export interface ParsedRRule {
   freq: "daily" | "weekly" | "monthly";
@@ -10,6 +11,7 @@ export interface ParsedRRule {
   untilDate?: string;
   untilUtc?: string;
   byDay?: number[];
+  byDayNth?: { day: number; nth: number }[];
   byMonthDay?: number;
 }
 
@@ -29,6 +31,8 @@ export interface ExternalEventDef {
   timezone: string;
   rrule: ParsedRRule | null;
   exdates: string[];
+  /** RDATE 额外日期（YYYY-MM-DD，沿用事件开始时刻/时长） */
+  rdates?: string[];
 }
 
 export interface ExternalEventSegment {
@@ -312,10 +316,22 @@ function parseRRule(value: string, start: ParsedDate, fallbackTz: string): Parse
     }
   }
   if (parts.BYDAY) {
-    const days = parts.BYDAY.split(",")
-      .map((x) => WEEKDAY_MAP[x.replace(/^[+-]?\d+/, "")])
-      .filter((x): x is number => !!x);
-    if (days.length) out.byDay = [...new Set(days)].sort((a, b) => a - b);
+    const days: number[] = [];
+    const nth: { day: number; nth: number }[] = [];
+    for (const token of parts.BYDAY.split(",")) {
+      const m = /^([+-]?\d+)?(MO|TU|WE|TH|FR|SA|SU)$/.exec(token.trim());
+      if (!m) continue;
+      const day = WEEKDAY_MAP[m[2]];
+      if (!day) continue;
+      if (m[1]) {
+        const n = Number(m[1]);
+        if (Number.isInteger(n) && n !== 0 && Math.abs(n) <= 5) nth.push({ day, nth: n });
+      } else if (!days.includes(day)) {
+        days.push(day);
+      }
+    }
+    if (days.length) out.byDay = days.sort((a, b) => a - b);
+    if (nth.length) out.byDayNth = nth;
   }
   if (parts.BYMONTHDAY) {
     const d = Number(parts.BYMONTHDAY.split(",")[0]);
@@ -378,6 +394,13 @@ export function parseIcsEvents(text: string, fallbackTz = "UTC"): ExternalEventD
         if (parsed) exdates.push(parsed.date);
       }
     }
+    const rdates: string[] = [];
+    for (const rd of getAll("RDATE")) {
+      for (const raw of rd.value.split(",")) {
+        const parsed = parseIcsDate(raw, rd.params, start.timezone || fallbackTz);
+        if (parsed && !rdates.includes(parsed.date)) rdates.push(parsed.date);
+      }
+    }
     if (start.allDay) {
       let endExclusive = endParsed?.date ?? "";
       if (durationMsProp > 0) endExclusive = addDays(start.date, Math.max(1, Math.round(durationMsProp / 86_400_000)));
@@ -397,6 +420,7 @@ export function parseIcsEvents(text: string, fallbackTz = "UTC"): ExternalEventD
         timezone: fallbackTz,
         rrule,
         exdates,
+        rdates: rdates.length ? rdates : undefined,
       });
       continue;
     }
@@ -419,6 +443,7 @@ export function parseIcsEvents(text: string, fallbackTz = "UTC"): ExternalEventD
       timezone: start.timezone,
       rrule,
       exdates,
+      rdates: rdates.length ? rdates : undefined,
     });
     if (out.length >= 5000) break;
   }
@@ -542,8 +567,17 @@ function occursOnRRule(def: ExternalEventDef, rrule: ParsedRRule, date: string):
   const months = (y - sy) * 12 + (m - sm);
   if (months < 0 || months % rrule.interval !== 0) return false;
   const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
-  const want = Math.min(rrule.byMonthDay ?? sd, lastDay);
-  return d === want;
+  const wd = isoWeekday(date);
+  if (rrule.byMonthDay !== undefined) {
+    return d === Math.min(rrule.byMonthDay, lastDay);
+  }
+  if (rrule.byDayNth?.length) {
+    const ordinal = Math.floor((d - 1) / 7) + 1;
+    const fromEnd = -(Math.floor((lastDay - d) / 7) + 1);
+    return rrule.byDayNth.some((b) => b.day === wd && (b.nth === ordinal || b.nth === fromEnd));
+  }
+  if (rrule.byDay?.length) return rrule.byDay.includes(wd);
+  return d === Math.min(sd, lastDay);
 }
 
 export function expandExternalCalendarEvents(
@@ -564,23 +598,26 @@ export function expandExternalCalendarEvents(
     for (const def of defs) {
       if (!def || typeof def.title !== "string") continue;
       const exset = new Set(def.exdates ?? []);
+      const rdateList = Array.from(new Set(def.rdates ?? [])).filter((d) => typeof d === "string" && d).sort();
+      const rdateSet = new Set(rdateList);
       if (!def.rrule) {
-        if (def.allDay) {
-          if (!exset.has(def.startDate)) {
-            expandAllDayOccurrence(calendar, def, def.startDate, userTz, from, to, out);
+        const dates = Array.from(new Set([def.startDate, ...rdateList])).sort();
+        for (const d of dates) {
+          if (d > to) continue;
+          if (exset.has(d)) continue;
+          if (def.allDay) {
+            expandAllDayOccurrence(calendar, def, d, userTz, from, to, out);
+          } else if (def.startDate === d && def.startUtc && def.endUtc) {
+            expandTimedRange(calendar, def, def.startUtc, def.endUtc, userTz, from, to, d, out);
+          } else if (!def.allDay && d > def.startDate) {
+            const st = def.startTime ?? "00:00";
+            const occStart =
+              def.timezone === "UTC"
+                ? `${d}T${st}:00.000Z`
+                : zonedToUtc(d, st, def.timezone || userTz);
+            const occEnd = new Date(Date.parse(occStart) + (def.durationMs || 3_600_000)).toISOString();
+            expandTimedRange(calendar, def, occStart, occEnd, userTz, from, to, d, out);
           }
-        } else if (def.startUtc && def.endUtc) {
-          expandTimedRange(
-            calendar,
-            def,
-            def.startUtc,
-            def.endUtc,
-            userTz,
-            from,
-            to,
-            def.startDate,
-            out,
-          );
         }
         continue;
       }
@@ -591,27 +628,46 @@ export function expandExternalCalendarEvents(
       let seen = 0;
       const maxIterations = 20_000;
       let iterations = 0;
-      // 从开始日逐日推进；只展开到区间结束（或 UNTIL），同时遵守 COUNT
-      for (let d = start; d <= to; d = addDays(d, 1)) {
+      // 从最早的 RDATE 或开始日逐日推进；RRULE 与 RDATE 都展开，EXDATE 统一排除
+      const earliestRdate = rdateList.find((d) => d < start);
+      const cursor = earliestRdate ?? start;
+      const processed = new Set<string>();
+      for (let d = cursor; d <= to; d = addDays(d, 1)) {
         if (++iterations > maxIterations) break;
-        if (untilDate && d > untilDate) break;
-        if (!occursOnRRule(def, rrule, d)) continue;
+        const withinUntil = !untilDate || d <= untilDate;
+        let isRrule = false;
         let occStartUtc: string | null = null;
-        if (!def.allDay) {
-          occStartUtc =
-            def.timezone === "UTC"
-              ? `${d}T${def.startTime ?? "00:00"}:00.000Z`
-              : zonedToUtc(d, def.startTime ?? "00:00", def.timezone);
-          if (Number.isFinite(untilMs) && Date.parse(occStartUtc) > untilMs) break;
+        if (withinUntil && occursOnRRule(def, rrule, d)) {
+          if (def.allDay) {
+            isRrule = true;
+          } else {
+            occStartUtc =
+              def.timezone === "UTC"
+                ? `${d}T${def.startTime ?? "00:00"}:00.000Z`
+                : zonedToUtc(d, def.startTime ?? "00:00", def.timezone || userTz);
+            if (!Number.isFinite(untilMs) || Date.parse(occStartUtc) <= untilMs) isRrule = true;
+          }
+          if (isRrule) {
+            seen++;
+            if (rrule.count && seen > rrule.count) isRrule = false;
+          }
         }
-        seen++;
-        if (rrule.count && seen > rrule.count) break;
-        if (exset.has(d)) continue;
+        const isRdate = rdateSet.has(d);
+        if (!isRrule && !isRdate) continue;
+        if (processed.has(d) || exset.has(d)) continue;
+        processed.add(d);
         if (def.allDay) {
           expandAllDayOccurrence(calendar, def, d, userTz, from, to, out);
-        } else if (occStartUtc) {
-          const occEndUtc = new Date(Date.parse(occStartUtc) + (def.durationMs || 3_600_000)).toISOString();
-          expandTimedRange(calendar, def, occStartUtc, occEndUtc, userTz, from, to, d, out);
+        } else {
+          const st = def.startTime ?? "00:00";
+          const startIso =
+            isRrule && occStartUtc
+              ? occStartUtc
+              : def.timezone === "UTC"
+                ? `${d}T${st}:00.000Z`
+                : zonedToUtc(d, st, def.timezone || userTz);
+          const endIso = new Date(Date.parse(startIso) + (def.durationMs || 3_600_000)).toISOString();
+          expandTimedRange(calendar, def, startIso, endIso, userTz, from, to, d, out);
         }
         if (out.length >= 4000) break;
       }
@@ -627,4 +683,57 @@ export function expandExternalCalendarEvents(
         a.title.localeCompare(b.title),
     )
     .slice(0, 4000);
+}
+
+/** 后台任务：刷新超过 staleMinutes 未抓取且启用中的外部日历（失败后 10 分钟内不重试） */
+export async function refreshStaleExternalCalendars(
+  staleMinutes = 30,
+): Promise<{ refreshed: number; failed: number }> {
+  const staleMs = Math.min(1440, Math.max(5, Math.floor(staleMinutes))) * 60_000;
+  const rows = db
+    .prepare(
+      `SELECT c.*, u.timezone AS owner_timezone
+         FROM external_calendar c
+         JOIN user u ON u.id = c.user_id
+        WHERE c.enabled = 1
+          AND u.status = 'active'
+        ORDER BY c.id`,
+    )
+    .all() as unknown as {
+    id: number;
+    user_id: number;
+    url: string;
+    last_fetched_at: string | null;
+    last_status: number | null;
+    updated_at: string | null;
+    owner_timezone: string;
+  }[];
+  const now = Date.now();
+  let refreshed = 0;
+  let failed = 0;
+  const touchedUsers = new Set<number>();
+  for (const row of rows) {
+    const fetched = row.last_fetched_at ? Date.parse(row.last_fetched_at) : 0;
+    const updated = row.updated_at ? Date.parse(row.updated_at) : 0;
+    const failedRecently = row.last_status === 0 && updated > now - 10 * 60_000;
+    if ((fetched && now - fetched <= staleMs) || failedRecently) continue;
+    const ts = nowIso();
+    try {
+      const { text } = await fetchIcsText(row.url);
+      const events = parseIcsEvents(text, row.owner_timezone || "UTC");
+      db.prepare(
+        "UPDATE external_calendar SET events = ?, last_fetched_at = ?, last_status = 200, last_error = NULL, updated_at = ? WHERE id = ?",
+      ).run(JSON.stringify(events), ts, ts, row.id);
+      refreshed++;
+      touchedUsers.add(row.user_id);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "获取外部日历失败";
+      db.prepare(
+        "UPDATE external_calendar SET last_status = 0, last_error = ?, updated_at = ? WHERE id = ?",
+      ).run(message, ts, row.id);
+      failed++;
+    }
+  }
+  for (const userId of touchedUsers) bumpPlan(userId);
+  return { refreshed, failed };
 }

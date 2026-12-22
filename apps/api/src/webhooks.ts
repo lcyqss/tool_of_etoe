@@ -21,6 +21,7 @@ export interface WebhookEndpointRow {
   secret: string;
   events: string;
   headers: string | null;
+  filters?: string | null;
   created_at: string;
   updated_at: string;
   last_delivery_at: string | null;
@@ -41,6 +42,7 @@ export interface WebhookDeliveryRow {
   max_attempts: number;
   last_status: number | null;
   last_error: string | null;
+  last_response?: string | null;
   next_attempt_at: string;
   finished_at: string | null;
   created_at: string;
@@ -139,6 +141,68 @@ export function webhookHeadersList(raw: unknown): Record<string, string> {
   }
 }
 
+export interface WebhookFilters {
+  projectIds: number[];
+  minPriority: number | null;
+  tags: string[];
+}
+
+const EMPTY_WEBHOOK_FILTERS: WebhookFilters = { projectIds: [], minPriority: null, tags: [] };
+
+/** 校验并归一化出站 Webhook 的事件过滤条件（仅作用于任务事件：项目 / 最低优先级 / 标签任一命中） */
+export function webhookFiltersField(input: unknown): WebhookFilters {
+  if (input === undefined || input === null) return { projectIds: [], minPriority: null, tags: [] };
+  if (typeof input !== "object" || Array.isArray(input)) {
+    throw new ApiError(400, "VALIDATION_FAILED", "过滤条件格式不对", "filters");
+  }
+  const obj = input as Record<string, unknown>;
+  const out: WebhookFilters = { projectIds: [], minPriority: null, tags: [] };
+  if (obj.projectIds !== undefined && obj.projectIds !== null) {
+    if (!Array.isArray(obj.projectIds) || obj.projectIds.length > 100) {
+      throw new ApiError(400, "VALIDATION_FAILED", "项目过滤最多 100 个", "filters.projectIds");
+    }
+    for (const raw of obj.projectIds) {
+      if (typeof raw !== "number" || !Number.isInteger(raw) || raw <= 0) {
+        throw new ApiError(400, "VALIDATION_FAILED", "项目过滤 ID 不合法", "filters.projectIds");
+      }
+      if (!out.projectIds.includes(raw)) out.projectIds.push(raw);
+    }
+  }
+  if (obj.minPriority !== undefined && obj.minPriority !== null && obj.minPriority !== "") {
+    if (obj.minPriority !== 0 && obj.minPriority !== 1 && obj.minPriority !== 2) {
+      throw new ApiError(400, "VALIDATION_FAILED", "最低优先级只能是 0 / 1 / 2", "filters.minPriority");
+    }
+    out.minPriority = obj.minPriority;
+  }
+  if (obj.tags !== undefined && obj.tags !== null) {
+    if (!Array.isArray(obj.tags) || obj.tags.length > 20) {
+      throw new ApiError(400, "VALIDATION_FAILED", "标签过滤最多 20 个", "filters.tags");
+    }
+    for (const raw of obj.tags) {
+      if (typeof raw !== "string") {
+        throw new ApiError(400, "VALIDATION_FAILED", "标签过滤必须是文字", "filters.tags");
+      }
+      const tag = raw.trim().replace(/^#/, "");
+      if (!tag) continue;
+      if (tag.length > 12) {
+        throw new ApiError(400, "VALIDATION_FAILED", "每个过滤标签最多 12 个字", "filters.tags");
+      }
+      if (!out.tags.includes(tag)) out.tags.push(tag);
+    }
+  }
+  return out;
+}
+
+export function webhookFiltersList(raw: unknown): WebhookFilters {
+  if (typeof raw !== "string" || !raw.trim()) return { ...EMPTY_WEBHOOK_FILTERS };
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return webhookFiltersField(parsed);
+  } catch {
+    return { ...EMPTY_WEBHOOK_FILTERS };
+  }
+}
+
 export function webhookEndpointOut(e: Record<string, unknown>) {
   return {
     id: e.id as number,
@@ -147,6 +211,7 @@ export function webhookEndpointOut(e: Record<string, unknown>) {
     secret: e.secret as string,
     events: webhookEventList(String(e.events ?? "[]")),
     headers: webhookHeadersList(e.headers),
+    filters: webhookFiltersList(e.filters),
     createdAt: e.created_at as string,
     updatedAt: e.updated_at as string,
     lastDeliveryAt: (e.last_delivery_at as string) ?? null,
@@ -166,6 +231,7 @@ export function webhookDeliveryOut(d: WebhookDeliveryRow) {
     maxAttempts: d.max_attempts,
     lastStatus: d.last_status,
     lastError: d.last_error,
+    lastResponse: d.last_response ?? "",
     nextAttemptAt: d.next_attempt_at,
     finishedAt: d.finished_at,
     createdAt: d.created_at,
@@ -247,6 +313,7 @@ async function processDelivery(id: number): Promise<void> {
     let status: number | null = null;
     let error = "";
     let ok = false;
+    let responseText = "";
     try {
       const res = await fetch(endpoint.url, {
         method: "POST",
@@ -265,6 +332,11 @@ async function processDelivery(id: number): Promise<void> {
       status = res.status;
       ok = res.status >= 200 && res.status < 300;
       if (!ok) error = `HTTP ${res.status}`;
+      try {
+        responseText = await readResponseSnippet(res, 1024);
+      } catch {
+        responseText = "";
+      }
     } catch (e) {
       error =
         e instanceof Error
@@ -283,9 +355,9 @@ async function processDelivery(id: number): Promise<void> {
     try {
       db.prepare(
         `UPDATE webhook_delivery
-            SET status = ?, attempts = ?, last_status = ?, last_error = ?, next_attempt_at = ?, finished_at = ?
+            SET status = ?, attempts = ?, last_status = ?, last_error = ?, last_response = ?, next_attempt_at = ?, finished_at = ?
           WHERE id = ?`,
-      ).run(nextStatus, attempts, status, error ? error.slice(0, 300) : null, nextAttempt, finished ? ts : null, id);
+      ).run(nextStatus, attempts, status, error ? error.slice(0, 300) : null, responseText || null, nextAttempt, finished ? ts : null, id);
       db.prepare(
         "UPDATE webhook_endpoint SET last_delivery_at = ?, last_status = ?, last_error = ? WHERE id = ?",
       ).run(ts, status, error ? error.slice(0, 300) : null, endpoint.id);
@@ -297,6 +369,88 @@ async function processDelivery(id: number): Promise<void> {
   }
 }
 
+/** 读取响应体前 max 字节（不让大响应体拖慢队列，也避免把整段 HTML 写进数据库） */
+async function readResponseSnippet(res: Response, max: number): Promise<string> {
+  if (!res.body) {
+    const text = await res.text();
+    return text.slice(0, max);
+  }
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (!value || value.length === 0) continue;
+    const remain = max - total;
+    if (value.length >= remain) {
+      chunks.push(value.subarray(0, remain));
+      total += remain;
+      try {
+        await reader.cancel();
+      } catch {
+        /* 忽略取消错误 */
+      }
+      break;
+    }
+    chunks.push(value);
+    total += value.length;
+  }
+  return Buffer.concat(chunks as unknown as Uint8Array[]).toString("utf8").slice(0, max);
+}
+
+interface TaskFilterContext {
+  projectId: number | null;
+  priority: number;
+  tags: string[];
+}
+
+function webhookTaskContext(userId: number, data: unknown): TaskFilterContext | null {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return null;
+  const obj = data as Record<string, unknown>;
+  const taskId = typeof obj.taskId === "number" ? obj.taskId : Number(obj.taskId);
+  if (!Number.isInteger(taskId) || taskId <= 0) return null;
+  const ctx: TaskFilterContext = {
+    projectId: typeof obj.projectId === "number" && obj.projectId > 0 ? obj.projectId : null,
+    priority: typeof obj.priority === "number" ? obj.priority : 1,
+    tags: Array.isArray(obj.tags) ? obj.tags.filter((x): x is string => typeof x === "string") : [],
+  };
+  try {
+    const row = db
+      .prepare("SELECT project_id, priority, tags FROM task WHERE id = ? AND user_id = ?")
+      .get(taskId, userId) as { project_id: number | null; priority: number; tags: string } | undefined;
+    if (row) {
+      ctx.projectId = row.project_id ?? null;
+      ctx.priority = row.priority ?? 1;
+      if (!ctx.tags.length) {
+        const parsed: unknown = JSON.parse(row.tags || "[]");
+        if (Array.isArray(parsed)) ctx.tags = parsed.filter((x): x is string => typeof x === "string");
+      }
+    }
+  } catch {
+    /* 上下文读取失败时用 payload 已有字段 */
+  }
+  return ctx;
+}
+
+function webhookMatchesFilters(filters: WebhookFilters, event: string, ctx: TaskFilterContext | null): boolean {
+  // 过滤条件只作用于任务事件；收件箱速记没有项目/优先级/标签，直接放行
+  if (event === "inbox.captured" || event === "ping") return true;
+  const hasFilters =
+    filters.projectIds.length > 0 || filters.minPriority !== null || filters.tags.length > 0;
+  if (!hasFilters) return true;
+  if (!ctx) return false;
+  if (filters.projectIds.length > 0 && (ctx.projectId === null || !filters.projectIds.includes(ctx.projectId))) {
+    return false;
+  }
+  if (filters.minPriority !== null && ctx.priority < filters.minPriority) return false;
+  if (filters.tags.length > 0) {
+    const lower = new Set(ctx.tags.map((t) => t.toLowerCase()));
+    if (!filters.tags.some((t) => lower.has(t.toLowerCase()))) return false;
+  }
+  return true;
+}
+
 export function dispatchWebhookEvent(userId: number, event: WebhookEvent, data: unknown): void {
   let rows: WebhookEndpointRow[] = [];
   try {
@@ -306,10 +460,22 @@ export function dispatchWebhookEvent(userId: number, event: WebhookEvent, data: 
   } catch {
     return;
   }
+  const ctx = webhookTaskContext(userId, data);
+  let enriched = data;
+  if (ctx && data && typeof data === "object" && !Array.isArray(data)) {
+    const obj = data as Record<string, unknown>;
+    enriched = {
+      ...obj,
+      projectId: ctx.projectId,
+      priority: ctx.priority,
+      tags: ctx.tags,
+    };
+  }
   for (const endpoint of rows) {
     if (!webhookEventList(endpoint.events).includes(event)) continue;
+    if (!webhookMatchesFilters(webhookFiltersList(endpoint.filters), event, ctx)) continue;
     try {
-      const payload = JSON.stringify({ event, deliveredAt: nowIso(), data });
+      const payload = JSON.stringify({ event, deliveredAt: nowIso(), data: enriched });
       const deliveryId = enqueueDelivery(userId, endpoint.id, event, payload, MAX_DELIVERY_ATTEMPTS);
       // 首次投递立刻尝试；失败由 worker 按 next_attempt_at 退避重试
       void processDelivery(deliveryId).catch(() => undefined);
@@ -344,7 +510,7 @@ export async function deliverTestWebhook(endpoint: WebhookEndpointRow): Promise<
 }
 
 export function listWebhookDeliveries(userId: number, endpointId: number, limit = 20): WebhookDeliveryRow[] {
-  const n = Math.min(100, Math.max(1, Math.floor(limit) || 20));
+  const n = Math.min(200, Math.max(1, Math.floor(limit) || 20));
   return db
     .prepare("SELECT * FROM webhook_delivery WHERE user_id = ? AND endpoint_id = ? ORDER BY id DESC LIMIT ?")
     .all(userId, endpointId, n) as unknown as WebhookDeliveryRow[];
@@ -365,7 +531,7 @@ export async function retryWebhookDelivery(
   const ts = nowIso();
   db.prepare(
     `UPDATE webhook_delivery
-        SET status = 'pending', attempts = 0, last_status = NULL, last_error = NULL,
+        SET status = 'pending', attempts = 0, last_status = NULL, last_error = NULL, last_response = NULL,
             next_attempt_at = ?, finished_at = NULL
       WHERE id = ? AND user_id = ?`,
   ).run(ts, id, userId);

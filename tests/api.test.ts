@@ -4005,3 +4005,192 @@ test("复盘与统计洞察：专注按项目/任务汇总、每日规划/收尾
   const reset = await admin.patch("/settings", { dailyCapacityMinutes: 480 });
   assert.equal(reset.data.dailyCapacityMinutes, 480);
 });
+
+test("外部日历 RRULE 扩展：RDATE 与每月第 N 个周几", async () => {
+  const { parseIcsEvents, expandExternalCalendarEvents } = await import("../apps/api/src/externalCalendar.ts");
+  const ics = [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "BEGIN:VEVENT",
+    "UID:monthly-nth",
+    "DTSTART:20260112T090000Z",
+    "DTEND:20260112T100000Z",
+    "SUMMARY:Monthly second Monday",
+    "RRULE:FREQ=MONTHLY;BYDAY=2MO;COUNT=3",
+    "END:VEVENT",
+    "BEGIN:VEVENT",
+    "UID:rdate-evt",
+    "DTSTART;VALUE=DATE:20260101",
+    "DTEND;VALUE=DATE:20260102",
+    "SUMMARY:With RDATE",
+    "RDATE;VALUE=DATE:20260105,20260110",
+    "END:VEVENT",
+    "BEGIN:VEVENT",
+    "UID:rdate-rrule",
+    "DTSTART;VALUE=DATE:20260201",
+    "RDATE;VALUE=DATE:20260215",
+    "RRULE:FREQ=DAILY;COUNT=2",
+    "END:VEVENT",
+    "END:VCALENDAR",
+  ].join("\r\n");
+  const defs = parseIcsEvents(ics, "UTC");
+  const monthly = defs.find((d) => d.uid === "monthly-nth")!;
+  assert.equal(monthly.rrule?.byDayNth?.[0]?.nth, 2);
+  const cal = { id: 1, name: "Test", color: "#3B6FD4", events: JSON.stringify(defs) };
+  const segs = expandExternalCalendarEvents([cal], "2026-01-01", "2026-03-31", "UTC");
+  const datesFor = (uid: string) => [...new Set(segs.filter((s) => s.uid === uid).map((s) => s.date))].sort();
+  assert.deepEqual(datesFor("monthly-nth"), ["2026-01-12", "2026-02-09", "2026-03-09"]);
+  assert.deepEqual(datesFor("rdate-evt"), ["2026-01-01", "2026-01-05", "2026-01-10"]);
+  assert.deepEqual(datesFor("rdate-rrule"), ["2026-02-01", "2026-02-02", "2026-02-15"]);
+});
+
+test("出站 Webhook：事件过滤、响应片段与投递历史上限", async () => {
+  const c = new Client();
+  assert.equal((await c.post("/auth/login", { username: "tzuser", password: "password123" })).status, 200);
+  let server: Server | null = null;
+  const hits: { event: string; data: any }[] = [];
+  const waitFor = async (fn: () => boolean, timeoutMs = 4000) => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (fn()) return;
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    assert.fail("等待过滤 Webhook 超时");
+  };
+  try {
+    server = createServer((req, res) => {
+      let body = "";
+      req.on("data", (chunk) => (body += chunk));
+      req.on("end", () => {
+        try {
+          const parsed = JSON.parse(body) as { data?: unknown };
+          hits.push({ event: String(req.headers["x-etoe-event"] ?? ""), data: parsed.data });
+        } catch {
+          /* 忽略非 JSON */
+        }
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end('{"ok":true,"note":"pong-response"}');
+      });
+    });
+    await new Promise<void>((resolve) => server!.listen(0, "127.0.0.1", resolve));
+    const port = (server.address() as { port: number }).port;
+    const url = `http://127.0.0.1:${port}/hook`;
+    const proj = await c.post("/projects", { name: "Webhook过滤项目", color: "#3B6FD4" });
+    assert.equal(proj.status, 201, proj.text);
+    assert.equal((await c.post("/webhooks", { name: "坏过滤", url, filters: { projectIds: ["x"] } })).status, 400);
+    const created = await c.post("/webhooks", {
+      name: "过滤接收端",
+      url,
+      events: ["task.created", "task.completed", "task.skipped", "inbox.captured"],
+      filters: { projectIds: [proj.data.id], minPriority: 2, tags: ["工作"] },
+    });
+    assert.equal(created.status, 201, created.text);
+    const ep = created.data;
+    assert.deepEqual(ep.filters, { projectIds: [proj.data.id], minPriority: 2, tags: ["工作"] });
+
+    const today = (await bootstrap(c)).today as string;
+    const t1 = await createTask(c, { title: "过滤排除任务", startDate: today, priority: 0, tags: ["生活"] });
+    const i1 = await findInstance(c, t1.id);
+    await c.post(`/instances/${i1.id}/done`, { by: "web" });
+    await new Promise((r) => setTimeout(r, 160));
+    assert.equal(hits.filter((h) => h.data?.title === "过滤排除任务").length, 0);
+
+    const t2 = await createTask(c, {
+      title: "过滤命中任务",
+      startDate: today,
+      priority: 2,
+      tags: ["工作"],
+      projectId: proj.data.id,
+    });
+    const i2 = await findInstance(c, t2.id);
+    await c.post(`/instances/${i2.id}/done`, { by: "web" });
+    await waitFor(() => hits.some((h) => h.event === "task.completed" && h.data?.title === "过滤命中任务"));
+    const hit = hits.find((h) => h.event === "task.completed" && h.data?.title === "过滤命中任务")!;
+    assert.equal(hit.data.projectId, proj.data.id);
+    assert.equal(hit.data.priority, 2);
+    assert.deepEqual(hit.data.tags, ["工作"]);
+
+    await c.post("/inbox", { content: "过滤时收件箱仍投递" });
+    await waitFor(() => hits.some((h) => h.event === "inbox.captured" && h.data?.content === "过滤时收件箱仍投递"));
+
+    const hist = await c.get(`/webhooks/${ep.id}/deliveries?limit=200`);
+    assert.equal(hist.status, 200, hist.text);
+    assert.ok(hist.data.items.some((d: any) => String(d.lastResponse).includes("pong-response")));
+    const capped = await c.get(`/webhooks/${ep.id}/deliveries?limit=9999`);
+    assert.equal(capped.status, 200, capped.text);
+    assert.ok(capped.data.items.length <= 200);
+
+    const patched = await c.patch(`/webhooks/${ep.id}`, { filters: {} });
+    assert.equal(patched.status, 200, patched.text);
+    assert.deepEqual(patched.data.filters, { projectIds: [], minPriority: null, tags: [] });
+    assert.equal((await c.delete(`/webhooks/${ep.id}`)).status, 200);
+  } finally {
+    if (server) await new Promise<void>((resolve) => server!.close(() => resolve()));
+  }
+});
+
+test("CalDAV 任务扩展映射：项目、检查清单、子任务与提醒字段", async () => {
+  const tokenRes = await admin.post("/tokens", { name: "CalDAV 扩展映射", scopes: ["read", "write"], expiresInDays: 30 });
+  assert.equal(tokenRes.status, 201, tokenRes.text);
+  const token = tokenRes.data.token as string;
+  const proj = await admin.post("/projects", { name: "CalDAV项目", color: "#1F6F5C" });
+  assert.equal(proj.status, 201, proj.text);
+  const auth = "Basic " + Buffer.from(`admin:${token}`).toString("base64");
+  const stamp = Date.now();
+  const uid = `caldav-ext-${stamp}@test`;
+  const href = `/api/v1/caldav/calendars/admin/tasks/ext-${stamp}.ics`;
+  const title = `扩展映射任务-${stamp}`;
+  const body = `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Test//EN\r\nBEGIN:VTODO\r\nUID:${uid}\r\nDTSTAMP:20300101T000000Z\r\nSUMMARY:${title}\r\nDUE;VALUE=DATE:20300115\r\nX-ETOE-PROJECT:CalDAV项目\r\nX-ETOE-CHECKLIST;DONE=TRUE:整理资料\r\nX-ETOE-CHECKLIST;DONE=FALSE:发送邮件\r\nX-ETOE-SUBTASK;DONE=FALSE:子任务一\r\nX-ETOE-REMIND-OFFSETS:0,-30,-60\r\nX-ETOE-REMIND-MAX:4\r\nX-ETOE-REMIND-AT:08:30\r\nEND:VTODO\r\nEND:VCALENDAR\r\n`;
+  const put = await fetch(baseUrl + href, {
+    method: "PUT",
+    headers: { Authorization: auth, "Content-Type": "text/calendar; charset=utf-8" },
+    body,
+  });
+  assert.ok(put.status === 201 || put.status === 204, `CalDAV PUT 失败 ${put.status} ${await put.text()}`);
+  const list = await admin.get("/tasks?status=active");
+  const found = list.data.find((t: any) => t.title === title);
+  assert.ok(found, "应创建任务");
+  assert.equal(found.projectId, proj.data.id);
+  assert.deepEqual(found.checklist, [
+    { text: "整理资料", done: true },
+    { text: "发送邮件", done: false },
+  ]);
+  assert.deepEqual(
+    found.subtasks.map((s: any) => ({ title: s.title, done: s.done })),
+    [{ title: "子任务一", done: false }],
+  );
+  assert.deepEqual(found.remindOffsets, [0, -30, -60]);
+  assert.equal(found.remindMax, 4);
+  assert.equal(found.remindAt, "08:30");
+
+  const got = await fetch(baseUrl + href, { headers: { Authorization: auth } });
+  assert.equal(got.status, 200);
+  const ics = await got.text();
+  assert.match(ics, /X-ETOE-PROJECT:CalDAV项目/);
+  assert.match(ics, /X-ETOE-CHECKLIST;DONE=TRUE:整理资料/);
+  assert.match(ics, /X-ETOE-SUBTASK;DONE=FALSE:子任务一/);
+  assert.match(ics, /X-ETOE-REMIND-OFFSETS:0,-30,-60/);
+
+  // 外部客户端编辑时未带 X-ETOE-* 字段：保留 eToe 扩展字段
+  const title2 = `扩展映射改名-${stamp}`;
+  const body2 = `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Test//EN\r\nBEGIN:VTODO\r\nUID:${uid}\r\nDTSTAMP:20300101T000000Z\r\nSUMMARY:${title2}\r\nDUE;VALUE=DATE:20300115\r\nEND:VTODO\r\nEND:VCALENDAR\r\n`;
+  const put2 = await fetch(baseUrl + href, {
+    method: "PUT",
+    headers: { Authorization: auth, "Content-Type": "text/calendar; charset=utf-8", "If-Match": "*" },
+    body: body2,
+  });
+  assert.ok(put2.status === 200 || put2.status === 204, `CalDAV PUT2 失败 ${put2.status} ${await put2.text()}`);
+  const list2 = await admin.get("/tasks?status=active");
+  const updated = list2.data.find((t: any) => t.title === title2);
+  assert.ok(updated, "改名后任务应存在");
+  assert.equal(updated.projectId, proj.data.id);
+  assert.deepEqual(updated.checklist, [
+    { text: "整理资料", done: true },
+    { text: "发送邮件", done: false },
+  ]);
+  assert.deepEqual(
+    updated.subtasks.map((s: any) => ({ title: s.title, done: s.done })),
+    [{ title: "子任务一", done: false }],
+  );
+  assert.deepEqual(updated.remindOffsets, [0, -30, -60]);
+});

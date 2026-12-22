@@ -390,6 +390,17 @@ function initWebhookHeaders(): void {
   }
 }
 
+function initWebhookFiltersAndResponse(): void {
+  const epCols = db.prepare("PRAGMA table_info(webhook_endpoint)").all() as unknown as { name: string }[];
+  if (!epCols.some((c) => c.name === "filters")) {
+    db.exec("ALTER TABLE webhook_endpoint ADD COLUMN filters TEXT NOT NULL DEFAULT '{}'");
+  }
+  const deliveryCols = db.prepare("PRAGMA table_info(webhook_delivery)").all() as unknown as { name: string }[];
+  if (!deliveryCols.some((c) => c.name === "last_response")) {
+    db.exec("ALTER TABLE webhook_delivery ADD COLUMN last_response TEXT");
+  }
+}
+
 function initCalDav(): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS caldav_state (
@@ -484,6 +495,7 @@ function runMigrations(): void {
     { version: 19, name: "subtasks-templates-external-calendars", up: initSubtasksTemplatesExternalCalendars },
     { version: 20, name: "task-pause-until", up: initTaskPauseUntil },
     { version: 21, name: "task-client-key", up: initTaskClientKey },
+    { version: 22, name: "webhook-filters-response", up: initWebhookFiltersAndResponse },
   ];
   for (const m of migrations) {
     if (applied.has(m.version)) continue;

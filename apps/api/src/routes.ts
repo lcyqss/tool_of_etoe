@@ -28,6 +28,7 @@ import {
   webhookDeliveryOut,
   webhookEndpointById,
   webhookEndpointOut,
+  webhookFiltersField,
   webhookHeadersField,
   webhookSecret,
   WEBHOOK_EVENTS,
@@ -832,6 +833,7 @@ export async function registerRoutes(app: FastifyInstance) {
     const url = webhookUrlField(body.url);
     const events = webhookEventsField(body.events);
     const headers = webhookHeadersField(body.headers);
+    const filters = webhookFiltersField(body.filters);
     const count = (
       db
         .prepare("SELECT COUNT(*) AS n FROM webhook_endpoint WHERE user_id = ? AND deleted_at IS NULL")
@@ -841,10 +843,10 @@ export async function registerRoutes(app: FastifyInstance) {
     const ts = nowIso();
     const info = db
       .prepare(
-        `INSERT INTO webhook_endpoint(user_id, name, url, secret, events, headers, created_at, updated_at)
-         VALUES(?,?,?,?,?,?,?,?)`,
+        `INSERT INTO webhook_endpoint(user_id, name, url, secret, events, headers, filters, created_at, updated_at)
+         VALUES(?,?,?,?,?,?,?,?,?)`,
       )
-      .run(user.id, name, url, webhookSecret(), JSON.stringify(events), JSON.stringify(headers), ts, ts);
+      .run(user.id, name, url, webhookSecret(), JSON.stringify(events), JSON.stringify(headers), JSON.stringify(filters), ts, ts);
     const row = db.prepare("SELECT * FROM webhook_endpoint WHERE id = ?").get(Number(info.lastInsertRowid)) as unknown as Record<
       string,
       unknown
@@ -866,9 +868,11 @@ export async function registerRoutes(app: FastifyInstance) {
         : (JSON.parse(row.events) as string[]);
     const headersJson =
       body.headers !== undefined ? JSON.stringify(webhookHeadersField(body.headers)) : (row.headers ?? "{}");
+    const filtersJson =
+      body.filters !== undefined ? JSON.stringify(webhookFiltersField(body.filters)) : (row.filters ?? "{}");
     db.prepare(
-      "UPDATE webhook_endpoint SET name = ?, url = ?, events = ?, headers = ?, updated_at = ? WHERE id = ? AND user_id = ?",
-    ).run(name, url, JSON.stringify(events), headersJson, nowIso(), id, user.id);
+      "UPDATE webhook_endpoint SET name = ?, url = ?, events = ?, headers = ?, filters = ?, updated_at = ? WHERE id = ? AND user_id = ?",
+    ).run(name, url, JSON.stringify(events), headersJson, filtersJson, nowIso(), id, user.id);
     const next = webhookEndpointById(user.id, id)!;
     return webhookEndpointOut(next as unknown as Record<string, unknown>);
   });
@@ -893,7 +897,7 @@ export async function registerRoutes(app: FastifyInstance) {
     const row = webhookEndpointById(user.id, id);
     if (!row) throw new ApiError(404, "NOT_FOUND", "Webhook 不存在");
     const q = (req.query ?? {}) as Record<string, string | undefined>;
-    const limit = Math.min(100, Math.max(1, Number(q.limit ?? 20) || 20));
+    const limit = Math.min(200, Math.max(1, Number(q.limit ?? 20) || 20));
     return { endpointId: id, items: listWebhookDeliveries(user.id, id, limit).map(webhookDeliveryOut) };
   });
 

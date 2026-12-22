@@ -1,5 +1,11 @@
 import { useEffect, useState } from "react";
-import { api, type ApiWebhookDelivery, type ApiWebhookEndpoint } from "../lib/api";
+import {
+  api,
+  type ApiProject,
+  type ApiWebhookDelivery,
+  type ApiWebhookEndpoint,
+  type ApiWebhookFilters,
+} from "../lib/api";
 import { useStore } from "../store";
 
 const EVENTS = [
@@ -57,16 +63,57 @@ function formatHeaderLines(headers: Record<string, string> | undefined): string 
     .join("\n");
 }
 
+function parseTagFilterText(text: string): string[] {
+  const out: string[] = [];
+  for (const raw of text.split(/[,，\s]+/)) {
+    const tag = raw.trim().replace(/^#/, "");
+    if (!tag || out.includes(tag)) continue;
+    out.push(tag.slice(0, 12));
+    if (out.length >= 20) break;
+  }
+  return out;
+}
+
+function buildFilters(projectIds: number[], priority: "" | "1" | "2", tagsText: string): ApiWebhookFilters {
+  return {
+    projectIds,
+    minPriority: priority === "" ? null : (Number(priority) as 1 | 2),
+    tags: parseTagFilterText(tagsText),
+  };
+}
+
+function filterSummary(filters: ApiWebhookFilters | undefined, projects: ApiProject[]): string {
+  if (!filters) return "";
+  const parts: string[] = [];
+  if (filters.projectIds?.length) {
+    parts.push(
+      "项目 " +
+        filters.projectIds
+          .map((id) => projects.find((p) => p.id === id)?.name ?? `#${id}`)
+          .join(" / "),
+    );
+  }
+  if (filters.minPriority !== null && filters.minPriority !== undefined) {
+    parts.push(filters.minPriority >= 2 ? "仅高优先级" : "普通及以上");
+  }
+  if (filters.tags?.length) parts.push("标签 " + filters.tags.map((t) => `#${t}`).join(" / "));
+  return parts.join(" · ");
+}
+
 /** 设置页：出站 Webhook 地址管理、事件订阅、签名密钥、测试投递与投递历史 */
 export function WebhookPanel() {
   const { notify } = useStore();
   const [items, setItems] = useState<ApiWebhookEndpoint[]>([]);
+  const [projects, setProjects] = useState<ApiProject[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [name, setName] = useState("");
   const [url, setUrl] = useState("");
   const [events, setEvents] = useState<string[]>(ALL_EVENTS);
   const [headersText, setHeadersText] = useState("");
+  const [filterProjects, setFilterProjects] = useState<number[]>([]);
+  const [filterPriority, setFilterPriority] = useState<"" | "1" | "2">("");
+  const [filterTagsText, setFilterTagsText] = useState("");
   const [creating, setCreating] = useState(false);
   const [testingId, setTestingId] = useState<number | null>(null);
   const [armedId, setArmedId] = useState<number | null>(null);
@@ -81,12 +128,18 @@ export function WebhookPanel() {
   const [editUrl, setEditUrl] = useState("");
   const [editEvents, setEditEvents] = useState<string[]>([]);
   const [editHeadersText, setEditHeadersText] = useState("");
+  const [editFilterProjects, setEditFilterProjects] = useState<number[]>([]);
+  const [editFilterPriority, setEditFilterPriority] = useState<"" | "1" | "2">("");
+  const [editFilterTagsText, setEditFilterTagsText] = useState("");
   const [editError, setEditError] = useState("");
   const [editSaving, setEditSaving] = useState(false);
+  const [exportingId, setExportingId] = useState<number | null>(null);
 
   async function refresh() {
     try {
-      setItems((await api.webhooks()).items);
+      const [hooks, proj] = await Promise.all([api.webhooks(), api.projects()]);
+      setItems(hooks.items);
+      setProjects(proj);
     } catch (e) {
       setError(e instanceof Error ? e.message : "加载失败");
     } finally {
@@ -149,10 +202,19 @@ export function WebhookPanel() {
     setCreating(true);
     setError("");
     try {
-      await api.createWebhook({ name: n, url: u, events, headers: parsedHeaders.headers });
+      await api.createWebhook({
+        name: n,
+        url: u,
+        events,
+        headers: parsedHeaders.headers,
+        filters: buildFilters(filterProjects, filterPriority, filterTagsText),
+      });
       setName("");
       setUrl("");
       setHeadersText("");
+      setFilterProjects([]);
+      setFilterPriority("");
+      setFilterTagsText("");
       await refresh();
       notify("已添加 Webhook");
     } catch (e) {
@@ -168,6 +230,10 @@ export function WebhookPanel() {
     setEditUrl(ep.url);
     setEditEvents([...ep.events]);
     setEditHeadersText(formatHeaderLines(ep.headers));
+    setEditFilterProjects([...(ep.filters?.projectIds ?? [])]);
+    const mp = ep.filters?.minPriority;
+    setEditFilterPriority(mp === 1 ? "1" : mp === 2 ? "2" : "");
+    setEditFilterTagsText((ep.filters?.tags ?? []).join(", "));
     setEditError("");
   }
 
@@ -204,6 +270,7 @@ export function WebhookPanel() {
         url: u,
         events: editEvents,
         headers: parsedHeaders.headers,
+        filters: buildFilters(editFilterProjects, editFilterPriority, editFilterTagsText),
       });
       setItems((prev) => prev.map((x) => (x.id === id ? updated : x)));
       setEditId(null);
@@ -294,6 +361,39 @@ export function WebhookPanel() {
     void remove(ep.id);
   }
 
+  async function exportDeliveries(ep: ApiWebhookEndpoint) {
+    if (exportingId !== null) return;
+    setExportingId(ep.id);
+    try {
+      const r = await api.webhookDeliveries(ep.id, 200);
+      const blob = new Blob(
+        [
+          JSON.stringify(
+            {
+              endpoint: { id: ep.id, name: ep.name, url: ep.url },
+              exportedAt: new Date().toISOString(),
+              items: r.items,
+            },
+            null,
+            2,
+          ),
+        ],
+        { type: "application/json" },
+      );
+      const href = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = href;
+      a.download = `etoe-webhook-${ep.id}-deliveries.json`;
+      a.click();
+      URL.revokeObjectURL(href);
+      notify(`已导出 ${r.items.length} 条投递记录`);
+    } catch (e) {
+      notify(e instanceof Error ? e.message : "导出失败");
+    } finally {
+      setExportingId(null);
+    }
+  }
+
   async function copy(text: string) {
     try {
       await navigator.clipboard.writeText(text);
@@ -316,7 +416,7 @@ export function WebhookPanel() {
             （30 秒 / 2 分钟 / 8 分钟 / 32 分钟），同一条投递的各次重试共用同一个{" "}
             <code>X-eToe-Delivery</code> 便于接收端去重；可在下方查看最近投递历史、手动重投失败记录或一键重投全部失败项（最多保留 200 条）。
             每个地址支持最多 10 个自定义请求头（例如 <code>Authorization</code>），但不能覆盖 <code>Content-Type</code>、{" "}
-            <code>User-Agent</code> 或 <code>X-eToe-*</code> 等保留头；地址、订阅事件与请求头可随时编辑。
+            <code>User-Agent</code> 或 <code>X-eToe-*</code> 等保留头；地址、订阅事件、事件过滤（项目 / 最低优先级 / 标签，仅任务事件）与请求头可随时编辑，投递历史保留最近 200 条并记录响应片段，可导出 JSON。
             最多 10 个地址，配置与投递历史不进入导出备份。
           </div>
         </div>
@@ -378,6 +478,47 @@ export function WebhookPanel() {
             setError("");
           }}
         />
+        <div className="webhook-filter-row">
+          <span className="hint">事件过滤（仅任务事件，留空为全部）：</span>
+          <div className="chips">
+            {projects.map((p) => (
+              <button
+                key={p.id}
+                className={`chip${filterProjects.includes(p.id) ? " on" : ""}`}
+                onClick={() => {
+                  setFilterProjects((prev) =>
+                    prev.includes(p.id) ? prev.filter((x) => x !== p.id) : [...prev, p.id],
+                  );
+                  setError("");
+                }}
+              >
+                @ {p.name}
+              </button>
+            ))}
+            {[
+              { v: "" as const, label: "不限优先级" },
+              { v: "1" as const, label: "普通及以上" },
+              { v: "2" as const, label: "仅高优先级" },
+            ].map((p) => (
+              <button
+                key={p.v}
+                className={`chip${filterPriority === p.v ? " on" : ""}`}
+                onClick={() => setFilterPriority(p.v)}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+          <input
+            className="control webhook-filter-tags"
+            value={filterTagsText}
+            placeholder="标签过滤（逗号分隔，可选，例如：工作, 汇报）"
+            onChange={(e) => {
+              setFilterTagsText(e.target.value);
+              setError("");
+            }}
+          />
+        </div>
       </div>
       {error && <div className="field-error">{error}</div>}
 
@@ -405,6 +546,9 @@ export function WebhookPanel() {
                         </code>
                       ))}
                     </div>
+                  )}
+                  {filterSummary(ep.filters, projects) && (
+                    <div className="hint webhook-headers-view">事件过滤：{filterSummary(ep.filters, projects)}</div>
                   )}
                   <div className="hint webhook-secret-row">
                     签名密钥：<code className="webhook-secret">{ep.secret}</code>
@@ -487,6 +631,43 @@ export function WebhookPanel() {
                       setEditError("");
                     }}
                   />
+                  <div className="webhook-filter-row">
+                    <span className="hint">事件过滤（仅任务事件，留空为全部）：</span>
+                    <div className="chips">
+                      {projects.map((p) => (
+                        <button
+                          key={p.id}
+                          className={`chip${editFilterProjects.includes(p.id) ? " on" : ""}`}
+                          onClick={() =>
+                            setEditFilterProjects((prev) =>
+                              prev.includes(p.id) ? prev.filter((x) => x !== p.id) : [...prev, p.id],
+                            )
+                          }
+                        >
+                          @ {p.name}
+                        </button>
+                      ))}
+                      {[
+                        { v: "" as const, label: "不限优先级" },
+                        { v: "1" as const, label: "普通及以上" },
+                        { v: "2" as const, label: "仅高优先级" },
+                      ].map((p) => (
+                        <button
+                          key={p.v}
+                          className={`chip${editFilterPriority === p.v ? " on" : ""}`}
+                          onClick={() => setEditFilterPriority(p.v)}
+                        >
+                          {p.label}
+                        </button>
+                      ))}
+                    </div>
+                    <input
+                      className="control webhook-filter-tags"
+                      value={editFilterTagsText}
+                      placeholder="标签过滤（逗号分隔，可选）"
+                      onChange={(e) => setEditFilterTagsText(e.target.value)}
+                    />
+                  </div>
                   {editError && <div className="field-error">{editError}</div>}
                   <div className="inline webhook-edit-actions">
                     <button className="ghost sm" disabled={editSaving} onClick={() => setEditId(null)}>
@@ -519,6 +700,13 @@ export function WebhookPanel() {
                           {bulkRetrying ? "重投中…" : "全部重投失败项"}
                         </button>
                       )}
+                      <button
+                        className="ghost sm"
+                        disabled={exportingId === ep.id || historyLoading}
+                        onClick={() => void exportDeliveries(ep)}
+                      >
+                        {exportingId === ep.id ? "导出中…" : "导出 JSON"}
+                      </button>
                       <button className="ghost sm" disabled={historyLoading} onClick={() => void loadDeliveries(ep.id)}>
                         {historyLoading ? "刷新中…" : "刷新"}
                       </button>
@@ -557,6 +745,11 @@ export function WebhookPanel() {
                             )}
                             <span className="muted">ID {d.deliveryId}</span>
                           </div>
+                          {d.lastResponse && (
+                            <pre className="webhook-response" title={d.lastResponse}>
+                              {d.lastResponse.slice(0, 240)}
+                            </pre>
+                          )}
                         </div>
                         {d.status === "failed" && (
                           <button
