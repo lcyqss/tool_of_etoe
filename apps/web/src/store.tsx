@@ -36,6 +36,12 @@ import {
   type OutboxOp,
 } from "./lib/outbox";
 import { syncLocalInstances } from "./lib/offlineTask";
+import {
+  clearBlockCache,
+  removeCachedBlock,
+  replaceCachedBlock,
+  resolveTempBlock,
+} from "./lib/offlineBlocks";
 
 const EMPTY_STATE: AppState = {
   projects: [],
@@ -59,6 +65,7 @@ const EMPTY_STATE: AppState = {
     mobileTabs: ["today", "calendar", "inbox"],
     dailyCapacityMinutes: 480,
     hiddenExternalCalendarIds: [],
+    autoTimezone: false,
   },
   devices: [],
   planVersion: 0,
@@ -207,6 +214,9 @@ function loadSnapshot(): Snapshot | null {
     }
     if (o.state.settings && !Array.isArray(o.state.settings.hiddenExternalCalendarIds)) {
       o.state.settings.hiddenExternalCalendarIds = [];
+    }
+    if (o.state.settings && typeof o.state.settings.autoTimezone !== "boolean") {
+      o.state.settings.autoTimezone = false;
     }
     if (typeof o.me.timezone !== "string" || !o.me.timezone) o.me.timezone = "Asia/Shanghai";
     return o;
@@ -421,6 +431,44 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             if (!obsolete) await api.deleteTask(taskId);
           } else if (op.type === "daily-plan") {
             await api.savedDailyPlan(op.date, op.patch);
+          } else if (op.type === "task-pause") {
+            let taskId = op.taskId;
+            if (taskId < 0) {
+              const mapped = tempIdMap.tasks[String(taskId)];
+              if (mapped === undefined) obsolete = true;
+              else taskId = mapped;
+            }
+            if (!obsolete) {
+              if (op.paused) await api.pauseTask(taskId, op.until);
+              else await api.resumeTask(taskId);
+            }
+          } else if (op.type === "block-create") {
+            const created = await api.createBlock(op.payload);
+            tempIdMap.blocks[String(op.tempId)] = created.id;
+            saveTempMap(tempIdMap);
+            resolveTempBlock(op.tempId, created);
+          } else if (op.type === "block-update") {
+            let blockId = op.blockId;
+            if (blockId < 0) {
+              const mapped = tempIdMap.blocks[String(blockId)];
+              if (mapped === undefined) obsolete = true;
+              else blockId = mapped;
+            }
+            if (!obsolete) {
+              const updated = await api.updateBlock(blockId, op.payload);
+              replaceCachedBlock(blockId, updated);
+            }
+          } else if (op.type === "block-delete") {
+            let blockId = op.blockId;
+            if (blockId < 0) {
+              const mapped = tempIdMap.blocks[String(blockId)];
+              if (mapped === undefined) obsolete = true;
+              else blockId = mapped;
+            }
+            if (!obsolete) {
+              await api.deleteBlock(blockId);
+              removeCachedBlock(blockId);
+            }
           }
           if (!obsolete) success += 1;
         } catch (err) {
@@ -668,6 +716,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       clearSnapshot();
       clearOutbox();
       clearTempMap();
+      clearBlockCache();
       setPendingOps(0);
       setState(EMPTY_STATE);
       setMe(null);
@@ -748,6 +797,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       clearSnapshot();
       clearOutbox();
       clearTempMap();
+      clearBlockCache();
       setPendingOps(0);
       setState(EMPTY_STATE);
       setStatus("anon");
@@ -1109,6 +1159,29 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const setTaskPaused = useCallback(
     async (id: number, paused: boolean, until?: string) => {
+      const queueOffline = () => {
+        queueOp({ type: "task-pause", taskId: id, paused, ...(until ? { until } : {}) });
+        setState((prev) => ({
+          ...prev,
+          tasks: prev.tasks.map((t) =>
+            t.id === id
+              ? { ...t, status: paused ? "paused" : "active", pauseUntil: paused ? (until ?? null) : null }
+              : t,
+          ),
+        }));
+        setOffline(true);
+        notify(
+          paused
+            ? until
+              ? `已离线暂停到 ${until}，联网后同步`
+              : "已离线暂停任务，联网后同步"
+            : "已离线恢复任务，联网后同步",
+        );
+      };
+      if (id < 0) {
+        queueOffline();
+        return;
+      }
       try {
         if (paused) await api.pauseTask(id, until);
         else await api.resumeTask(id);
@@ -1121,11 +1194,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             : "已恢复任务",
         );
       } catch (err) {
+        if (isNetworkError(err)) {
+          queueOffline();
+          return;
+        }
         notify(err instanceof Error ? err.message : "操作失败");
         throw err;
       }
     },
-    [loadAll, notify],
+    [loadAll, notify, queueOp],
   );
 
   const abandon = useCallback(

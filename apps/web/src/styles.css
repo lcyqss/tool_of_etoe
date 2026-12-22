@@ -6089,3 +6089,144 @@ textarea:focus-visible,
   border-radius: 8px;
   color: var(--muted);
 }
+
+/* ===== 深色主题（跟随 data-theme，由 lib/theme.ts 设置） ===== */
+html[data-theme="dark"] {
+  --bg: #131714;
+  --card: #1d221f;
+  --ink: #f2f0ea;
+  --ink-2: #c9c6bd;
+  --muted: #9c998f;
+  --faint: #7b786f;
+  --line: #343a35;
+  --line-soft: #282d29;
+  --accent: #57b89b;
+  --accent-strong: #74c9af;
+  --accent-weak: #1d342d;
+  --warn: #e2a45a;
+  --warn-weak: #352a1b;
+  --danger: #ef8d82;
+  --danger-weak: #3a2320;
+  --shadow-card: 0 1px 0 rgba(0, 0, 0, 0.25), 0 10px 28px rgba(0, 0, 0, 0.35);
+  color-scheme: dark;
+}
+html[data-theme="dark"] body { background: var(--bg); color: var(--ink); }
+html[data-theme="dark"] .sidebar,
+html[data-theme="dark"] .topbar,
+html[data-theme="dark"] .bottom-nav,
+html[data-theme="dark"] .more-item,
+html[data-theme="dark"] .card,
+html[data-theme="dark"] .row,
+html[data-theme="dark"] .line,
+html[data-theme="dark"] .proj-card,
+html[data-theme="dark"] .board-card,
+html[data-theme="dark"] .auth-card,
+html[data-theme="dark"] .modal,
+html[data-theme="dark"] .drawer,
+html[data-theme="dark"] .quick,
+html[data-theme="dark"] .more-sheet,
+html[data-theme="dark"] .focus-modal,
+html[data-theme="dark"] .review-modal,
+html[data-theme="dark"] .ritual-modal,
+html[data-theme="dark"] .ritual-card,
+html[data-theme="dark"] .ritual-candidate,
+html[data-theme="dark"] .ritual-history,
+html[data-theme="dark"] .ritual-stat,
+html[data-theme="dark"] .review-stats > div,
+html[data-theme="dark"] .external-cal-row,
+html[data-theme="dark"] .template-row,
+html[data-theme="dark"] .diag-event,
+html[data-theme="dark"] .cal-plan-item,
+html[data-theme="dark"] .search,
+html[data-theme="dark"] .webhook-item,
+html[data-theme="dark"] .win-toast {
+  background: var(--card);
+  color: var(--ink);
+  border-color: var(--line);
+}
+html[data-theme="dark"] .sidebar { background: #171c19; border-color: var(--line-soft); }
+html[data-theme="dark"] .topbar { background: rgba(19, 23, 20, 0.86); border-color: var(--line); }
+html[data-theme="dark"] .bottom-nav { background: rgba(23, 28, 25, 0.94); border-color: var(--line); }
+html[data-theme="dark"] .nav button.on,
+html[data-theme="dark"] .settings-tabs button.on,
+html[data-theme="dark"] .page-tabs button.on,
+html[data-theme="dark"] .seg button.on,
+html[data-theme="dark"] .cal-mode button.on {
+  background: var(--accent-weak);
+  color: var(--accent);
+  border-color: transparent;
+  box-shadow: none;
+}
+html[data-theme="dark"] .row:hover,
+html[data-theme="dark"] .line:hover,
+html[data-theme="dark"] .line.is-done:hover,
+html[data-theme="dark"] .inbox-list .inbox-item:hover,
+html[data-theme="dark"] .tl-task:hover,
+html[data-theme="dark"] .cal-plan-schedule.ghost.sm,
+html[data-theme="dark"] .sort-mini button:hover {
+  background: #242b26;
+}
+html[data-theme="dark"] .control,
+html[data-theme="dark"] input:not([type="checkbox"]):not([type="radio"]),
+html[data-theme="dark"] textarea,
+html[data-theme="dark"] select,
+html[data-theme="dark"] .settings .control,
+html[data-theme="dark"] .drawer .control,
+html[data-theme="dark"] .block-dialog .control,
+html[data-theme="dark"] .cal-plan-filters .control,
+html[data-theme="dark"] .quick-parse .pill,
+html[data-theme="dark"] .chip:not(.on),
+html[data-theme="dark"] .settings .chip:not(.on),
+html[data-theme="dark"] .seg button:not(.on),
+html[data-theme="dark"] .cal-mode button:not(.on),
+html[data-theme="dark"] .page-tabs button:not(.on),
+html[data-theme="dark"] .settings-tabs button:not(.on),
+html[data-theme="dark"] .sort-mini select,
+html[data-theme="dark"] .sort-mini button,
+html[data-theme="dark"] .ghost,
+html[data-theme="dark"] .drawer-foot,
+html[data-theme="dark"] .focus-today,
+html[data-theme="dark"] .quick-foot,
+html[data-theme="dark"] .inbox-list .inbox-item.editing,
+html[data-theme="dark"] .tl-allday,
+html[data-theme="dark"] .tl-task,
+html[data-theme="dark"] .cal-cell,
+html[data-theme="dark"] .cal-weekday,
+html[data-theme="dark"] .day,
+html[data-theme="dark"] .review-md,
+html[data-theme="dark"] .ritual-banner,
+html[data-theme="dark"] .ritual-unfinished-row,
+html[data-theme="dark"] .ritual-modal,
+html[data-theme="dark"] .stats-hour,
+html[data-theme="dark"] .search input,
+html[data-theme="dark"] .token-example,
+html[data-theme="dark"] .token-secret,
+html[data-theme="dark"] .external-event-meta {
+  background: #181d1a;
+  color: var(--ink);
+  border-color: var(--line);
+}
+html[data-theme="dark"] .control:focus,
+html[data-theme="dark"] input:focus,
+html[data-theme="dark"] textarea:focus,
+html[data-theme="dark"] select:focus {
+  background: #1f2621;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-weak);
+}
+html[data-theme="dark"] .ghost:hover { background: #242b26; }
+html[data-theme="dark"] .cal-cell.is-today .cal-daynum { background: var(--accent); color: #101410; }
+html[data-theme="dark"] .circle { background: #181d1a; border-color: var(--line); }
+html[data-theme="dark"] .circle:hover { background: #232a25; }
+html[data-theme="dark"] .btn-link,
+html[data-theme="dark"] .hero-meta,
+html[data-theme="dark"] .hint,
+html[data-theme="dark"] .line-meta,
+html[data-theme="dark"] .row-meta { color: var(--muted); }
+html[data-theme="dark"] .review-foot,
+html[data-theme="dark"] .cal-toolbar,
+html[data-theme="dark"] .drawer-head { border-color: var(--line-soft); background: transparent; }
+html[data-theme="dark"] .modal-wrap,
+html[data-theme="dark"] .more-sheet-wrap,
+html[data-theme="dark"] .drawer-backdrop { background: rgba(4, 7, 5, 0.62); }
+html[data-theme="dark"] * { scrollbar-color: #3b433d transparent; }

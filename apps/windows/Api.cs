@@ -31,6 +31,7 @@ public sealed class Api
             username,
             password,
             totp = string.IsNullOrWhiteSpace(totp) ? null : totp.Trim(),
+            timezone = LocalIanaTimeZone(),
             device = new { name = Environment.MachineName, platform = "windows" },
         };
         var resp = await _http.PostAsJsonAsync(url, body, ct);
@@ -404,6 +405,21 @@ public sealed class Api
     /// 归一化服务器地址：用户很可能把 "…/api/v1" 整段粘进来，
     /// 直接拼会变成 /api/v1/api/v1/... 全部 404
     /// </summary>
+    public static string LocalIanaTimeZone()
+    {
+        try
+        {
+            var id = TimeZoneInfo.Local.Id;
+            return TimeZoneInfo.TryConvertWindowsIdToIanaId(id, out var iana) && !string.IsNullOrEmpty(iana)
+                ? iana
+                : id;
+        }
+        catch
+        {
+            return "UTC";
+        }
+    }
+
     public static string BaseOf(string server)
     {
         var s = (server ?? "").Trim().TrimEnd('/');

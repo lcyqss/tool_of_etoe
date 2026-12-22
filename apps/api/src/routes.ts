@@ -300,6 +300,24 @@ export async function registerRoutes(app: FastifyInstance) {
     loginAttempts.delete(key);
     db.prepare("UPDATE user SET last_login_at = ? WHERE id = ?").run(nowIso(), user.id);
 
+    // 「自动跟随设备时区」：登录时设备上报 IANA 时区，开启后自动切换并重排未完成实例
+    const clientTz = typeof body.timezone === "string" ? body.timezone.trim() : "";
+    if (clientTz && clientTz.length <= 64 && validTimezone(clientTz) && clientTz !== user.timezone) {
+      try {
+        const userSettings = getSettings(user.id);
+        if (userSettings.autoTimezone) {
+          const oldTz = user.timezone;
+          db.prepare("UPDATE user SET timezone = ? WHERE id = ?").run(clientTz, user.id);
+          user.timezone = clientTz;
+          rezonePendingInstances(user, oldTz, clientTz);
+          materialize(user);
+          bumpPlan(user.id);
+        }
+      } catch {
+        /* 自动时区失败不阻塞登录 */
+      }
+    }
+
     // 客户端登录：带 device 字段就发设备令牌（90 天），不下发 Cookie
     const device = body.device as { name?: string; platform?: string } | undefined;
     if (device && (device.platform === "android" || device.platform === "windows")) {

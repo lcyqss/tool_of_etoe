@@ -476,6 +476,7 @@ public class NativeHomeActivity extends AppCompatActivity {
                 body.put("username", username);
                 body.put("password", password);
                 if (!totp.isEmpty()) body.put("totp", totp);
+                body.put("timezone", java.util.TimeZone.getDefault().getID());
                 JSONObject dev = new JSONObject();
                 dev.put("name", "Android 手机");
                 dev.put("platform", "android");

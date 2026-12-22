@@ -1,4 +1,4 @@
-import type { DailyPlanPatch } from "../types";
+import type { DailyPlanPatch, TimeBlockInput } from "../types";
 
 /**
  * Web 离线写操作队列（Outbox）。
@@ -95,6 +95,34 @@ export type OutboxOp =
       type: "daily-plan";
       date: string;
       patch: DailyPlanPatch;
+    }
+  | {
+      id: string;
+      at: string;
+      type: "task-pause";
+      taskId: number;
+      paused: boolean;
+      until?: string;
+    }
+  | {
+      id: string;
+      at: string;
+      type: "block-create";
+      tempId: number;
+      payload: TimeBlockInput;
+    }
+  | {
+      id: string;
+      at: string;
+      type: "block-update";
+      blockId: number;
+      payload: Partial<TimeBlockInput>;
+    }
+  | {
+      id: string;
+      at: string;
+      type: "block-delete";
+      blockId: number;
     };
 
 export type NewOutboxOp =
@@ -108,7 +136,11 @@ export type NewOutboxOp =
   | Omit<Extract<OutboxOp, { type: "task-create" }>, "id" | "at">
   | Omit<Extract<OutboxOp, { type: "task-update" }>, "id" | "at">
   | Omit<Extract<OutboxOp, { type: "task-delete" }>, "id" | "at">
-  | Omit<Extract<OutboxOp, { type: "daily-plan" }>, "id" | "at">;
+  | Omit<Extract<OutboxOp, { type: "daily-plan" }>, "id" | "at">
+  | Omit<Extract<OutboxOp, { type: "task-pause" }>, "id" | "at">
+  | Omit<Extract<OutboxOp, { type: "block-create" }>, "id" | "at">
+  | Omit<Extract<OutboxOp, { type: "block-update" }>, "id" | "at">
+  | Omit<Extract<OutboxOp, { type: "block-delete" }>, "id" | "at">;
 
 const KEY = "etoe.outbox.v1";
 
@@ -171,6 +203,22 @@ function isOp(x: unknown): x is OutboxOp {
   if (o.type === "daily-plan") {
     return typeof o.date === "string" && !!o.patch && typeof o.patch === "object";
   }
+  if (o.type === "task-pause") {
+    return (
+      typeof o.taskId === "number" &&
+      typeof o.paused === "boolean" &&
+      (o.until === undefined || typeof o.until === "string")
+    );
+  }
+  if (o.type === "block-create") {
+    return typeof o.tempId === "number" && !!o.payload && typeof o.payload === "object";
+  }
+  if (o.type === "block-update") {
+    return typeof o.blockId === "number" && !!o.payload && typeof o.payload === "object";
+  }
+  if (o.type === "block-delete") {
+    return typeof o.blockId === "number";
+  }
   return false;
 }
 
@@ -229,6 +277,8 @@ export interface TempIdMap {
   tasks: Record<string, number>;
   /** `${真实任务 ID}|${dueDate}` → 真实实例 ID */
   instances: Record<string, number>;
+  /** 临时时间块 ID → 真实时间块 ID */
+  blocks: Record<string, number>;
 }
 
 const TEMP_MAP_KEY = "etoe.tempmap.v1";
@@ -236,14 +286,15 @@ const TEMP_MAP_KEY = "etoe.tempmap.v1";
 export function loadTempMap(): TempIdMap {
   try {
     const raw = localStorage.getItem(TEMP_MAP_KEY);
-    if (!raw) return { tasks: {}, instances: {} };
+    if (!raw) return { tasks: {}, instances: {}, blocks: {} };
     const parsed = JSON.parse(raw) as Partial<TempIdMap>;
     return {
       tasks: parsed?.tasks && typeof parsed.tasks === "object" ? parsed.tasks : {},
       instances: parsed?.instances && typeof parsed.instances === "object" ? parsed.instances : {},
+      blocks: parsed?.blocks && typeof parsed.blocks === "object" ? parsed.blocks : {},
     };
   } catch {
-    return { tasks: {}, instances: {} };
+    return { tasks: {}, instances: {}, blocks: {} };
   }
 }
 

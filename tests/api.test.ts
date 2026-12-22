@@ -4194,3 +4194,43 @@ test("CalDAV 任务扩展映射：项目、检查清单、子任务与提醒字�
   );
   assert.deepEqual(updated.remindOffsets, [0, -30, -60]);
 });
+test("自动跟随设备时区：登录按开关切换并忽略非法时区", async () => {
+  const c = new Client();
+  assert.equal((await c.post("/auth/login", { username: "tzuser", password: "password123" })).status, 200);
+  assert.equal((await c.get("/settings")).data.autoTimezone, false);
+  assert.equal((await c.patch("/settings", { autoTimezone: "yes" })).status, 400);
+  assert.equal((await c.patch("/settings", { autoTimezone: true })).status, 200);
+  await c.patch("/auth/timezone", { timezone: "Asia/Shanghai" });
+
+  const c2 = new Client();
+  const login = await c2.post("/auth/login", {
+    username: "tzuser",
+    password: "password123",
+    timezone: "America/New_York",
+  });
+  assert.equal(login.status, 200, login.text);
+  assert.equal(login.data.user.timezone, "America/New_York");
+
+  await c2.patch("/settings", { autoTimezone: false });
+  const c3 = new Client();
+  const login2 = await c3.post("/auth/login", {
+    username: "tzuser",
+    password: "password123",
+    timezone: "Europe/London",
+  });
+  assert.equal(login2.status, 200, login2.text);
+  assert.equal(login2.data.user.timezone, "America/New_York");
+
+  await c2.patch("/settings", { autoTimezone: true });
+  const c4 = new Client();
+  const login3 = await c4.post("/auth/login", {
+    username: "tzuser",
+    password: "password123",
+    timezone: "Not/AZone",
+  });
+  assert.equal(login3.status, 200, login3.text);
+  assert.equal(login3.data.user.timezone, "America/New_York");
+
+  await c4.patch("/auth/timezone", { timezone: "Asia/Shanghai" });
+  assert.equal((await c4.patch("/settings", { autoTimezone: false })).data.autoTimezone, false);
+});

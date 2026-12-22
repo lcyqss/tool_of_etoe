@@ -92,6 +92,8 @@ export interface Settings {
   dailyCapacityMinutes: number;
   /** 日历视图中隐藏的外部日历 id */
   hiddenExternalCalendarIds: number[];
+  /** 登录时自动跟随设备时区 */
+  autoTimezone: boolean;
 }
 
 export interface SavedViewFilters {

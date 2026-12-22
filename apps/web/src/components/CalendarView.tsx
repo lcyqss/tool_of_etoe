@@ -1,7 +1,15 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import type { ExternalEventSegment, Instance, Row, Task, TimeBlock, TimeBlockInput } from "../types";
 import { useStore } from "../store";
-import { api, instanceFromApi } from "../lib/api";
+import { ApiError, api, instanceFromApi } from "../lib/api";
+import {
+  applyPendingBlockOps,
+  createOfflineBlock,
+  deleteOfflineBlock,
+  loadCachedBlocks,
+  saveServerBlocks,
+  updateOfflineBlock,
+} from "../lib/offlineBlocks";
 import { addDays, clockOf, dateKey, isoWeekday, parseKey } from "../lib/date";
 import { dueAtFor, occursOn } from "../lib/recurrence";
 import { durationLabel } from "../lib/duration";
@@ -161,7 +169,7 @@ export function CalendarView({
   onOpenInstance?: (r: Row) => void;
   onCreateTask?: (seed: { title: string; notes: string; startDate: string; dueTime: string | null }) => void;
 }) {
-  const { state, today, offline, reschedule, notify, updateSettings } = useStore();
+  const { state, today, offline, reschedule, notify, updateSettings, queueOffline } = useStore();
   const [mode, setMode] = useState<Mode>("month");
   const [anchor, setAnchor] = useState(today);
   const range = useMemo(() => buildRange(mode, anchor), [mode, anchor]);
@@ -202,13 +210,18 @@ export function CalendarView({
       .then((r) => {
         if (!cancelled) {
           setFetched(r.items.map(instanceFromApi));
-          setBlocks(r.blocks ?? []);
+          const merged = saveServerBlocks(range.from, range.to, r.blocks ?? []);
+          setBlocks(applyPendingBlockOps(merged));
           setExternalEvents(r.externalEvents ?? []);
           setExternalCalendars(r.externalCalendars ?? []);
         }
       })
       .catch((e) => {
-        if (!cancelled) setError(e instanceof Error ? e.message : "加载失败");
+        if (cancelled) return;
+        const cached = applyPendingBlockOps(loadCachedBlocks(range.from, range.to));
+        setBlocks(cached);
+        if (!offline && cached.length === 0) setError(e instanceof Error ? e.message : "加载失败");
+        else setError("");
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -386,6 +399,12 @@ export function CalendarView({
       notify(`已安排「${task.title}」到 ${date} ${start}–${end}`);
       setBlocksVersion((v) => v + 1);
     } catch (e) {
+      if (e instanceof ApiError && e.status === 0) {
+        createOfflineBlock(payload, queueOffline);
+        notify(`已离线安排「${task.title}」到 ${date} ${start}–${end}，联网后同步`);
+        setBlocksVersion((v) => v + 1);
+        return;
+      }
       const msg = e instanceof Error ? e.message : "安排失败";
       setError(msg);
       notify(msg);
@@ -409,6 +428,12 @@ export function CalendarView({
       notify("已移动时间块");
       setBlocksVersion((v) => v + 1);
     } catch (err) {
+      if (err instanceof ApiError && err.status === 0) {
+        updateOfflineBlock(blockId, { date, startTime: start, endTime: end }, queueOffline);
+        notify("已离线移动时间块，联网后同步");
+        setBlocksVersion((v) => v + 1);
+        return;
+      }
       setBlocks(previous);
       const msg = err instanceof Error ? err.message : "移动时间块失败";
       setError(msg);
@@ -457,6 +482,12 @@ export function CalendarView({
       notify("已移动时间块");
       setBlocksVersion((v) => v + 1);
     } catch (e) {
+      if (e instanceof ApiError && e.status === 0) {
+        updateOfflineBlock(id, { date }, queueOffline);
+        notify("已离线移动时间块，联网后同步");
+        setBlocksVersion((v) => v + 1);
+        return;
+      }
       setBlocks(previous);
       const msg = e instanceof Error ? e.message : "移动时间块失败";
       setError(msg);
@@ -1271,7 +1302,7 @@ function BlockDialog({
   onClose: () => void;
   onSaved: () => void;
 }) {
-  const { state, notify } = useStore();
+  const { state, notify, queueOffline } = useStore();
   const [title, setTitle] = useState(block?.title ?? defaultTitle ?? "");
   const [notes, setNotes] = useState(block?.notes ?? "");
   const [date, setDate] = useState(block?.date ?? defaultDate);
@@ -1320,6 +1351,14 @@ function BlockDialog({
       onSaved();
       onClose();
     } catch (e) {
+      if (e instanceof ApiError && e.status === 0) {
+        if (block) updateOfflineBlock(block.id, payload, queueOffline);
+        else createOfflineBlock(payload, queueOffline);
+        notify(block ? "已离线保存时间块，联网后同步" : "已离线创建时间块，联网后同步");
+        onSaved();
+        onClose();
+        return;
+      }
       setError(e instanceof Error ? e.message : "保存失败");
     } finally {
       setBusy(false);
@@ -1341,6 +1380,13 @@ function BlockDialog({
       onSaved();
       onClose();
     } catch (e) {
+      if (e instanceof ApiError && e.status === 0) {
+        deleteOfflineBlock(block.id, queueOffline);
+        notify("已离线删除时间块，联网后同步");
+        onSaved();
+        onClose();
+        return;
+      }
       setError(e instanceof Error ? e.message : "删除失败");
       setBusy(false);
     }
@@ -1539,6 +1585,7 @@ function ScheduleTaskDialog({
   const [duration, setDuration] = useState(String(task.estimateMinutes ?? 60));
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const { queueOffline } = useStore();
   const mins = Number(duration);
   const validMins = Number.isInteger(mins) && mins >= 5 && mins <= 1439;
   const endTime = validMins ? addMinutesToClock(startTime, mins) : "";
@@ -1558,20 +1605,28 @@ function ScheduleTaskDialog({
     }
     setBusy(true);
     setError("");
+    const payload: TimeBlockInput = {
+      title: task.title.slice(0, 60),
+      notes: (task.notes ?? "").slice(0, 1000),
+      date,
+      startTime,
+      endTime: addMinutesToClock(startTime, mins),
+      projectId: task.projectId,
+      taskId: task.id,
+    };
     try {
-      await api.createBlock({
-        title: task.title.slice(0, 60),
-        notes: (task.notes ?? "").slice(0, 1000),
-        date,
-        startTime,
-        endTime: addMinutesToClock(startTime, mins),
-        projectId: task.projectId,
-        taskId: task.id,
-      });
+      await api.createBlock(payload);
       notify(`已安排「${task.title}」到 ${date} ${startTime}–${addMinutesToClock(startTime, mins)}`);
       onSaved();
       onClose();
     } catch (e) {
+      if (e instanceof ApiError && e.status === 0) {
+        createOfflineBlock(payload, queueOffline);
+        notify(`已离线安排「${task.title}」到 ${date} ${startTime}–${addMinutesToClock(startTime, mins)}，联网后同步`);
+        onSaved();
+        onClose();
+        return;
+      }
       setError(e instanceof Error ? e.message : "安排失败");
     } finally {
       setBusy(false);

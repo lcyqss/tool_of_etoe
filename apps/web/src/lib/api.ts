@@ -1,3 +1,4 @@
+import { deviceTimezone } from "./date";
 import type { DailyPlan, DailyPlanPatch, ExternalCalendar, ExternalEventSegment, Goal, GoalInput, Instance, Project, Repeat, SavedView, SavedViewFilters, Settings, Subtask, Task, TaskTemplate, TaskTemplateData, TimeBlock, TimeBlockInput } from "../types";
 
 export class ApiError extends Error {
@@ -849,7 +850,7 @@ export const api = {
   login: (username: string, password: string, totp?: string) =>
     request<{ user: ApiUser }>("/auth/login", {
       method: "POST",
-      body: JSON.stringify({ username, password, ...(totp ? { totp } : {}) }),
+      body: JSON.stringify({ username, password, ...(totp ? { totp } : {}), timezone: deviceTimezone() }),
     }),
   totpSetup: () =>
     request<{ secret: string; uri: string }>("/auth/totp/setup", { method: "POST", body: "{}" }),

@@ -152,6 +152,8 @@ export const DEFAULT_SETTINGS = {
   dailyCapacityMinutes: 480,
   // 日历视图中隐藏的外部日历 id（不影响订阅抓取与其它设备设置）
   hiddenExternalCalendarIds: [] as number[],
+  // 登录时若设备上报的 IANA 时区与账号不同，自动切换并重排未完成实例
+  autoTimezone: false,
 };
 
 export type Settings = typeof DEFAULT_SETTINGS;
@@ -479,6 +481,7 @@ const SETTING_KEYS = [
   "mobileTabs",
   "dailyCapacityMinutes",
   "hiddenExternalCalendarIds",
+  "autoTimezone",
 ] as const;
 
 const MOBILE_TAB_BUILTINS = ["today", "calendar", "inbox", "goals", "history", "trash"] as const;
@@ -580,6 +583,10 @@ export function normalizeSettingsPatch(input: unknown, current: Settings): Parti
       if (!ids.includes(raw)) ids.push(raw);
     }
     out.hiddenExternalCalendarIds = ids;
+  }
+
+  if (input.autoTimezone !== undefined) {
+    out.autoTimezone = boolField(input.autoTimezone, "autoTimezone");
   }
 
   if (input.mobileTabs !== undefined) {

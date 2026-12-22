@@ -30,6 +30,7 @@ import { DailyRitual, RitualBanner } from "./components/DailyRitual";
 import { TaskTemplatePicker } from "./components/TaskTemplates";
 import { ExternalCalendarPanel } from "./components/ExternalCalendarPanel";
 import { isNative } from "./native";
+import { getThemePref, setThemePref, type ThemePref } from "./lib/theme";
 import { bucketToday, nextOccurrence, remindLabel, repeatLabel } from "./lib/recurrence";
 import { api, getBase, instanceFromApi } from "./lib/api";
 import { addDays, atTime, clockOf, dateLabel, deviceTimezone, diffDays, minutesLabel, relativeDay, todayKey } from "./lib/date";
@@ -2466,13 +2467,14 @@ function ChangePassword() {
   );
 }
 
-type SettingsTab = "reminders" | "sync" | "automation" | "account" | "data";
+type SettingsTab = "reminders" | "sync" | "automation" | "account" | "appearance" | "data";
 
 const SETTINGS_TABS: { key: SettingsTab; label: string }[] = [
   { key: "reminders", label: "提醒与时间" },
   { key: "sync", label: "同步与设备" },
   { key: "automation", label: "自动化与集成" },
   { key: "account", label: "账号与安全" },
+  { key: "appearance", label: "外观" },
   { key: "data", label: "数据" },
 ];
 
@@ -2536,6 +2538,7 @@ function SettingsView() {
     latestAt: string | null;
     ageHours: number | null;
   } | null>(null);
+  const [themePref, setThemePrefState] = useState<ThemePref>(() => getThemePref());
   const [backupError, setBackupError] = useState(false);
   const importRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -3016,6 +3019,23 @@ function SettingsView() {
             )}
           </div>
         </div>
+
+        <div className="setting-row">
+          <div>
+            <div className="setting-title">自动跟随设备时区</div>
+            <div className="hint">
+              登录时（Web / Android / Windows）若本机时区与账号不同，自动切换并重排未完成待办；已完成历史保持不变。
+            </div>
+          </div>
+          <label className="switch">
+            <input
+              type="checkbox"
+              checked={!!state.settings.autoTimezone}
+              onChange={(e) => updateSettings({ autoTimezone: e.target.checked })}
+            />
+            <span>开启</span>
+          </label>
+        </div>
       </section>
       )}
 
@@ -3187,6 +3207,40 @@ function SettingsView() {
           </button>
         </div>
       </section>
+      )}
+
+      {settingsTab === "appearance" && (
+        <section>
+          <h3>外观</h3>
+          <div className="setting-row">
+            <div>
+              <div className="setting-title">主题</div>
+              <div className="hint">
+                选择浅色、深色或跟随系统；优先于系统设置并保存在本机浏览器，与 Android 外观选项保持一致的暖白/墨绿与深色语义色。
+              </div>
+            </div>
+            <div className="chips">
+              {(
+                [
+                  { v: "system", label: "跟随系统" },
+                  { v: "light", label: "浅色" },
+                  { v: "dark", label: "深色" },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.v}
+                  className={`chip${themePref === opt.v ? " on" : ""}`}
+                  onClick={() => {
+                    setThemePref(opt.v);
+                    setThemePrefState(opt.v);
+                  }}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </section>
       )}
 
       {settingsTab === "data" && (
