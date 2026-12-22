@@ -141,6 +141,7 @@ before(async () => {
       ETOE_WEBHOOK_RETRY_BASE_MS: "20",
       ETOE_WEBHOOK_WORKER_MS: "30",
       ETOE_CALENDAR_ALLOW_PRIVATE: "1",
+      ETOE_TRASH_WORKER_MS: "150",
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -4233,4 +4234,138 @@ test("自动跟随设备时区：登录按开关切换并忽略非法时区", as
 
   await c4.patch("/auth/timezone", { timezone: "Asia/Shanghai" });
   assert.equal((await c4.patch("/settings", { autoTimezone: false })).data.autoTimezone, false);
+});
+test("管理端操作审计：记录管理员操作与账号安全变更并仅管理员可读", async () => {
+  const suffix = String(Date.now()).slice(-6);
+  const uname = `audit_${suffix}`;
+  const before = await admin.get("/admin/users");
+  const originalMax = before.data.maxUsers as number;
+  if (before.data.items.length >= originalMax) {
+    assert.equal((await admin.patch("/admin/settings", { maxUsers: originalMax + 1 })).status, 200);
+  }
+  const created = await admin.post("/admin/users", { username: uname, password: "password123", role: "member" });
+  if (before.data.items.length >= originalMax) {
+    await admin.patch("/admin/settings", { maxUsers: originalMax });
+  }
+  assert.equal(created.status, 201, created.text);
+  const uid = created.data.id as number;
+  assert.equal((await admin.post(`/admin/users/${uid}/disable`, {})).status, 200);
+  assert.equal((await admin.post(`/admin/users/${uid}/enable`, {})).status, 200);
+
+  const self = new Client();
+  assert.equal((await self.post("/auth/login", { username: uname, password: "password123" })).status, 200);
+  const renamed = `audit_${suffix}_r`;
+  assert.equal((await self.post("/auth/username", { username: renamed, password: "password123" })).status, 200);
+  assert.equal(
+    (await self.post("/auth/password", { current: "password123", next: "password456" })).status,
+    200,
+  );
+  assert.equal((await admin.delete(`/admin/users/${uid}`)).status, 200);
+
+  const log = await admin.get("/admin/audit?limit=30");
+  assert.equal(log.status, 200, log.text);
+  const actions = log.data.items.map((x: any) => x.action);
+  for (const a of [
+    "admin.user.create",
+    "admin.user.disable",
+    "admin.user.enable",
+    "auth.username.change",
+    "auth.password.change",
+    "admin.user.delete",
+  ]) {
+    assert.ok(actions.includes(a), `缺少审计动作 ${a}`);
+  }
+  const createdEntry = log.data.items.find((x: any) => x.action === "admin.user.create");
+  assert.ok(createdEntry.actorName, "审计应包含操作者用户名");
+
+  const member = new Client();
+  assert.equal((await member.post("/auth/login", { username: "tzuser", password: "password123" })).status, 200);
+  assert.equal((await member.get("/admin/audit")).status, 403);
+  assert.equal((await new Client().get("/admin/audit")).status, 401);
+});
+test("回收站自动清理与备份校验提示", async () => {
+  const c = new Client();
+  assert.equal((await c.post("/auth/login", { username: "tzuser", password: "password123" })).status, 200);
+  assert.equal((await c.get("/settings")).data.trashRetentionDays, 0);
+  assert.equal((await c.patch("/settings", { trashRetentionDays: 366 })).status, 400);
+  assert.equal((await c.patch("/settings", { trashRetentionDays: 7 })).status, 200);
+
+  const today = (await bootstrap(c)).today as string;
+  const task = await createTask(c, { title: "自动清理测试任务", startDate: today });
+  assert.equal((await c.delete(`/tasks/${task.id}`)).status, 200);
+  const inbox = await c.post("/inbox", { content: "自动清理测试速记" });
+  assert.equal(inbox.status, 201, inbox.text);
+
+  const dbPath = path.join(tmpDir, "app.db");
+  const old = new Date(Date.now() - 8 * 86_400_000).toISOString();
+  const raw = new DatabaseSync(dbPath);
+  raw.exec("PRAGMA busy_timeout = 3000");
+  const uid = (raw.prepare("SELECT id FROM user WHERE username = 'tzuser'").get() as { id: number }).id;
+  raw.prepare("UPDATE task SET status = 'archived', deleted_at = ?, updated_at = ? WHERE id = ? AND user_id = ?").run(
+    old,
+    old,
+    task.id,
+    uid,
+  );
+  raw.prepare("UPDATE inbox_item SET deleted_at = ?, updated_at = ? WHERE id = ? AND user_id = ?").run(
+    old,
+    old,
+    inbox.data.id,
+    uid,
+  );
+  raw.close();
+
+  const waitUntil = async (fn: () => Promise<boolean>, timeoutMs = 4000) => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (await fn()) return;
+      await new Promise((r) => setTimeout(r, 60));
+    }
+    assert.fail("等待回收站自动清理超时");
+  };
+  await waitUntil(async () => {
+    const trash = await c.get("/trash");
+    return (
+      !trash.data.items.tasks.some((t: any) => t.id === task.id) &&
+      !trash.data.items.inbox.some((i: any) => i.id === inbox.data.id)
+    );
+  });
+
+  // 关闭自动清理后，旧回收站内容不再被删
+  assert.equal((await c.patch("/settings", { trashRetentionDays: 0 })).status, 200);
+  const keepTask = await createTask(c, { title: "关闭清理保留任务", startDate: today });
+  assert.equal((await c.delete(`/tasks/${keepTask.id}`)).status, 200);
+  const raw2 = new DatabaseSync(dbPath);
+  raw2.exec("PRAGMA busy_timeout = 3000");
+  raw2.prepare("UPDATE task SET status = 'archived', deleted_at = ?, updated_at = ? WHERE id = ? AND user_id = ?").run(
+    old,
+    old,
+    keepTask.id,
+    uid,
+  );
+  raw2.close();
+  await new Promise((r) => setTimeout(r, 450));
+  const trashAfter = await c.get("/trash");
+  assert.ok(trashAfter.data.items.tasks.some((t: any) => t.id === keepTask.id), "关闭保留后不应清理");
+
+  // 备份校验：生成一份一致的备份快照后管理员校验通过并记录审计
+  const bdir = path.join(tmpDir, "backup");
+  mkdirSync(bdir, { recursive: true });
+  const bfile = path.join(bdir, "app-2026-12-22.db");
+  const src = new DatabaseSync(dbPath);
+  src.exec("PRAGMA busy_timeout = 3000");
+  src.exec(`VACUUM INTO '${bfile.replace(/\\/g, "/").replace(/'/g, "''")}'`);
+  src.close();
+  const vr = await admin.post("/admin/backup/verify", {});
+  assert.equal(vr.status, 200, vr.text);
+  assert.equal(vr.data.ok, true, `${vr.data.error} ${vr.data.integrity}`);
+  assert.equal(vr.data.integrity, "ok");
+  assert.equal(vr.data.file, "app-2026-12-22.db");
+  assert.ok(vr.data.counts.tasks <= vr.data.liveCounts.tasks);
+  assert.ok(vr.data.liveCounts.users >= 1);
+  const audit = await admin.get("/admin/audit?limit=10");
+  assert.ok(audit.data.items.some((e: any) => e.action === "admin.backup.verify"));
+  const member = new Client();
+  assert.equal((await member.post("/auth/login", { username: "tzuser", password: "password123" })).status, 200);
+  assert.equal((await member.post("/admin/backup/verify", {})).status, 403);
 });

@@ -1,5 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { readdirSync, statfsSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import {
   db,
   bumpAllPlans,
@@ -19,6 +21,7 @@ import { validateRrule, type Rrule } from "./recurrence.ts";
 import { addDays, diffDays, localDate, localTime, nowIso, zonedToUtc } from "./time.ts";
 import { addClient, addStream, clientCount, clientCounts } from "./realtime.ts";
 import { backupInfo } from "./backupInfo.ts";
+import { backupDir } from "./backupInfo.ts";
 import { generateRecoveryCodes, generateTotpSecret, normalizeRecoveryCode, otpauthUri, verifyTotp } from "./totp.ts";
 import {
   dispatchWebhookEvent,
@@ -82,6 +85,27 @@ export async function registerRoutes(app: FastifyInstance) {
     req.log.error({ err }, "unhandled");
     return reply.status(500).send({ error: { code: "INTERNAL", message: "服务器出错了" } });
   });
+
+  /** 基础审计日志：管理员操作与账号安全变更（最多保留最近 5000 条，失败不影响主流程） */
+  function recordAudit(
+    actorId: number | null,
+    targetUserId: number | null,
+    action: string,
+    detail: string,
+    req?: FastifyRequest,
+  ): void {
+    try {
+      const ip = req && typeof req.ip === "string" ? req.ip.slice(0, 64) : "";
+      db.prepare(
+        "INSERT INTO audit_log(actor_id, user_id, action, detail, ip, created_at) VALUES(?,?,?,?,?,?)",
+      ).run(actorId, targetUserId, action, detail.slice(0, 300), ip, nowIso());
+      db.prepare(
+        "DELETE FROM audit_log WHERE id NOT IN (SELECT id FROM audit_log ORDER BY id DESC LIMIT 5000)",
+      ).run();
+    } catch {
+      /* 审计失败不影响主流程 */
+    }
+  }
 
   app.get("/api/v1/health", async () => {
     const initialized = (db.prepare("SELECT COUNT(*) AS n FROM user").get() as { n: number }).n > 0;
@@ -477,6 +501,7 @@ export async function registerRoutes(app: FastifyInstance) {
       recoveryHash,
       user.id,
     );
+    recordAudit(user.id, user.id, "auth.totp.enable", "开启两步验证", req);
     return { ok: true, totpEnabled: true, recoveryCodes };
   });
 
@@ -491,6 +516,7 @@ export async function registerRoutes(app: FastifyInstance) {
     const code = typeof body.code === "string" ? body.code.trim() : "";
     if (!verifyTotp(user.totp_secret, code)) throw bad("两步验证码不对", "code");
     db.prepare("UPDATE user SET totp_secret = NULL, totp_recovery_hash = NULL WHERE id = ?").run(user.id);
+    recordAudit(user.id, user.id, "auth.totp.disable", "关闭两步验证", req);
     return { ok: true, totpEnabled: false };
   });
 
@@ -5203,6 +5229,7 @@ export async function registerRoutes(app: FastifyInstance) {
     ).run(ts, user.id, bearer);
     // API / Webhook 令牌没有「当前设备」，改密码后一并吊销
     db.prepare("UPDATE api_token SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").run(ts, user.id);
+    recordAudit(user.id, user.id, "auth.password.change", "修改密码并吊销其它登录与 API 令牌", req);
     return { ok: true };
   });
 
@@ -5242,6 +5269,7 @@ export async function registerRoutes(app: FastifyInstance) {
     if (taken) throw new ApiError(409, "USERNAME_TAKEN", "这个用户名已经有人用了", "username");
 
     db.prepare("UPDATE user SET username = ? WHERE id = ?").run(username, user.id);
+    recordAudit(user.id, user.id, "auth.username.change", `修改用户名为 ${username}`, req);
     return { ok: true, username };
   });
 
@@ -5264,6 +5292,7 @@ export async function registerRoutes(app: FastifyInstance) {
       if (others === 0) throw new ApiError(400, "LAST_ADMIN", "至少保留一个管理员账号");
     }
     purgeUserAccount(user.id);
+    recordAudit(user.id, user.id, "auth.account.delete", "自助注销账号并清空全部数据", req);
     return { ok: true };
   });
 
@@ -5352,8 +5381,84 @@ export async function registerRoutes(app: FastifyInstance) {
     return { items: users.map(userOut), maxUsers: maxUsers() };
   });
 
-  app.post("/api/v1/admin/users", async (req, reply) => {
+  app.get("/api/v1/admin/audit", async (req) => {
     requireAdmin(req);
+    const q = (req.query ?? {}) as Record<string, string | undefined>;
+    const limit = Math.min(500, Math.max(1, Number(q.limit ?? 100) || 100));
+    const rows = db
+      .prepare(
+        `SELECT a.id, a.actor_id, a.user_id, a.action, a.detail, a.ip, a.created_at, u.username AS actor_name
+           FROM audit_log a
+           LEFT JOIN user u ON u.id = a.actor_id
+          ORDER BY a.id DESC
+          LIMIT ?`,
+      )
+      .all(limit) as unknown as Record<string, unknown>[];
+    return {
+      items: rows.map((r) => ({
+        id: r.id as number,
+        actorId: (r.actor_id as number | null) ?? null,
+        actorName: (r.actor_name as string | null) ?? null,
+        userId: (r.user_id as number | null) ?? null,
+        action: r.action as string,
+        detail: r.detail as string,
+        ip: r.ip as string,
+        createdAt: r.created_at as string,
+      })),
+    };
+  });
+
+  app.post("/api/v1/admin/backup/verify", async (req) => {
+    const me = requireAdmin(req);
+    const info = backupInfo();
+    if (!info.latestFile) throw new ApiError(404, "NOT_FOUND", "还没有可校验的备份文件");
+    const file = join(backupDir(), info.latestFile);
+    let integrity = "";
+    let ok = false;
+    let error = "";
+    let counts = { users: 0, tasks: 0, instances: 0 };
+    let liveCounts = { users: 0, tasks: 0, instances: 0 };
+    try {
+      const bdb = new DatabaseSync(file, { readOnly: true });
+      try {
+        const row = bdb.prepare("PRAGMA integrity_check").get() as { integrity_check?: string } | undefined;
+        integrity = row?.integrity_check ?? "";
+        const countOf = (conn: DatabaseSync, table: string): number => {
+          try {
+            return Number((conn.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n);
+          } catch {
+            return 0;
+          }
+        };
+        counts = {
+          users: countOf(bdb, "user"),
+          tasks: countOf(bdb, "task"),
+          instances: countOf(bdb, "task_instance"),
+        };
+        liveCounts = {
+          users: countOf(db, "user"),
+          tasks: countOf(db, "task"),
+          instances: countOf(db, "task_instance"),
+        };
+        // 备份是较早的快照：完整性 ok 且各关键表数量不超过当前主库即认为可用于恢复
+        ok =
+          integrity === "ok" &&
+          counts.users <= liveCounts.users &&
+          counts.tasks <= liveCounts.tasks &&
+          counts.instances <= liveCounts.instances;
+      } finally {
+        bdb.close();
+      }
+    } catch (err) {
+      error = err instanceof Error ? err.message : "备份校验失败";
+      ok = false;
+    }
+    recordAudit(me.id, null, "admin.backup.verify", `校验备份 ${info.latestFile}：${ok ? "通过" : "失败"}`, req);
+    return { ok, file: info.latestFile, integrity, counts, liveCounts, checkedAt: nowIso(), error };
+  });
+
+  app.post("/api/v1/admin/users", async (req, reply) => {
+    const me = requireAdmin(req);
     const body = (req.body ?? {}) as Record<string, unknown>;
     const username = str(body.username, "username", 3, 32);
     const password = str(body.password, "password", 8, 128);
@@ -5373,6 +5478,7 @@ export async function registerRoutes(app: FastifyInstance) {
       .run(username, hashPassword(password), "Asia/Shanghai", "09:00", nowIso(), role);
 
     const created = db.prepare("SELECT * FROM user WHERE id = ?").get(Number(info.lastInsertRowid)) as unknown as UserRow;
+    recordAudit(me.id, created.id, "admin.user.create", `创建用户 ${username}（${role}）`, req);
     return reply.status(201).send(userOut(created));
   });
 
@@ -5385,15 +5491,19 @@ export async function registerRoutes(app: FastifyInstance) {
 
     db.prepare("UPDATE user SET status = 'disabled', disabled_at = ? WHERE id = ?").run(nowIso(), id);
     revokeAll(id);
+    recordAudit(me.id, id, "admin.user.disable", `停用用户 ${target.username} 并吊销全部登录态`, req);
     return { ok: true };
   });
 
   app.post("/api/v1/admin/users/:id/enable", async (req) => {
-    requireAdmin(req);
+    const me = requireAdmin(req);
     const id = Number((req.params as { id: string }).id);
-    const target = db.prepare("SELECT id FROM user WHERE id = ?").get(id);
+    const target = db.prepare("SELECT id, username FROM user WHERE id = ?").get(id) as
+      | { id: number; username: string }
+      | undefined;
     if (!target) throw new ApiError(404, "NOT_FOUND", "用户不存在");
     db.prepare("UPDATE user SET status = 'active', disabled_at = NULL WHERE id = ?").run(id);
+    recordAudit(me.id, id, "admin.user.enable", `恢复用户 ${target.username}`, req);
     return { ok: true };
   });
 
@@ -5423,6 +5533,7 @@ export async function registerRoutes(app: FastifyInstance) {
       }
       db.prepare("UPDATE api_token SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").run(nowIso(), id);
     }
+    recordAudit(me.id, id, "admin.user.reset_password", `重置用户 ${target.username} 密码并清除两步验证`, req);
     return { ok: true };
   });
 
@@ -5463,11 +5574,12 @@ export async function registerRoutes(app: FastifyInstance) {
     const target = db.prepare("SELECT * FROM user WHERE id = ?").get(id) as unknown as UserRow | undefined;
     if (!target) throw new ApiError(404, "NOT_FOUND", "用户不存在");
     purgeUserAccount(id);
+    recordAudit(me.id, null, "admin.user.delete", `删除用户 ${target.username} (#${id}) 并清空其全部数据`, req);
     return { ok: true };
   });
 
   app.patch("/api/v1/admin/settings", async (req) => {
-    requireAdmin(req);
+    const me = requireAdmin(req);
     const body = (req.body ?? {}) as Record<string, unknown>;
     let syncChanged = false;
 
@@ -5484,6 +5596,7 @@ export async function registerRoutes(app: FastifyInstance) {
     }
     // 同步间隔是全局策略：每个用户都要重拉 /plan 才能拿到新的 client.syncMinutes
     if (syncChanged) bumpAllPlans();
+    recordAudit(me.id, null, "admin.settings.update", `全局设置：maxUsers=${maxUsers()} syncMinutes=${syncMinutes()}`, req);
     return { maxUsers: maxUsers(), syncMinutes: syncMinutes() };
   });
 

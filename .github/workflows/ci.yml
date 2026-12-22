@@ -38,3 +38,5 @@ jobs:
           dotnet-version: "8.0.x"
       - name: Build Windows tray client
         run: dotnet build apps/windows/eToe.csproj -c Release --nologo
+      - name: Windows self-test
+        run: dotnet run --project apps/windows/eToe.csproj -c Release --no-build -- --self-test

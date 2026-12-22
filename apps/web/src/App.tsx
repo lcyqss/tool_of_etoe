@@ -3290,8 +3290,33 @@ function SettingsView() {
         </div>
         <div className="setting-row">
           <div>
+            <div className="setting-title">回收站自动清理</div>
+            <div className="hint">
+              超过保留天数的回收站内容（任务 / 项目 / 目标 / 时间块 / 速记）会被后台每小时自动彻底删除；默认关闭，开启前请确认不再需要恢复。
+            </div>
+          </div>
+          <div className="chips">
+            {[
+              { days: 0, label: "关闭" },
+              { days: 7, label: "7 天" },
+              { days: 30, label: "30 天" },
+              { days: 90, label: "90 天" },
+              { days: 180, label: "180 天" },
+            ].map((opt) => (
+              <button
+                key={opt.days}
+                className={`chip${(state.settings.trashRetentionDays ?? 0) === opt.days ? " on" : ""}`}
+                onClick={() => updateSettings({ trashRetentionDays: opt.days })}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="setting-row">
+          <div>
             <div className="setting-title">导出</div>
-            <div className="hint">JSON 全量导出，备份用</div>
+            <div className="hint">JSON 全量导出，备份用；恢复备份前可在管理员页校验最新备份</div>
           </div>
           <button className="ghost sm" onClick={exportJson}>
             导出 JSON

@@ -66,6 +66,7 @@ const EMPTY_STATE: AppState = {
     dailyCapacityMinutes: 480,
     hiddenExternalCalendarIds: [],
     autoTimezone: false,
+    trashRetentionDays: 0,
   },
   devices: [],
   planVersion: 0,
@@ -217,6 +218,9 @@ function loadSnapshot(): Snapshot | null {
     }
     if (o.state.settings && typeof o.state.settings.autoTimezone !== "boolean") {
       o.state.settings.autoTimezone = false;
+    }
+    if (o.state.settings && typeof o.state.settings.trashRetentionDays !== "number") {
+      o.state.settings.trashRetentionDays = 0;
     }
     if (typeof o.me.timezone !== "string" || !o.me.timezone) o.me.timezone = "Asia/Shanghai";
     return o;

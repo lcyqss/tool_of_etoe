@@ -401,6 +401,21 @@ function initWebhookFiltersAndResponse(): void {
   }
 }
 
+function initAuditLog(): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS audit_log (
+      id         INTEGER PRIMARY KEY,
+      actor_id   INTEGER,
+      user_id    INTEGER,
+      action     TEXT NOT NULL,
+      detail     TEXT NOT NULL DEFAULT '',
+      ip         TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS ix_audit_created ON audit_log(created_at);
+  `);
+}
+
 function initCalDav(): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS caldav_state (
@@ -496,6 +511,7 @@ function runMigrations(): void {
     { version: 20, name: "task-pause-until", up: initTaskPauseUntil },
     { version: 21, name: "task-client-key", up: initTaskClientKey },
     { version: 22, name: "webhook-filters-response", up: initWebhookFiltersAndResponse },
+    { version: 23, name: "audit-log", up: initAuditLog },
   ];
   for (const m of migrations) {
     if (applied.has(m.version)) continue;

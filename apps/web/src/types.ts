@@ -94,6 +94,8 @@ export interface Settings {
   hiddenExternalCalendarIds: number[];
   /** 登录时自动跟随设备时区 */
   autoTimezone: boolean;
+  /** 回收站保留天数：0 关闭，超过天数自动清理 */
+  trashRetentionDays: number;
 }
 
 export interface SavedViewFilters {

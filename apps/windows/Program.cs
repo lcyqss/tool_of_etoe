@@ -32,6 +32,12 @@ internal static class Program
             return;
         }
 
+        if (args.Any(a => a == "--self-test"))
+        {
+            SelfTest.Run();
+            return;
+        }
+
         if (args.Any(a => a == "--main-smoke"))
         {
             MainSmoke.Run(args.Skip(1).FirstOrDefault() ?? "main-smoke");

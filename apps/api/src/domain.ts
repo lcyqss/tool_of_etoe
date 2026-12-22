@@ -154,6 +154,8 @@ export const DEFAULT_SETTINGS = {
   hiddenExternalCalendarIds: [] as number[],
   // 登录时若设备上报的 IANA 时区与账号不同，自动切换并重排未完成实例
   autoTimezone: false,
+  // 回收站自动清理天数：0 表示关闭（默认关闭，避免误删旧回收站内容）
+  trashRetentionDays: 0,
 };
 
 export type Settings = typeof DEFAULT_SETTINGS;
@@ -482,6 +484,7 @@ const SETTING_KEYS = [
   "dailyCapacityMinutes",
   "hiddenExternalCalendarIds",
   "autoTimezone",
+  "trashRetentionDays",
 ] as const;
 
 const MOBILE_TAB_BUILTINS = ["today", "calendar", "inbox", "goals", "history", "trash"] as const;
@@ -587,6 +590,14 @@ export function normalizeSettingsPatch(input: unknown, current: Settings): Parti
 
   if (input.autoTimezone !== undefined) {
     out.autoTimezone = boolField(input.autoTimezone, "autoTimezone");
+  }
+
+  if (input.trashRetentionDays !== undefined) {
+    const n = input.trashRetentionDays;
+    if (typeof n !== "number" || !Number.isInteger(n) || n < 0 || n > 365) {
+      throw bad("回收站保留天数要在 0–365 天之间（0 表示关闭）", "trashRetentionDays");
+    }
+    out.trashRetentionDays = n;
   }
 
   if (input.mobileTabs !== undefined) {

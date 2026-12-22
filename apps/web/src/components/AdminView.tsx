@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, type ApiAdminOverview, type ApiAdminUser } from "../lib/api";
+import { api, type ApiAdminOverview, type ApiAdminUser, type ApiAuditEntry, type ApiBackupVerifyResult } from "../lib/api";
 import { useStore } from "../store";
 import { Plus, X } from "./Icons";
 
@@ -31,6 +31,9 @@ export function AdminView() {
   const [maxUsers, setMaxUsers] = useState(5);
   const [syncMinutes, setSyncMinutes] = useState(15);
   const [overview, setOverview] = useState<ApiAdminOverview | null>(null);
+  const [audit, setAudit] = useState<ApiAuditEntry[]>([]);
+  const [backupCheck, setBackupCheck] = useState<ApiBackupVerifyResult | null>(null);
+  const [verifyingBackup, setVerifyingBackup] = useState(false);
   const [loading, setLoading] = useState(true);
 
   const [creating, setCreating] = useState(false);
@@ -41,11 +44,12 @@ export function AdminView() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [list, ov] = await Promise.all([api.adminUsers(), api.adminOverview()]);
+      const [list, ov, log] = await Promise.all([api.adminUsers(), api.adminOverview(), api.adminAudit(60)]);
       setUsers(list.items);
       setMaxUsers(list.maxUsers);
       setSyncMinutes(ov.syncMinutes ?? 15);
       setOverview(ov);
+      setAudit(log.items);
     } catch (e) {
       notify(e instanceof Error ? e.message : "加载失败");
     } finally {
@@ -56,6 +60,20 @@ export function AdminView() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  async function verifyBackup() {
+    if (verifyingBackup) return;
+    setVerifyingBackup(true);
+    try {
+      const r = await api.adminVerifyBackup();
+      setBackupCheck(r);
+      notify(r.ok ? `备份 ${r.file} 校验通过（可用于恢复）` : `备份校验未通过：${r.error || r.integrity}`);
+    } catch (e) {
+      notify(e instanceof Error ? e.message : "校验失败");
+    } finally {
+      setVerifyingBackup(false);
+    }
+  }
 
   async function toggle(u: ApiAdminUser) {
     setBusy(true);
@@ -96,7 +114,19 @@ export function AdminView() {
         <div className="board-card">
           <div className="board-label">备份</div>
           <div className="board-value">{overview ? bytes(overview.backupBytes) : "—"}</div>
-          <div className="board-sub">{overview ? `${overview.backups} 份` : "—"}</div>
+          <div className="board-sub">
+            {overview ? `${overview.backups} 份` : "—"}
+            <button className="ghost sm verify-backup-btn" disabled={verifyingBackup} onClick={() => void verifyBackup()}>
+              {verifyingBackup ? "校验中…" : "校验最新备份"}
+            </button>
+          </div>
+          {backupCheck && (
+            <div className={`hint backup-check${backupCheck.ok ? "" : " field-warn"}`}>
+              {backupCheck.ok
+                ? `${backupCheck.file} 完整可用（用户 ${backupCheck.counts.users} / 任务 ${backupCheck.counts.tasks} / 实例 ${backupCheck.counts.instances}）`
+                : `校验失败：${backupCheck.error || backupCheck.integrity}（${backupCheck.file}）`}
+            </div>
+          )}
         </div>
         <div className="board-card">
           <div className="board-label">用户</div>
@@ -206,6 +236,32 @@ export function AdminView() {
         <p className="hint mt10">
           停用的账号会立刻踢掉所有登录态和设备令牌，但数据保留，恢复后可继续用。删除是彻底删除，数据不可恢复。
         </p>
+      </section>
+
+      <section className="admin-audit">
+        <div className="admin-head">
+          <h3>操作审计</h3>
+          <span className="hint">最近 {audit.length} 条（管理员操作与账号安全变更，最多保留 5000 条）</span>
+        </div>
+        {audit.length === 0 ? (
+          <div className="empty sm">还没有审计记录。</div>
+        ) : (
+          <div className="audit-list">
+            {audit.map((a) => (
+              <div className="audit-row" key={a.id}>
+                <div>
+                  <em className="badge">{a.action}</em>
+                  <span className="audit-detail">{a.detail}</span>
+                </div>
+                <span className="hint">
+                  {a.actorName ?? "系统/已注销"}
+                  {a.ip ? ` · ${a.ip}` : ""} ·{" "}
+                  {new Date(a.createdAt).toLocaleString("zh-CN", { hour12: false })}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
       </section>
 
       {creating && <CreateUserDialog onClose={() => setCreating(false)} onDone={() => void load()} />}

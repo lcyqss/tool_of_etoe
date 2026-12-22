@@ -321,6 +321,27 @@ export interface ApiAdminUser {
   devices: number;
 }
 
+export interface ApiBackupVerifyResult {
+  ok: boolean;
+  file: string;
+  integrity: string;
+  counts: { users: number; tasks: number; instances: number };
+  liveCounts: { users: number; tasks: number; instances: number };
+  checkedAt: string;
+  error: string;
+}
+
+export interface ApiAuditEntry {
+  id: number;
+  actorId: number | null;
+  actorName: string | null;
+  userId: number | null;
+  action: string;
+  detail: string;
+  ip: string;
+  createdAt: string;
+}
+
 export interface ApiAdminOverview {
   dbBytes: number;
   backupBytes: number;
@@ -909,6 +930,8 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify({ syncMinutes }),
     }),
+  adminAudit: (limit = 100) => request<{ items: ApiAuditEntry[] }>(`/admin/audit?limit=${limit}`),
+  adminVerifyBackup: () => request<ApiBackupVerifyResult>("/admin/backup/verify", { method: "POST", body: "{}" }),
   adminOverview: () => request<ApiAdminOverview>("/admin/overview"),
   stats: (days = 30) => request<ApiStats>(`/stats?days=${days}`),
   task: (id: number) => request<ApiTask>(`/tasks/${id}`),

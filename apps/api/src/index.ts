@@ -8,6 +8,7 @@ import { registerCalDav } from "./caldav.ts";
 import { materialize } from "./materialize.ts";
 import { runDueWebhookDeliveries } from "./webhooks.ts";
 import { refreshStaleExternalCalendars } from "./externalCalendar.ts";
+import { purgeExpiredTrash } from "./maintenance.ts";
 import { nowIso } from "./time.ts";
 
 // 线上 API 在 Caddy / web 容器反代后面：信任 X-Forwarded-* 才能拿到真实客户端 IP、
@@ -99,4 +100,18 @@ if (Number.isFinite(calendarWorkerRaw) && calendarWorkerRaw > 0) {
     void refreshStaleExternalCalendars(30).catch((err) => app.log.error({ err }, "calendar worker failed"));
   }, Math.max(1000, calendarWorkerRaw));
   calendarTimer.unref();
+}
+
+// 回收站自动清理 worker：默认每 1 小时扫一次（trashRetentionDays=0 的用户不处理）
+const trashWorkerRaw = Number(process.env.ETOE_TRASH_WORKER_MS ?? 60 * 60_000);
+if (Number.isFinite(trashWorkerRaw) && trashWorkerRaw > 0) {
+  const trashTimer = setInterval(() => {
+    try {
+      const r = purgeExpiredTrash();
+      if (r.users > 0) app.log.info(r, "trash auto purge");
+    } catch (err) {
+      app.log.error({ err }, "trash worker failed");
+    }
+  }, Math.max(200, trashWorkerRaw));
+  trashTimer.unref();
 }
