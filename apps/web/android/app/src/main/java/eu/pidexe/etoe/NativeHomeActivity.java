@@ -995,6 +995,32 @@ public class NativeHomeActivity extends AppCompatActivity {
         return col;
     }
 
+    private void addGroupDivider(LinearLayout parent) {
+        if (parent == null || parent.getChildCount() == 0) return;
+        View divider = new View(this);
+        divider.setBackgroundColor(EtNative.LINE);
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, EtNative.dp(this, 1)));
+        dlp.setMargins(EtNative.dp(this, 58), 0, EtNative.dp(this, 6), 0);
+        divider.setLayoutParams(dlp);
+        parent.addView(divider);
+    }
+
+    private TextView segmentButton(String label, boolean on, View.OnClickListener click) {
+        TextView tv = EtNative.text(this, label, 13, on ? EtNative.INK : EtNative.MUTED, on);
+        tv.setGravity(Gravity.CENTER);
+        tv.setPadding(EtNative.dp(this, 12), EtNative.dp(this, 8), EtNative.dp(this, 12), EtNative.dp(this, 8));
+        if (on) {
+            tv.setBackground(EtNative.rounded(EtNative.CARD, Color.TRANSPARENT, EtNative.dp(this, 10)));
+            tv.setElevation(EtNative.dp(this, 1));
+        } else {
+            tv.setBackgroundColor(Color.TRANSPARENT);
+        }
+        tv.setClickable(true);
+        tv.setFocusable(true);
+        tv.setOnClickListener(click);
+        return tv;
+    }
+
     private LinearLayout addRowGroup(LinearLayout parent) {
         LinearLayout group = new LinearLayout(this);
         group.setOrientation(LinearLayout.VERTICAL);
@@ -1203,14 +1229,7 @@ public class NativeHomeActivity extends AppCompatActivity {
         boolean skipped = "skipped".equals(status);
         boolean overdue = "pending".equals(status) && EtNative.str(inst, "dueDate", "").compareTo(today) < 0;
 
-        if (grouped && parent.getChildCount() > 0) {
-            View divider = new View(this);
-            divider.setBackgroundColor(EtNative.LINE);
-            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, EtNative.dp(this, 1)));
-            dlp.setMargins(EtNative.dp(this, 58), 0, EtNative.dp(this, 6), 0);
-            divider.setLayoutParams(dlp);
-            parent.addView(divider);
-        }
+        if (grouped) addGroupDivider(parent);
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -1622,33 +1641,36 @@ public class NativeHomeActivity extends AppCompatActivity {
 
         LinearLayout modeRow = new LinearLayout(this);
         modeRow.setOrientation(LinearLayout.HORIZONTAL);
+        modeRow.setGravity(Gravity.CENTER_VERTICAL);
+        modeRow.setBackground(EtNative.rounded(EtNative.CHIP, Color.TRANSPARENT, EtNative.dp(this, 12)));
+        modeRow.setPadding(EtNative.dp(this, 3), EtNative.dp(this, 3), EtNative.dp(this, 3), EtNative.dp(this, 3));
         LinearLayout.LayoutParams modeLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        modeLp.setMargins(0, EtNative.dp(this, 4), 0, EtNative.dp(this, 8));
+        modeLp.setMargins(0, EtNative.dp(this, 4), 0, EtNative.dp(this, 10));
         modeRow.setLayoutParams(modeLp);
-        TextView listTab = chipButton("列表", !scheduleMonthMode);
-        listTab.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        listTab.setOnClickListener(v -> {
+        TextView listTab = segmentButton("列表", !scheduleMonthMode, v -> {
             scheduleMonthMode = false;
             render();
         });
+        listTab.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         modeRow.addView(listTab);
-        TextView monthTab = chipButton("月历", scheduleMonthMode);
-        LinearLayout.LayoutParams mtlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        mtlp.setMargins(EtNative.dp(this, 7), 0, 0, 0);
-        monthTab.setLayoutParams(mtlp);
-        monthTab.setOnClickListener(v -> {
+        TextView monthTab = segmentButton("月历", scheduleMonthMode, v -> {
             scheduleMonthMode = true;
             if (selectedDate == null || selectedDate.isEmpty()) selectedDate = today;
             monthKey = selectedDate.substring(0, Math.min(7, selectedDate.length()));
             loadMonth(monthKey, false);
             render();
         });
+        LinearLayout.LayoutParams mtlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        mtlp.setMargins(EtNative.dp(this, 3), 0, 0, 0);
+        monthTab.setLayoutParams(mtlp);
         modeRow.addView(monthTab);
-        TextView manageTab = chipButton("管理", false);
-        LinearLayout.LayoutParams mglp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        mglp.setMargins(EtNative.dp(this, 7), 0, 0, 0);
-        manageTab.setLayoutParams(mglp);
+        TextView manageTab = EtNative.text(this, "管理", 12.5f, EtNative.MUTED, false);
+        manageTab.setPadding(EtNative.dp(this, 12), EtNative.dp(this, 8), EtNative.dp(this, 4), EtNative.dp(this, 8));
+        manageTab.setClickable(true);
         manageTab.setOnClickListener(v -> showCalendarManager());
+        LinearLayout.LayoutParams mglp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        mglp.setMargins(EtNative.dp(this, 8), 0, 0, 0);
+        manageTab.setLayoutParams(mglp);
         modeRow.addView(manageTab);
         col.addView(modeRow);
 
@@ -1690,7 +1712,7 @@ public class NativeHomeActivity extends AppCompatActivity {
         LinearLayout.LayoutParams dhlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         dhlp.setMargins(0, EtNative.dp(this, 14), 0, 0);
         dayHead.setLayoutParams(dhlp);
-        TextView dayTitle = EtNative.text(this, EtNative.dateLabel(selectedDate, today), 18, EtNative.INK, true);
+        TextView dayTitle = EtNative.text(this, EtNative.dateLabel(selectedDate, today), 20, EtNative.INK, true);
         dayTitle.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         dayHead.addView(dayTitle);
         TextView addBlockBtn = cardAction("＋ 时间块");
@@ -1731,46 +1753,8 @@ public class NativeHomeActivity extends AppCompatActivity {
         if (dayBlocks.isEmpty()) {
             addEmptyCard(col, "这一天还没有时间块。点上方「＋ 时间块」或给待安排任务点「安排」。");
         } else {
-            for (JSONObject b : dayBlocks) {
-                final JSONObject blockRef = b;
-                LinearLayout row = new LinearLayout(this);
-                row.setOrientation(LinearLayout.HORIZONTAL);
-                row.setGravity(Gravity.CENTER_VERTICAL);
-                row.setBackgroundResource(R.drawable.native_card);
-                row.setPadding(EtNative.dp(this, 14), EtNative.dp(this, 10), EtNative.dp(this, 14), EtNative.dp(this, 10));
-                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                lp.setMargins(0, 0, 0, EtNative.dp(this, 7));
-                row.setLayoutParams(lp);
-                row.setClickable(true);
-                row.setOnClickListener(v -> showBlockDialog(blockRef, null));
-                TextView time = EtNative.text(
-                    this,
-                    b.optString("startTime", "") + "–" + b.optString("endTime", ""),
-                    12,
-                    EtNative.ACCENT,
-                    true
-                );
-                LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(EtNative.dp(this, 92), ViewGroup.LayoutParams.WRAP_CONTENT);
-                time.setLayoutParams(tlp);
-                row.addView(time);
-                LinearLayout texts = new LinearLayout(this);
-                texts.setOrientation(LinearLayout.VERTICAL);
-                texts.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-                texts.addView(EtNative.text(this, b.optString("title", "时间块"), 14, EtNative.INK, false));
-                long linkedTaskId = b.optLong("taskId", 0);
-                if (linkedTaskId > 0) {
-                    JSONObject linked = findTask(linkedTaskId);
-                    String ln = linked == null ? "关联任务" : "关联：" + EtNative.str(linked, "title", "任务");
-                    TextView sub = EtNative.text(this, ln, 11, EtNative.MUTED, false);
-                    LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                    slp.setMargins(0, EtNative.dp(this, 3), 0, 0);
-                    sub.setLayoutParams(slp);
-                    texts.addView(sub);
-                }
-                row.addView(texts);
-                row.addView(EtNative.text(this, "›", 20, EtNative.MUTED, false));
-                col.addView(row);
-            }
+            LinearLayout group = addRowGroup(col);
+            for (JSONObject b : dayBlocks) addBlockRow(group, b, null);
         }
 
         // 当天任务
@@ -1785,7 +1769,8 @@ public class NativeHomeActivity extends AppCompatActivity {
         if (dayInsts.isEmpty()) {
             addEmptyCard(col, "这一天没有安排任务。");
         } else {
-            for (JSONObject it : dayInsts) addTaskRow(col, it);
+            LinearLayout group = addRowGroup(col);
+            for (JSONObject it : dayInsts) addTaskRow(group, it, null, true);
         }
 
         // 待安排任务：未关联任何时间块的活跃任务，点「安排」选时间创建关联时间块
@@ -1794,9 +1779,10 @@ public class NativeHomeActivity extends AppCompatActivity {
         if (unscheduled.isEmpty()) {
             addEmptyCard(col, "任务都已排进日程，或暂无进行中的任务。");
         } else {
+            LinearLayout group = addRowGroup(col);
             for (JSONObject task : unscheduled) {
                 if (task.optLong("id", 0) <= 0) continue;
-                addUnscheduledTaskRow(col, task);
+                addUnscheduledTaskRow(group, task);
             }
         }
 
@@ -1881,7 +1867,7 @@ public class NativeHomeActivity extends AppCompatActivity {
         prev.setLayoutParams(new LinearLayout.LayoutParams(EtNative.dp(this, 40), EtNative.dp(this, 40)));
         prev.setClickable(true);
         nav.addView(prev);
-        TextView monthTitle = EtNative.text(this, EtNative.monthLabel(monthKey), 17, EtNative.INK, true);
+        TextView monthTitle = EtNative.text(this, EtNative.monthLabel(monthKey), 20, EtNative.INK, true);
         monthTitle.setGravity(Gravity.CENTER);
         monthTitle.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         nav.addView(monthTitle);
@@ -1919,17 +1905,17 @@ public class NativeHomeActivity extends AppCompatActivity {
             render();
         });
 
-        // 周标题
+        // 周标题（与网格一起放进分组白卡）
         String[] weekNames = { "一", "二", "三", "四", "五", "六", "日" };
         LinearLayout weekHead = new LinearLayout(this);
         weekHead.setOrientation(LinearLayout.HORIZONTAL);
+        weekHead.setPadding(EtNative.dp(this, 4), EtNative.dp(this, 2), EtNative.dp(this, 4), EtNative.dp(this, 2));
         for (String w : weekNames) {
             TextView tv = EtNative.text(this, w, 11.5f, EtNative.MUTED, false);
             tv.setGravity(Gravity.CENTER);
             tv.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
             weekHead.addView(tv);
         }
-        col.addView(weekHead);
 
         // 统计每天任务/时间块/外部事件数量
         Map<String, Integer> taskCounts = new HashMap<>();
@@ -1966,12 +1952,10 @@ public class NativeHomeActivity extends AppCompatActivity {
             }
         }
 
-        // 月历网格
+        // 月历网格（圆角白卡 + 无边框日期格）
         LinearLayout grid = new LinearLayout(this);
         grid.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        glp.setMargins(0, EtNative.dp(this, 4), 0, EtNative.dp(this, 4));
-        grid.setLayoutParams(glp);
+        grid.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         int days = EtNative.daysInMonth(monthKey);
         int offset = EtNative.isoWeekday(monthKey + "-01") - 1;
         int totalCells = offset + days;
@@ -1985,7 +1969,7 @@ public class NativeHomeActivity extends AppCompatActivity {
                 int day = idx - offset + 1;
                 if (day < 1 || day > days) {
                     View blank = new View(this);
-                    LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(0, EtNative.dp(this, 62), 1f);
+                    LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(0, EtNative.dp(this, 58), 1f);
                     blp.setMargins(EtNative.dp(this, 2), EtNative.dp(this, 2), EtNative.dp(this, 2), EtNative.dp(this, 2));
                     blank.setLayoutParams(blp);
                     row.addView(blank);
@@ -1997,9 +1981,11 @@ public class NativeHomeActivity extends AppCompatActivity {
                 LinearLayout cell = new LinearLayout(this);
                 cell.setOrientation(LinearLayout.VERTICAL);
                 cell.setGravity(Gravity.CENTER_HORIZONTAL);
-                cell.setPadding(EtNative.dp(this, 2), EtNative.dp(this, 5), EtNative.dp(this, 2), EtNative.dp(this, 3));
-                cell.setBackgroundResource(selected ? R.drawable.native_chip_on : isToday ? R.drawable.native_card_soft : R.drawable.native_card);
-                LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, EtNative.dp(this, 62), 1f);
+                cell.setPadding(EtNative.dp(this, 2), EtNative.dp(this, 6), EtNative.dp(this, 2), EtNative.dp(this, 3));
+                if (selected) cell.setBackground(EtNative.rounded(EtNative.ACCENT_WEAK, EtNative.ACCENT, EtNative.dp(this, 14)));
+                else if (isToday) cell.setBackground(EtNative.rounded(EtNative.ACCENT_WEAK, Color.TRANSPARENT, EtNative.dp(this, 14)));
+                else cell.setBackgroundColor(Color.TRANSPARENT);
+                LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, EtNative.dp(this, 58), 1f);
                 clp.setMargins(EtNative.dp(this, 2), EtNative.dp(this, 2), EtNative.dp(this, 2), EtNative.dp(this, 2));
                 cell.setLayoutParams(clp);
                 cell.setClickable(true);
@@ -2007,14 +1993,15 @@ public class NativeHomeActivity extends AppCompatActivity {
                     selectedDate = date;
                     render();
                 });
-                TextView dayNum = EtNative.text(this, String.valueOf(day), 12.5f, isToday || selected ? EtNative.ACCENT : EtNative.INK, isToday || selected);
+                TextView dayNum = EtNative.text(this, String.valueOf(day), 14, isToday || selected ? EtNative.ACCENT : EtNative.INK, isToday || selected);
+                if (!isToday && !selected) dayNum.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL));
                 dayNum.setGravity(Gravity.CENTER);
                 cell.addView(dayNum);
                 LinearLayout dots = new LinearLayout(this);
                 dots.setOrientation(LinearLayout.HORIZONTAL);
                 dots.setGravity(Gravity.CENTER);
                 LinearLayout.LayoutParams dotsLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                dotsLp.setMargins(0, EtNative.dp(this, 5), 0, 0);
+                dotsLp.setMargins(0, EtNative.dp(this, 4), 0, 0);
                 dots.setLayoutParams(dotsLp);
                 Integer tc = taskCounts.get(date);
                 Integer bc = blockCounts.get(date);
@@ -2028,10 +2015,19 @@ public class NativeHomeActivity extends AppCompatActivity {
             }
             grid.addView(row);
         }
-        col.addView(grid);
-        TextView dragHint = EtNative.text(this, "长按下方任务或时间块，拖到上面的日期格即可改期 / 跨日移动时间块（点击仍打开详情）。", 11, EtNative.MUTED, false);
-        dragHint.setLineSpacing(EtNative.dp(this, 1), 1f);
-        dragHint.setPadding(0, EtNative.dp(this, 4), 0, EtNative.dp(this, 2));
+        LinearLayout gridCard = new LinearLayout(this);
+        gridCard.setOrientation(LinearLayout.VERTICAL);
+        gridCard.setBackgroundResource(R.drawable.native_card);
+        gridCard.setPadding(EtNative.dp(this, 4), EtNative.dp(this, 8), EtNative.dp(this, 4), EtNative.dp(this, 8));
+        LinearLayout.LayoutParams gclp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        gclp.setMargins(0, EtNative.dp(this, 2), 0, EtNative.dp(this, 4));
+        gridCard.setLayoutParams(gclp);
+        gridCard.addView(weekHead);
+        gridCard.addView(grid);
+        col.addView(gridCard);
+        TextView dragHint = EtNative.text(this, "长按任务或时间块，拖到其他日期即可改期 / 跨日移动", 11, EtNative.MUTED, false);
+        dragHint.setGravity(Gravity.CENTER);
+        dragHint.setPadding(0, EtNative.dp(this, 4), 0, EtNative.dp(this, 6));
         col.addView(dragHint);
         if (monthLoading) {
             TextView loading = EtNative.text(this, "正在加载月历…", 11, EtNative.MUTED, false);
@@ -2047,7 +2043,7 @@ public class NativeHomeActivity extends AppCompatActivity {
         LinearLayout.LayoutParams shlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         shlp.setMargins(0, EtNative.dp(this, 10), 0, EtNative.dp(this, 2));
         selHead.setLayoutParams(shlp);
-        TextView selTitle = EtNative.text(this, EtNative.dateLabel(selectedDate, today), 17, EtNative.INK, true);
+        TextView selTitle = EtNative.text(this, EtNative.dateLabel(selectedDate, today), 20, EtNative.INK, true);
         selTitle.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         selHead.addView(selTitle);
         TextView addBlockBtn = cardAction("＋ 时间块");
@@ -2081,47 +2077,8 @@ public class NativeHomeActivity extends AppCompatActivity {
         if (dayBlocks.isEmpty()) {
             addEmptyCard(col, "这一天还没有时间块。");
         } else {
-            for (JSONObject b : dayBlocks) {
-                final JSONObject blockRef = b;
-                LinearLayout row = new LinearLayout(this);
-                row.setOrientation(LinearLayout.HORIZONTAL);
-                row.setGravity(Gravity.CENTER_VERTICAL);
-                row.setBackgroundResource(R.drawable.native_card);
-                row.setPadding(EtNative.dp(this, 14), EtNative.dp(this, 10), EtNative.dp(this, 10), EtNative.dp(this, 10));
-                LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                rlp.setMargins(0, 0, 0, EtNative.dp(this, 7));
-                row.setLayoutParams(rlp);
-                row.setClickable(true);
-                row.setOnClickListener(v -> showBlockDialog(blockRef, null));
-                final long blockId = b.optLong("id", 0);
-                if (blockId > 0) {
-                    row.setOnLongClickListener(v -> {
-                        startMonthDrag(v, "block", blockId, selectedDate);
-                        return true;
-                    });
-                    TextView handle = EtNative.text(this, "⠿", 16, EtNative.MUTED, false);
-                    handle.setGravity(Gravity.CENTER);
-                    handle.setPadding(EtNative.dp(this, 8), 0, EtNative.dp(this, 4), 0);
-                    row.addView(handle);
-                }
-                TextView time = EtNative.text(this, EtNative.str(b, "startTime", "") + "–" + EtNative.str(b, "endTime", ""), 12, EtNative.ACCENT, true);
-                time.setLayoutParams(new LinearLayout.LayoutParams(EtNative.dp(this, 92), ViewGroup.LayoutParams.WRAP_CONTENT));
-                row.addView(time);
-                LinearLayout texts = new LinearLayout(this);
-                texts.setOrientation(LinearLayout.VERTICAL);
-                texts.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-                texts.addView(EtNative.text(this, EtNative.str(b, "title", "时间块"), 14, EtNative.INK, false));
-                if (b.optLong("taskId", 0) > 0) {
-                    JSONObject linked = findTask(b.optLong("taskId", 0));
-                    String ln = linked == null ? "关联任务" : "关联：" + EtNative.str(linked, "title", "任务");
-                    TextView sub = EtNative.text(this, ln, 11, EtNative.MUTED, false);
-                    sub.setPadding(0, EtNative.dp(this, 3), 0, 0);
-                    texts.addView(sub);
-                }
-                row.addView(texts);
-                row.addView(EtNative.text(this, "›", 20, EtNative.MUTED, false));
-                col.addView(row);
-            }
+            LinearLayout group = addRowGroup(col);
+            for (JSONObject b : dayBlocks) addBlockRow(group, b, selectedDate);
         }
 
         // 任务
@@ -2137,7 +2094,8 @@ public class NativeHomeActivity extends AppCompatActivity {
         if (dayInsts.isEmpty()) {
             addEmptyCard(col, monthLoading && monthData.length() == 0 ? "正在加载月历数据…" : "这一天没有安排任务。");
         } else {
-            for (JSONObject it : dayInsts) addTaskRow(col, it, selectedDate);
+            LinearLayout group = addRowGroup(col);
+            for (JSONObject it : dayInsts) addTaskRow(group, it, selectedDate, true);
         }
 
         // 外部日历事件
@@ -2160,16 +2118,16 @@ public class NativeHomeActivity extends AppCompatActivity {
             if (dayExternal.isEmpty()) {
                 addEmptyCard(col, "这一天没有外部日历事件。");
             } else {
+                LinearLayout group = addRowGroup(col);
                 for (JSONObject ev : dayExternal) {
                     final JSONObject evRef = ev;
+                    addGroupDivider(group);
                     LinearLayout row = new LinearLayout(this);
                     row.setOrientation(LinearLayout.HORIZONTAL);
                     row.setGravity(Gravity.CENTER_VERTICAL);
-                    row.setBackgroundResource(R.drawable.native_card);
-                    row.setPadding(EtNative.dp(this, 12), EtNative.dp(this, 9), EtNative.dp(this, 10), EtNative.dp(this, 9));
-                    LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                    rlp.setMargins(0, 0, 0, EtNative.dp(this, 7));
-                    row.setLayoutParams(rlp);
+                    row.setBackgroundColor(Color.TRANSPARENT);
+                    row.setPadding(EtNative.dp(this, 8), EtNative.dp(this, 12), EtNative.dp(this, 4), EtNative.dp(this, 12));
+                    row.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
                     row.setClickable(true);
                     row.setOnClickListener(v -> showExternalEventDialog(evRef));
                     int color = parseColorSafe(EtNative.str(ev, "color", "#7c5cd6"), Color.parseColor("#7C5CD6"));
@@ -2184,15 +2142,19 @@ public class NativeHomeActivity extends AppCompatActivity {
                     LinearLayout texts = new LinearLayout(this);
                     texts.setOrientation(LinearLayout.VERTICAL);
                     texts.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-                    texts.addView(EtNative.text(this, EtNative.str(ev, "title", "外部日程"), 14, EtNative.INK, false));
+                    TextView extTitle = EtNative.text(this, EtNative.str(ev, "title", "外部日程"), 15.5f, EtNative.INK, false);
+                    extTitle.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL));
+                    texts.addView(extTitle);
                     String calName = EtNative.str(ev, "calendarName", "外部日历");
                     String loc = EtNative.str(ev, "location", "");
-                    TextView meta = EtNative.text(this, loc.isEmpty() ? calName : calName + " · " + loc, 11, EtNative.MUTED, false);
+                    TextView meta = EtNative.text(this, loc.isEmpty() ? calName : calName + " · " + loc, 12, EtNative.MUTED, false);
                     meta.setPadding(0, EtNative.dp(this, 3), 0, 0);
+                    meta.setMaxLines(1);
+                    meta.setEllipsize(android.text.TextUtils.TruncateAt.END);
                     texts.addView(meta);
                     row.addView(texts);
                     row.addView(EtNative.text(this, "›", 20, EtNative.MUTED, false));
-                    col.addView(row);
+                    group.addView(row);
                 }
             }
         }
@@ -2639,20 +2601,76 @@ public class NativeHomeActivity extends AppCompatActivity {
         return out;
     }
 
-    private void addUnscheduledTaskRow(LinearLayout parent, JSONObject task) {
+    private void addBlockRow(LinearLayout parent, JSONObject b, String dragDate) {
+        addGroupDivider(parent);
+        final JSONObject blockRef = b;
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setBackgroundResource(R.drawable.native_card);
-        row.setPadding(EtNative.dp(this, 14), EtNative.dp(this, 10), EtNative.dp(this, 10), EtNative.dp(this, 10));
-        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rlp.setMargins(0, 0, 0, EtNative.dp(this, 7));
-        row.setLayoutParams(rlp);
-
+        row.setBackgroundColor(Color.TRANSPARENT);
+        row.setPadding(EtNative.dp(this, 8), EtNative.dp(this, 12), EtNative.dp(this, 4), EtNative.dp(this, 12));
+        row.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        row.setClickable(true);
+        row.setOnClickListener(v -> showBlockDialog(blockRef, null));
+        final long blockId = b.optLong("id", 0);
+        if (dragDate != null && blockId > 0) {
+            row.setOnLongClickListener(v -> {
+                startMonthDrag(v, "block", blockId, dragDate);
+                return true;
+            });
+            TextView handle = EtNative.text(this, "⠿", 16, EtNative.MUTED, false);
+            handle.setGravity(Gravity.CENTER);
+            handle.setLayoutParams(new LinearLayout.LayoutParams(EtNative.dp(this, 22), EtNative.dp(this, 34)));
+            row.addView(handle);
+        }
+        TextView time = EtNative.text(
+            this,
+            EtNative.str(b, "startTime", "") + "–" + EtNative.str(b, "endTime", ""),
+            12.5f,
+            EtNative.ACCENT,
+            true
+        );
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(EtNative.dp(this, dragDate != null ? 88 : 92), ViewGroup.LayoutParams.WRAP_CONTENT);
+        time.setLayoutParams(tlp);
+        row.addView(time);
         LinearLayout texts = new LinearLayout(this);
         texts.setOrientation(LinearLayout.VERTICAL);
         texts.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        texts.addView(EtNative.text(this, EtNative.str(task, "title", "任务"), 14.5f, EtNative.INK, false));
+        TextView title = EtNative.text(this, EtNative.str(b, "title", "时间块"), 15.5f, EtNative.INK, false);
+        title.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL));
+        texts.addView(title);
+        long linkedTaskId = b.optLong("taskId", 0);
+        if (linkedTaskId > 0) {
+            JSONObject linked = findTask(linkedTaskId);
+            String ln = linked == null ? "关联任务" : "关联：" + EtNative.str(linked, "title", "任务");
+            TextView sub = EtNative.text(this, ln, 12, EtNative.MUTED, false);
+            sub.setPadding(0, EtNative.dp(this, 3), 0, 0);
+            sub.setMaxLines(1);
+            sub.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            texts.addView(sub);
+        }
+        row.addView(texts);
+        row.addView(EtNative.text(this, "›", 20, EtNative.MUTED, false));
+        parent.addView(row);
+    }
+
+    private void addUnscheduledTaskRow(LinearLayout parent, JSONObject task) {
+        addGroupDivider(parent);
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setBackgroundColor(Color.TRANSPARENT);
+        row.setPadding(EtNative.dp(this, 8), EtNative.dp(this, 12), EtNative.dp(this, 4), EtNative.dp(this, 12));
+        row.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        tlp.setMargins(0, 0, EtNative.dp(this, 10), 0);
+        texts.setLayoutParams(tlp);
+        TextView title = EtNative.text(this, EtNative.str(task, "title", "任务"), 15.5f, EtNative.INK, false);
+        title.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL));
+        texts.addView(title);
         StringBuilder meta = new StringBuilder();
         String pname = projectName(task);
         if (!pname.isEmpty()) meta.append(pname);
@@ -2671,15 +2689,17 @@ public class NativeHomeActivity extends AppCompatActivity {
             meta.append("截止 ").append(EtNative.dateShort(due, today));
         }
         if (meta.length() > 0) {
-            TextView sub = EtNative.text(this, meta.toString(), 11.5f, EtNative.MUTED, false);
+            TextView sub = EtNative.text(this, meta.toString(), 12f, EtNative.MUTED, false);
             LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             slp.setMargins(0, EtNative.dp(this, 3), 0, 0);
+            sub.setMaxLines(1);
+            sub.setEllipsize(android.text.TextUtils.TruncateAt.END);
             sub.setLayoutParams(slp);
             texts.addView(sub);
         }
         row.addView(texts);
         TextView arrange = EtNative.text(this, "安排", 12.5f, EtNative.ACCENT, true);
-        arrange.setPadding(EtNative.dp(this, 12), EtNative.dp(this, 8), EtNative.dp(this, 12), EtNative.dp(this, 8));
+        arrange.setPadding(EtNative.dp(this, 14), EtNative.dp(this, 8), EtNative.dp(this, 14), EtNative.dp(this, 8));
         arrange.setBackgroundResource(R.drawable.native_chip_on);
         arrange.setClickable(true);
         arrange.setOnClickListener(v -> openScheduleTaskDialog(task));
@@ -3241,21 +3261,20 @@ public class NativeHomeActivity extends AppCompatActivity {
         LinearLayout capture = new LinearLayout(this);
         capture.setOrientation(LinearLayout.VERTICAL);
         capture.setBackgroundResource(R.drawable.native_card);
-        capture.setPadding(EtNative.dp(this, 14), EtNative.dp(this, 12), EtNative.dp(this, 14), EtNative.dp(this, 12));
+        capture.setPadding(EtNative.dp(this, 16), EtNative.dp(this, 14), EtNative.dp(this, 14), EtNative.dp(this, 12));
         LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         clp.setMargins(0, EtNative.dp(this, 4), 0, EtNative.dp(this, 6));
         capture.setLayoutParams(clp);
 
-        TextView head = EtNative.text(this, "记一条速记", 14, EtNative.INK, true);
-        capture.addView(head);
         EditText input = new EditText(this);
-        input.setBackgroundResource(R.drawable.native_input);
-        input.setHint("想到什么先记下来…");
+        input.setBackgroundColor(Color.TRANSPARENT);
+        input.setHint("记下想法、待办或安排…");
         input.setTextColor(EtNative.INK);
         input.setHintTextColor(EtNative.HINT);
-        input.setTextSize(15);
-        input.setMinLines(2);
-        input.setMaxLines(4);
+        input.setTextSize(16);
+        input.setMinLines(3);
+        input.setMaxLines(6);
+        input.setPadding(0, 0, 0, EtNative.dp(this, 6));
         input.setText(inboxDraft);
         input.addTextChangedListener(new TextWatcher() {
             @Override
@@ -3269,14 +3288,21 @@ public class NativeHomeActivity extends AppCompatActivity {
             @Override
             public void afterTextChanged(Editable s) {}
         });
-        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        ilp.setMargins(0, EtNative.dp(this, 8), 0, EtNative.dp(this, 8));
-        input.setLayoutParams(ilp);
-        capture.addView(input);
-        TextView saveBtn = pillButton("记下", true);
-        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        saveBtn.setLayoutParams(slp);
-        capture.addView(saveBtn);
+        capture.addView(input, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout captureFoot = new LinearLayout(this);
+        captureFoot.setOrientation(LinearLayout.HORIZONTAL);
+        captureFoot.setGravity(Gravity.CENTER_VERTICAL);
+        TextView captureTip = EtNative.text(this, "转为任务时自动识别日期、项目与标签", 11.5f, EtNative.MUTED, false);
+        captureTip.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        captureFoot.addView(captureTip);
+        TextView saveBtn = EtNative.text(this, "记下", 13, Color.WHITE, true);
+        saveBtn.setGravity(Gravity.CENTER);
+        saveBtn.setPadding(EtNative.dp(this, 18), EtNative.dp(this, 9), EtNative.dp(this, 18), EtNative.dp(this, 9));
+        saveBtn.setBackgroundResource(R.drawable.native_btn_primary);
+        saveBtn.setClickable(true);
+        saveBtn.setFocusable(true);
+        captureFoot.addView(saveBtn);
+        capture.addView(captureFoot);
         saveBtn.setOnClickListener(v -> {
             String content = input.getText().toString().trim();
             if (content.isEmpty()) {
@@ -3295,9 +3321,10 @@ public class NativeHomeActivity extends AppCompatActivity {
         if (inbox.length() == 0) {
             addEmptyCard(col, "收集箱是空的。");
         } else {
+            LinearLayout group = addRowGroup(col);
             for (int i = 0; i < inbox.length(); i++) {
                 JSONObject item = inbox.optJSONObject(i);
-                if (item != null) addInboxRow(col, item);
+                if (item != null) addInboxRow(group, item);
             }
         }
 
@@ -3306,42 +3333,43 @@ public class NativeHomeActivity extends AppCompatActivity {
     }
 
     private void addInboxRow(LinearLayout parent, JSONObject item) {
+        addGroupDivider(parent);
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackgroundResource(R.drawable.native_card);
-        card.setPadding(EtNative.dp(this, 14), EtNative.dp(this, 11), EtNative.dp(this, 14), EtNative.dp(this, 9));
-        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        clp.setMargins(0, 0, 0, EtNative.dp(this, 8));
-        card.setLayoutParams(clp);
+        card.setBackgroundColor(Color.TRANSPARENT);
+        card.setPadding(EtNative.dp(this, 8), EtNative.dp(this, 12), EtNative.dp(this, 4), EtNative.dp(this, 12));
+        card.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         String content = item.optString("content", "");
         long id = item.optLong("id", 0);
-        TextView tv = EtNative.text(this, content, 14.5f, EtNative.INK, false);
+        TextView tv = EtNative.text(this, content, 15.5f, EtNative.INK, false);
+        tv.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL));
         tv.setLineSpacing(EtNative.dp(this, 2), 1f);
         card.addView(tv);
 
         TextView meta = EtNative.text(
             this,
             (id < 0 ? "待同步 · " : "") + EtNative.isoToLocalTime(item.optString("createdAt", ""), "M月d日 HH:mm"),
-            11,
+            12,
             EtNative.MUTED,
             false
         );
         LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        mlp.setMargins(0, EtNative.dp(this, 5), 0, EtNative.dp(this, 6));
+        mlp.setMargins(0, EtNative.dp(this, 4), 0, EtNative.dp(this, 5));
         meta.setLayoutParams(mlp);
         card.addView(meta);
 
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
-        TextView convert = EtNative.text(this, "转为任务", 12, EtNative.ACCENT, true);
-        convert.setPadding(EtNative.dp(this, 10), EtNative.dp(this, 6), EtNative.dp(this, 12), EtNative.dp(this, 6));
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        TextView convert = EtNative.text(this, "转为任务", 12.5f, EtNative.ACCENT, true);
+        convert.setPadding(EtNative.dp(this, 12), EtNative.dp(this, 7), EtNative.dp(this, 12), EtNative.dp(this, 7));
         convert.setBackgroundResource(R.drawable.native_chip_on);
         convert.setClickable(true);
         convert.setOnClickListener(v -> convertInbox(item));
         row.addView(convert);
-        TextView del = EtNative.text(this, "删除", 12, EtNative.DANGER, false);
-        del.setPadding(EtNative.dp(this, 12), EtNative.dp(this, 6), EtNative.dp(this, 8), EtNative.dp(this, 6));
+        TextView del = EtNative.text(this, "删除", 12.5f, EtNative.DANGER, false);
+        del.setPadding(EtNative.dp(this, 14), EtNative.dp(this, 7), EtNative.dp(this, 10), EtNative.dp(this, 7));
         del.setClickable(true);
         del.setOnClickListener(v -> deleteInbox(item));
         row.addView(del);
@@ -5817,26 +5845,31 @@ public class NativeHomeActivity extends AppCompatActivity {
         box.addView(sheetHeader("快速记一条"));
         EditText input = new EditText(this);
         input.setBackgroundResource(R.drawable.native_input);
-        input.setHint("今天 18点 写周报 #工作 90分钟");
+        input.setHint("明天 9点 交周报 #工作 @项目 90分钟");
         input.setTextColor(EtNative.INK);
         input.setHintTextColor(EtNative.HINT);
-        input.setTextSize(16);
+        input.setTextSize(17);
         input.setSingleLine(false);
-        input.setMaxLines(3);
+        input.setMinLines(2);
+        input.setMaxLines(4);
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        input.setPadding(EtNative.dp(this, 14), EtNative.dp(this, 12), EtNative.dp(this, 14), EtNative.dp(this, 12));
         LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        ilp.setMargins(0, EtNative.dp(this, 10), 0, EtNative.dp(this, 8));
+        ilp.setMargins(0, EtNative.dp(this, 10), 0, EtNative.dp(this, 10));
         input.setLayoutParams(ilp);
         box.addView(input);
 
-        TextView preview = EtNative.text(this, "支持：今天/明天、18点/下午3点半、#标签、@项目、90分钟、每天/工作日/每周一、!高", 11.5f, EtNative.MUTED, false);
+        TextView preview = EtNative.text(this, "支持：日期/时间 · #标签 · @项目 · 预计时长 · 循环 · !高", 12, EtNative.MUTED, false);
         preview.setLineSpacing(EtNative.dp(this, 2), 1f);
+        preview.setBackgroundResource(R.drawable.native_card_soft);
+        preview.setPadding(EtNative.dp(this, 12), EtNative.dp(this, 9), EtNative.dp(this, 12), EtNative.dp(this, 9));
+        preview.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         box.addView(preview);
 
         LinearLayout buttons = new LinearLayout(this);
         buttons.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        blp.setMargins(0, EtNative.dp(this, 12), 0, 0);
+        blp.setMargins(0, EtNative.dp(this, 14), 0, 0);
         buttons.setLayoutParams(blp);
         TextView inboxBtn = pillButton("记到收集箱", false);
         buttons.addView(inboxBtn);

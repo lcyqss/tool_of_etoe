@@ -1819,8 +1819,9 @@ function InboxView({ onOpen }: { onOpen: (t: Task) => void }) {
         {state.inbox.length === 0 ? (
           <div className="empty sm">还没有速记。想到什么先记下，稍后再整理。</div>
         ) : (
-          state.inbox.map((item) => (
-            <div key={item.id} className={`inbox-item${editingId === item.id ? " editing" : ""}`}>
+          <div className="list-card inbox-list">
+            {state.inbox.map((item) => (
+              <div key={item.id} className={`inbox-item${editingId === item.id ? " editing" : ""}`}>
               {editingId === item.id ? (
                 <>
                   <textarea
@@ -1884,7 +1885,8 @@ function InboxView({ onOpen }: { onOpen: (t: Task) => void }) {
                 </>
               )}
             </div>
-          ))
+          ))}
+          </div>
         )}
       </section>
 
