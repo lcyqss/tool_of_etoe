@@ -5936,3 +5936,128 @@ textarea.control { height: auto; padding: 10px 12px; line-height: 1.6; }
   .drawer-foot .foot-actions { width: 100%; }
   .drawer-foot .foot-actions > button { flex: 1; justify-content: center; height: 40px; }
 }
+/* ===== 2026 UI refresh batch 4: auth, more sheet, focus, motion, responsive polish ===== */
+.auth {
+  background: radial-gradient(900px 460px at 50% -8%, #e9f0ed 0%, var(--bg) 64%);
+}
+.auth-card {
+  width: 400px;
+  border: 1px solid rgba(27, 26, 23, 0.05);
+  border-radius: 24px;
+  padding: 30px;
+  box-shadow: 0 2px 4px rgba(27, 26, 23, 0.03), 0 24px 70px rgba(27, 26, 23, 0.1);
+}
+.auth-brand { margin-bottom: 20px; }
+.auth-card h1 { font-size: 23px; font-weight: 700; letter-spacing: -0.02em; margin-bottom: 6px; }
+.auth-card > .hint { font-size: 13px; color: var(--muted); line-height: 1.65; margin-bottom: 6px; }
+.auth-label { font-size: 12.5px; font-weight: 500; margin: 15px 0 7px; }
+.auth-card .control { height: 42px; border-radius: 12px; font-size: 15px; }
+.auth-submit { height: 44px; border-radius: 12px; margin-top: 24px; font-size: 15px; }
+.auth-foot { color: var(--faint); font-size: 11.5px; margin-top: 18px; }
+
+.more-sheet-wrap { background: rgba(20, 22, 20, 0.32); backdrop-filter: blur(6px); }
+.more-sheet {
+  max-width: 580px;
+  max-height: 86vh;
+  border-radius: 22px 22px 0 0;
+  padding: 16px 16px calc(22px + env(safe-area-inset-bottom, 0px));
+  box-shadow: 0 -18px 50px rgba(20, 22, 20, 0.18);
+}
+.more-sheet-head { margin-bottom: 14px; }
+.more-sheet-head .setting-title { font-size: 18px; font-weight: 650; letter-spacing: -0.01em; }
+.more-sheet-head .icon-btn { background: #f3f1ec; border-radius: 50%; color: var(--muted); width: 30px; height: 30px; }
+.more-grid { gap: 8px; }
+.more-item {
+  border: 0;
+  border-radius: 16px;
+  background: #f6f4ef;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  font-weight: 500;
+  padding: 13px 6px;
+  gap: 6px;
+  transition: transform 0.12s ease, background 0.12s ease;
+}
+.more-item:active { transform: scale(0.97); }
+.more-item svg { color: var(--accent); }
+.more-item.on { background: var(--accent-weak); color: var(--accent); }
+.more-section { margin-top: 18px; }
+.more-section .nav-group { margin-bottom: 8px; font-size: 12.5px; font-weight: 600; color: var(--muted); letter-spacing: 0; }
+.more-section .hint { font-size: 12px; color: var(--faint); line-height: 1.5; }
+.more-tags { gap: 7px; }
+.more-row .nav { background: #f8f7f3; border-radius: 12px; height: 40px; padding: 0 12px; }
+.more-row .nav.on { background: var(--accent-weak); }
+
+.focus-modal {
+  border-radius: 22px;
+  border: 1px solid rgba(27, 26, 23, 0.06);
+  box-shadow: 0 24px 70px rgba(20, 22, 20, 0.22);
+}
+.focus-head { padding: 16px 20px; border-bottom: 1px solid var(--line-soft); }
+.focus-head h3 { font-size: 16px; font-weight: 650; }
+.focus-config { padding: 16px 20px 18px; }
+.focus-stage { padding: 24px 20px 18px; }
+.focus-time { font-size: 50px; font-weight: 700; letter-spacing: -0.03em; }
+.focus-today { border-top: 1px solid var(--line-soft); background: #fbfaf7; padding: 12px 20px 16px; }
+
+/* motion & focus */
+.primary, .ghost, .chip, .more-item, .nav, .bottom-nav button, .row, .cal-item {
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease,
+    box-shadow 0.14s ease, transform 0.12s ease;
+}
+.primary:active, .ghost:active, .chip:active { transform: scale(0.975); }
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+[role="button"]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.control:focus-visible { outline: 0; }
+::selection { background: #cfe4dc; color: var(--ink); }
+
+@media (max-width: 560px) {
+  .topbar { padding: 0 12px; gap: 4px; }
+  .topbar h1 { font-size: 18px; }
+  .topbar-right { gap: 4px; }
+  .topbar-right .focus-btn { max-width: 76px; overflow: hidden; }
+  .content { padding: 10px 12px 110px; }
+  .page-tabs { width: 100%; }
+  .page-tabs button { flex: 1; padding-left: 10px; padding-right: 10px; }
+  .day-date { font-size: 26px; }
+  .section { margin-top: 22px; }
+  .list-card, .cal-grid, .cal-plan, .stats-chart, .stats-project, .stats-hour { border-radius: 16px; }
+  .row { padding: 12px 10px; gap: 9px; }
+  .row-meta { font-size: 12px; gap: 5px; }
+  .ritual-banner { padding: 12px 13px; border-radius: 16px; }
+  .ritual-banner-actions { width: 100%; }
+  .ritual-banner-actions .ghost { flex: 1; justify-content: center; }
+  .stats .admin-board { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
+  .board-card { padding: 12px; }
+  .board-value { font-size: 21px; }
+  .cal-controls .ghost.sm { padding: 0 10px; }
+  .cal-controls > .ghost.sm:first-child { flex: 1 1 100%; }
+  .cal-legend { display: none; }
+  .cal-cell { min-height: 96px; padding: 5px 3px; }
+  .cal-grid-week .cal-cell { min-height: 300px; }
+  .settings .setting-row { gap: 10px; }
+  .settings-tabs { margin-left: -4px; margin-right: -4px; padding-left: 4px; padding-right: 4px; }
+  .auth { padding: 16px; }
+  .auth-card { padding: 24px 20px; border-radius: 22px; }
+  .review-stats { gap: 6px; }
+  .review-stats > div { padding: 9px 10px; }
+  .more-sheet { padding-left: 14px; padding-right: 14px; }
+  .quick-foot .inline { gap: 8px; }
+  .inbox-capture textarea { min-height: 68px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

@@ -1053,9 +1053,10 @@ public class NativeHomeActivity extends AppCompatActivity {
     }
 
     private void addEmptyCard(LinearLayout parent, String text) {
-        TextView tv = EtNative.text(this, text, 13, EtNative.MUTED, false);
+        TextView tv = EtNative.text(this, text, 13.5f, EtNative.MUTED, false);
         tv.setGravity(Gravity.CENTER);
-        tv.setPadding(EtNative.dp(this, 16), EtNative.dp(this, 22), EtNative.dp(this, 16), EtNative.dp(this, 22));
+        tv.setLineSpacing(EtNative.dp(this, 2), 1f);
+        tv.setPadding(EtNative.dp(this, 18), EtNative.dp(this, 26), EtNative.dp(this, 18), EtNative.dp(this, 26));
         tv.setBackgroundResource(R.drawable.native_card);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.setMargins(0, 0, 0, EtNative.dp(this, 8));
