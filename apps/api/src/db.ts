@@ -416,6 +416,41 @@ function initAuditLog(): void {
   `);
 }
 
+function initPasskeys(): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS passkey (
+      id            INTEGER PRIMARY KEY,
+      user_id       INTEGER NOT NULL,
+      credential_id TEXT NOT NULL UNIQUE,
+      public_key    TEXT NOT NULL,
+      counter       INTEGER NOT NULL DEFAULT 0,
+      device_type   TEXT NOT NULL DEFAULT 'singleDevice',
+      backed_up     INTEGER NOT NULL DEFAULT 0,
+      transports    TEXT NOT NULL DEFAULT '[]',
+      name          TEXT NOT NULL DEFAULT '',
+      created_at    TEXT NOT NULL,
+      last_used_at  TEXT
+    );
+    CREATE INDEX IF NOT EXISTS ix_passkey_user ON passkey(user_id);
+    CREATE TABLE IF NOT EXISTS passkey_challenge (
+      id         TEXT PRIMARY KEY,
+      user_id    INTEGER,
+      challenge  TEXT NOT NULL,
+      purpose    TEXT NOT NULL,
+      redirect   TEXT NOT NULL DEFAULT '',
+      expires_at TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS passkey_login_code (
+      code_hash  TEXT PRIMARY KEY,
+      user_id    INTEGER NOT NULL,
+      expires_at TEXT NOT NULL,
+      used_at    TEXT,
+      created_at TEXT NOT NULL
+    );
+  `);
+}
+
 function initCalDav(): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS caldav_state (
@@ -512,6 +547,7 @@ function runMigrations(): void {
     { version: 21, name: "task-client-key", up: initTaskClientKey },
     { version: 22, name: "webhook-filters-response", up: initWebhookFiltersAndResponse },
     { version: 23, name: "audit-log", up: initAuditLog },
+    { version: 24, name: "passkeys", up: initPasskeys },
   ];
   for (const m of migrations) {
     if (applied.has(m.version)) continue;

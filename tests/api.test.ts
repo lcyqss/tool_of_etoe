@@ -4369,3 +4369,51 @@ test("回收站自动清理与备份校验提示", async () => {
   assert.equal((await member.post("/auth/login", { username: "tzuser", password: "password123" })).status, 200);
   assert.equal((await member.post("/admin/backup/verify", {})).status, 403);
 });
+test("Passkeys：注册/登录选项、挑战一次性与回调白名单", async () => {
+  const anon = new Client();
+  assert.equal((await anon.get("/auth/passkeys")).status, 401);
+  assert.equal((await anon.post("/auth/passkeys/register/options", {})).status, 401);
+  const c = new Client();
+  assert.equal((await c.post("/auth/login", { username: "tzuser", password: "password123" })).status, 200);
+  const ro = await c.post("/auth/passkeys/register/options", {});
+  assert.equal(ro.status, 200, ro.text);
+  assert.equal(typeof ro.data.challengeId, "string");
+  assert.ok(ro.data.options.challenge);
+  assert.ok(ro.data.options.rp.id);
+  const bad = await c.post("/auth/passkeys/register/verify", {
+    challengeId: ro.data.challengeId,
+    response: { id: "x", rawId: "x", type: "public-key", response: {}, clientExtensionResults: {} },
+  });
+  assert.equal(bad.status, 400);
+  const reuse = await c.post("/auth/passkeys/register/verify", {
+    challengeId: ro.data.challengeId,
+    response: {},
+  });
+  assert.equal(reuse.status, 400);
+  assert.deepEqual((await c.get("/auth/passkeys")).data.items, []);
+  assert.equal((await c.patch("/auth/passkeys/99999", { name: "x" })).status, 404);
+  assert.equal((await c.delete("/auth/passkeys/99999")).status, 404);
+
+  const lo = await c.post("/auth/passkeys/login/options", {});
+  assert.equal(lo.status, 200, lo.text);
+  assert.ok(lo.data.options.challenge);
+  assert.equal(
+    (await c.post("/auth/passkeys/login/options", { redirect: "https://evil.example/x" })).status,
+    400,
+  );
+  const lo2 = await c.post("/auth/passkeys/login/options", {
+    redirect: "etoe://auth/callback?state=abcdefgh12345678",
+  });
+  assert.equal(lo2.status, 200, lo2.text);
+  const lv = await c.post("/auth/passkeys/login/verify", {
+    challengeId: lo.data.challengeId,
+    response: { id: "unknown", rawId: "unknown", type: "public-key", response: {}, clientExtensionResults: {} },
+  });
+  assert.equal(lv.status, 401);
+  assert.equal(
+    (await anon.post("/auth/passkey/exchange", { code: "bad", device: { name: "x", platform: "android" } }))
+      .status,
+    401,
+  );
+  assert.equal((await anon.post("/auth/passkey/exchange", { code: "bad" })).status, 400);
+});

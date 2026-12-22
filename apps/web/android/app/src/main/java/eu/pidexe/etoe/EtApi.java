@@ -59,6 +59,32 @@ public final class EtApi {
         }
     }
 
+    public static String postAbsolute(String server, String path, String json) throws Exception {
+        String base = server.trim().replaceAll("/+$", "").replaceAll("/api/v1$", "").replaceAll("/api$", "");
+        if (!base.startsWith("http://") && !base.startsWith("https://")) {
+            throw new IllegalArgumentException("服务器地址要以 http(s):// 开头");
+        }
+        HttpURLConnection conn = (HttpURLConnection) new URL(base + "/api/v1" + path).openConnection();
+        conn.setRequestMethod("POST");
+        conn.setConnectTimeout(12000);
+        conn.setReadTimeout(15000);
+        conn.setDoOutput(true);
+        conn.setRequestProperty("Accept", "application/json");
+        conn.setRequestProperty("Content-Type", "application/json");
+        try {
+            OutputStream os = conn.getOutputStream();
+            os.write(json.getBytes(StandardCharsets.UTF_8));
+            os.close();
+            int code = conn.getResponseCode();
+            InputStream in = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
+            String body = read(in);
+            if (code >= 400) throw new IllegalStateException("HTTP " + code + " " + friendlyError(body));
+            return body;
+        } finally {
+            conn.disconnect();
+        }
+    }
+
     public static String get(Context c, String path) throws Exception {
         return request(c, "GET", path, null, null);
     }

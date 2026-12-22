@@ -70,6 +70,27 @@ function focusDurationText(seconds: number): string {
   return m ? `${h} 小时 ${m} 分钟` : `${h} 小时`;
 }
 
+/** 基础审计日志：管理员操作与账号安全变更（最多保留最近 5000 条，失败不影响主流程） */
+export function recordAuditEvent(
+  actorId: number | null,
+  targetUserId: number | null,
+  action: string,
+  detail: string,
+  req?: FastifyRequest,
+): void {
+  try {
+    const ip = req && typeof req.ip === "string" ? req.ip.slice(0, 64) : "";
+    db.prepare(
+      "INSERT INTO audit_log(actor_id, user_id, action, detail, ip, created_at) VALUES(?,?,?,?,?,?)",
+    ).run(actorId, targetUserId, action, detail.slice(0, 300), ip, nowIso());
+    db.prepare(
+      "DELETE FROM audit_log WHERE id NOT IN (SELECT id FROM audit_log ORDER BY id DESC LIMIT 5000)",
+    ).run();
+  } catch {
+    /* 审计失败不影响主流程 */
+  }
+}
+
 export async function registerRoutes(app: FastifyInstance) {
   app.setErrorHandler((err, req, reply) => {
     if (err instanceof ApiError) {
@@ -86,26 +107,7 @@ export async function registerRoutes(app: FastifyInstance) {
     return reply.status(500).send({ error: { code: "INTERNAL", message: "服务器出错了" } });
   });
 
-  /** 基础审计日志：管理员操作与账号安全变更（最多保留最近 5000 条，失败不影响主流程） */
-  function recordAudit(
-    actorId: number | null,
-    targetUserId: number | null,
-    action: string,
-    detail: string,
-    req?: FastifyRequest,
-  ): void {
-    try {
-      const ip = req && typeof req.ip === "string" ? req.ip.slice(0, 64) : "";
-      db.prepare(
-        "INSERT INTO audit_log(actor_id, user_id, action, detail, ip, created_at) VALUES(?,?,?,?,?,?)",
-      ).run(actorId, targetUserId, action, detail.slice(0, 300), ip, nowIso());
-      db.prepare(
-        "DELETE FROM audit_log WHERE id NOT IN (SELECT id FROM audit_log ORDER BY id DESC LIMIT 5000)",
-      ).run();
-    } catch {
-      /* 审计失败不影响主流程 */
-    }
-  }
+  const recordAudit = recordAuditEvent;
 
   app.get("/api/v1/health", async () => {
     const initialized = (db.prepare("SELECT COUNT(*) AS n FROM user").get() as { n: number }).n > 0;

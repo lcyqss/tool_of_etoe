@@ -6241,3 +6241,13 @@ html[data-theme="dark"] * { scrollbar-color: #3b433d transparent; }
 /* 管理端备份校验 */
 .verify-backup-btn { margin-left: 8px; }
 .backup-check { margin-top: 6px; }
+
+/* 通行密钥按钮与设置列表 */
+.auth-passkey-btn { width: 100%; height: 44px; border-radius: 12px; margin-top: 10px; }
+.auth-passkey-hint { margin-top: 10px; line-height: 1.5; }
+.passkey-add { gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.passkey-name-input { width: 200px; }
+.passkey-list { display: flex; flex-direction: column; gap: 1px; background: var(--line-soft); border: 1px solid var(--line-soft); border-radius: 14px; overflow: hidden; margin: 4px 0 14px; }
+.passkey-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; padding: 10px 14px; background: var(--card); }
+.passkey-name { font-size: 14px; font-weight: 550; color: var(--ink); }
+.passkey-loading { padding: 4px 2px 12px; }

@@ -160,6 +160,7 @@ public class NativeHomeActivity extends AppCompatActivity {
     private View loginTotpBox;
     private View loginServerBox;
     private TextView loginServerToggle;
+    private TextView loginPasskey;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private boolean focusRunning = false;
@@ -211,6 +212,120 @@ public class NativeHomeActivity extends AppCompatActivity {
             render();
             refreshFromServer(true);
         }
+        handlePasskeyIntent(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handlePasskeyIntent(intent);
+    }
+
+    private void openPasskeyLogin() {
+        if (loginBusy) return;
+        String server = loginServer.getText().toString().trim();
+        if (!server.startsWith("http://") && !server.startsWith("https://")) {
+            showLoginError("服务器地址要以 http:// 或 https:// 开头");
+            return;
+        }
+        String normalized = server.replaceAll("/+$", "").replaceAll("/api/v1$", "").replaceAll("/api$", "");
+        byte[] rnd = new byte[18];
+        new java.security.SecureRandom().nextBytes(rnd);
+        String state = android.util.Base64.encodeToString(
+            rnd,
+            android.util.Base64.URL_SAFE | android.util.Base64.NO_WRAP | android.util.Base64.NO_PADDING
+        );
+        EtStore.prefs(this).edit().putString("passkey_state", state).putString("passkey_server", normalized).apply();
+        String redirect = android.net.Uri.encode("etoe://auth/callback?state=" + state);
+        String url = normalized + "/?passkey=1&redirect=" + redirect;
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)));
+        } catch (Exception e) {
+            showLoginError("无法打开浏览器：" + e.getMessage());
+        }
+    }
+
+    private void handlePasskeyIntent(Intent intent) {
+        if (intent == null) return;
+        android.net.Uri data = intent.getData();
+        if (
+            data == null ||
+            !"etoe".equals(data.getScheme()) ||
+            !"auth".equals(data.getHost()) ||
+            !"/callback".equals(data.getPath())
+        ) return;
+        String code = data.getQueryParameter("code");
+        String state = data.getQueryParameter("state");
+        if (code == null || code.isEmpty()) return;
+        String savedState = EtStore.prefs(this).getString("passkey_state", "");
+        String savedServer = EtStore.prefs(this).getString("passkey_server", "");
+        EtStore.prefs(this).edit().remove("passkey_state").remove("passkey_server").apply();
+        if (savedState.isEmpty() || state == null || !savedState.equals(state)) {
+            if (loginView != null) loginView.setVisibility(View.VISIBLE);
+            showLoginError("通行密钥登录回调无效，请重新尝试");
+            return;
+        }
+        String server = savedServer.isEmpty()
+            ? (EtStore.server(this).isEmpty() ? DEFAULT_SERVER : EtStore.server(this))
+            : savedServer;
+        loginBusy = true;
+        if (loginPasskey != null) loginPasskey.setText("正在完成通行密钥登录…");
+        if (loginView != null) {
+            loginView.setVisibility(View.VISIBLE);
+            shellView.setVisibility(View.GONE);
+            loginError.setVisibility(View.GONE);
+        }
+        new Thread(() -> {
+            try {
+                JSONObject body = new JSONObject();
+                body.put("code", code);
+                JSONObject dev = new JSONObject();
+                dev.put("name", "Android 手机");
+                dev.put("platform", "android");
+                body.put("device", dev);
+                String raw = EtApi.postAbsolute(server, "/auth/passkey/exchange", body.toString());
+                JSONObject root = new JSONObject(raw);
+                JSONObject device = root.optJSONObject("device");
+                JSONObject user = root.optJSONObject("user");
+                String token = device == null ? "" : device.optString("token", "");
+                if (token.isEmpty()) throw new IllegalStateException("服务器没有返回设备令牌");
+                String username = user == null ? "" : user.optString("username", "");
+                EtStore.saveCredentials(getApplicationContext(), server, token);
+                EtStore.saveDeviceId(getApplicationContext(), device.optLong("id", 0));
+                if (!username.isEmpty()) EtStore.saveUsername(getApplicationContext(), username);
+                EtStore.savePlan(getApplicationContext(), "");
+                try {
+                    EtNotify.ensureChannel(getApplicationContext());
+                    EtRealtimeService.start(getApplicationContext());
+                    EtSyncWorker.schedule(getApplicationContext(), EtStore.syncMinutes(getApplicationContext()));
+                } catch (Exception ignored) {}
+                runOnUiThread(() -> {
+                    if (destroyed) return;
+                    loginBusy = false;
+                    if (loginPasskey != null) loginPasskey.setText("使用通行密钥登录");
+                    if (onboardingShowing) {
+                        markOnboardingDone();
+                        dismissOnboarding();
+                    }
+                    requestNotificationPermission();
+                    showShell();
+                    loadCache();
+                    render();
+                    requestBatteryExemptionOnce();
+                    refreshFromServer(true);
+                    toast("已通过通行密钥登录");
+                });
+            } catch (Exception e) {
+                final String msg = EtNative.messageOf(e);
+                runOnUiThread(() -> {
+                    if (destroyed) return;
+                    loginBusy = false;
+                    if (loginPasskey != null) loginPasskey.setText("使用通行密钥登录");
+                    showLoginError(msg);
+                });
+            }
+        }, "etoe-passkey-exchange").start();
     }
 
     @Override
@@ -277,6 +392,8 @@ public class NativeHomeActivity extends AppCompatActivity {
         loginTotpBox = findViewById(R.id.login_totp_box);
         loginServerBox = findViewById(R.id.login_server_box);
         loginServerToggle = findViewById(R.id.login_server_toggle);
+        loginPasskey = findViewById(R.id.login_passkey);
+        loginPasskey.setOnClickListener(v -> openPasskeyLogin());
 
         loginServerToggle.setOnClickListener(v -> {
             boolean show = loginServerBox.getVisibility() != View.VISIBLE;
@@ -313,6 +430,8 @@ public class NativeHomeActivity extends AppCompatActivity {
         loginError.setVisibility(View.GONE);
         loginTotpBox.setVisibility(View.GONE);
         loginBtn.setText("登录");
+        loginPasskey.setText("使用通行密钥登录");
+        loginPasskey.setVisibility(View.VISIBLE);
         loginBusy = false;
     }
 

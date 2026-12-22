@@ -1,3 +1,4 @@
+import type { AuthenticationResponseJSON, PublicKeyCredentialCreationOptionsJSON, PublicKeyCredentialRequestOptionsJSON, RegistrationResponseJSON } from "@simplewebauthn/browser";
 import { deviceTimezone } from "./date";
 import type { DailyPlan, DailyPlanPatch, ExternalCalendar, ExternalEventSegment, Goal, GoalInput, Instance, Project, Repeat, SavedView, SavedViewFilters, Settings, Subtask, Task, TaskTemplate, TaskTemplateData, TimeBlock, TimeBlockInput } from "../types";
 
@@ -111,6 +112,16 @@ export function setSession(base: string, token: string | null): void {
   else localStorage.removeItem("etoe.base");
   if (token) localStorage.setItem("etoe.token", token);
   else localStorage.removeItem("etoe.token");
+}
+
+export interface ApiPasskey {
+  id: number;
+  name: string;
+  deviceType: string;
+  backedUp: boolean;
+  transports: string[];
+  createdAt: string;
+  lastUsedAt: string | null;
 }
 
 export interface ApiUser {
@@ -872,6 +883,30 @@ export const api = {
     request<{ user: ApiUser }>("/auth/login", {
       method: "POST",
       body: JSON.stringify({ username, password, ...(totp ? { totp } : {}), timezone: deviceTimezone() }),
+    }),
+  passkeys: () => request<{ items: ApiPasskey[] }>("/auth/passkeys"),
+  passkeyRegisterOptions: (name?: string) =>
+    request<{ challengeId: string; options: PublicKeyCredentialCreationOptionsJSON }>(
+      "/auth/passkeys/register/options",
+      { method: "POST", body: JSON.stringify(name ? { name } : {}) },
+    ),
+  passkeyRegisterVerify: (payload: { challengeId: string; response: RegistrationResponseJSON; name?: string }) =>
+    request<ApiPasskey>("/auth/passkeys/register/verify", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  passkeyRename: (id: number, name: string) =>
+    request<ApiPasskey>(`/auth/passkeys/${id}`, { method: "PATCH", body: JSON.stringify({ name }) }),
+  passkeyDelete: (id: number) => request<{ ok: true }>(`/auth/passkeys/${id}`, { method: "DELETE" }),
+  passkeyLoginOptions: (payload: { username?: string; redirect?: string }) =>
+    request<{ challengeId: string; options: PublicKeyCredentialRequestOptionsJSON }>(
+      "/auth/passkeys/login/options",
+      { method: "POST", body: JSON.stringify(payload) },
+    ),
+  passkeyLoginVerify: (payload: { challengeId: string; response: AuthenticationResponseJSON }) =>
+    request<{ ok: boolean; redirect?: string; user?: ApiUser }>("/auth/passkeys/login/verify", {
+      method: "POST",
+      body: JSON.stringify(payload),
     }),
   totpSetup: () =>
     request<{ secret: string; uri: string }>("/auth/totp/setup", { method: "POST", body: "{}" }),

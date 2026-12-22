@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { useStore } from "../store";
-import { ApiError, getBase } from "../lib/api";
+import { ApiError, api, getBase } from "../lib/api";
 import { isNative, nativeLogin } from "../native";
+import { browserSupportsWebAuthn, startAuthentication } from "@simplewebauthn/browser";
 
 export function AuthScreen() {
   const { initialized, login, setup, reload } = useStore();
@@ -15,8 +16,58 @@ export function AuthScreen() {
   const [err, setErr] = useState("");
   const [needTotp, setNeedTotp] = useState(false);
   const [totp, setTotp] = useState("");
+  const [passkeyBusy, setPasskeyBusy] = useState(false);
+  const [passkeySupported] = useState(() => {
+    try {
+      return browserSupportsWebAuthn();
+    } catch {
+      return false;
+    }
+  });
+  const [passkeyRedirect] = useState(() => {
+    try {
+      const params = new URLSearchParams(location.search);
+      if (params.get("passkey") !== "1") return "";
+      return params.get("redirect") ?? "";
+    } catch {
+      return "";
+    }
+  });
 
   const isSetup = !initialized && !native;
+
+  async function passkeyLogin() {
+    if (passkeyBusy) return;
+    setPasskeyBusy(true);
+    setErr("");
+    try {
+      const opts = await api.passkeyLoginOptions({
+        username: username.trim() || undefined,
+        redirect: passkeyRedirect || undefined,
+      });
+      const assertion = await startAuthentication({ optionsJSON: opts.options });
+      const result = await api.passkeyLoginVerify({
+        challengeId: opts.challengeId,
+        response: assertion,
+      });
+      if (result.redirect) {
+        window.location.href = result.redirect;
+        return;
+      }
+      await reload();
+    } catch (e) {
+      const name = (e as { name?: string } | null)?.name;
+      setErr(
+        name === "NotAllowedError"
+          ? "已取消通行密钥登录，或该设备没有可用的通行密钥"
+          : e instanceof Error
+            ? e.message
+            : "通行密钥登录失败",
+      );
+    } finally {
+      setPasskeyBusy(false);
+    }
+  }
 
   // 仅开发环境：?u=账号&p=密码 直接登录，方便截图和联调（生产构建里这段会被剔除）
   useEffect(() => {
@@ -135,9 +186,25 @@ export function AuthScreen() {
 
         {err && <div className="field-error">{err}</div>}
 
-        <button className="primary auth-submit" type="submit" disabled={busy}>
+        <button className="primary auth-submit" type="submit" disabled={busy || passkeyBusy}>
           {busy ? "请稍候…" : isSetup ? "创建并进入" : "登录"}
         </button>
+
+        {!isSetup && !native && passkeySupported && (
+          <button
+            type="button"
+            className="ghost auth-passkey-btn"
+            disabled={busy || passkeyBusy}
+            onClick={() => void passkeyLogin()}
+          >
+            {passkeyBusy ? "等待通行密钥验证…" : "使用通行密钥登录"}
+          </button>
+        )}
+        {passkeyRedirect && (
+          <p className="hint auth-passkey-hint">
+            在浏览器中完成通行密钥登录后会自动返回 eToe App；未注册通行密钥请先在同一浏览器用密码登录并到「设置 → 账号与安全」添加。
+          </p>
+        )}
 
         <p className="auth-foot">
           {native

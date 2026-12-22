@@ -20,6 +20,7 @@ import { GoalsView } from "./components/GoalsView";
 import { ReviewDialog } from "./components/ReviewDialog";
 import { FocusTimer } from "./components/FocusTimer";
 import { TokenPanel } from "./components/TokenPanel";
+import { PasskeyPanel } from "./components/PasskeyPanel";
 import { WebhookPanel } from "./components/WebhookPanel";
 import { CalendarSubscriptionPanel } from "./components/CalendarSubscriptionPanel";
 import { ReminderDiagnosticsPanel } from "./components/ReminderDiagnosticsPanel";
@@ -3197,6 +3198,7 @@ function SettingsView() {
           </div>
           <TotpSettings enabled={!!me?.totpEnabled} />
         </div>
+        <PasskeyPanel />
         <div className="setting-row">
           <div>
             <div className="setting-title">退出登录</div>
