@@ -23,7 +23,10 @@ import android.os.Looper;
 import android.provider.Settings;
 import android.text.Editable;
 import android.text.InputType;
+import android.text.SpannableString;
+import android.text.Spanned;
 import android.text.TextWatcher;
+import android.text.style.ForegroundColorSpan;
 import android.util.Log;
 import android.view.DragEvent;
 import android.view.Gravity;
@@ -90,7 +93,7 @@ public class NativeHomeActivity extends AppCompatActivity {
     private String pendingInstallPath = "";
     private static final String DEFAULT_SERVER = "https://etoe.pidexe.eu.org";
     private static final String[] BUILTIN_TAB_KEYS = { "today", "calendar", "inbox", "goals", "history", "trash" };
-    private static final String[] DEFAULT_MOBILE_TABS = { "today", "calendar", "inbox", "history" };
+    private static final String[] DEFAULT_MOBILE_TABS = { "today", "calendar", "inbox" };
     private static final String[] CAL_COLORS = { "#7c5cd6", "#3b6fd4", "#1f8a6d", "#d97706", "#c2410c", "#0e7490" };
     private static final String[] PROJECT_COLORS = { "#3b6fd4", "#7c5cd6", "#1f8a6d", "#d97706", "#c2410c", "#0e7490", "#a16207", "#64748b" };
 
@@ -992,19 +995,31 @@ public class NativeHomeActivity extends AppCompatActivity {
         return col;
     }
 
+    private LinearLayout addRowGroup(LinearLayout parent) {
+        LinearLayout group = new LinearLayout(this);
+        group.setOrientation(LinearLayout.VERTICAL);
+        group.setBackgroundResource(R.drawable.native_card);
+        group.setPadding(EtNative.dp(this, 4), EtNative.dp(this, 4), EtNative.dp(this, 4), EtNative.dp(this, 4));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(0, 0, 0, EtNative.dp(this, 8));
+        group.setLayoutParams(lp);
+        if (parent != null) parent.addView(group);
+        return group;
+    }
+
     private void addSectionHeader(LinearLayout parent, String title, int count, int color) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.setMargins(EtNative.dp(this, 4), EtNative.dp(this, 14), EtNative.dp(this, 4), EtNative.dp(this, 7));
+        lp.setMargins(EtNative.dp(this, 6), EtNative.dp(this, 16), EtNative.dp(this, 6), EtNative.dp(this, 6));
         row.setLayoutParams(lp);
-        TextView label = EtNative.text(this, title, 13, color, true);
+        TextView label = EtNative.text(this, title, 12.5f, color, true);
         row.addView(label);
         if (count > 0) {
             TextView num = EtNative.text(this, String.valueOf(count), 12, EtNative.MUTED, false);
             LinearLayout.LayoutParams numLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            numLp.setMargins(EtNative.dp(this, 7), 0, 0, 0);
+            numLp.setMargins(EtNative.dp(this, 6), 0, 0, 0);
             num.setLayoutParams(numLp);
             row.addView(num);
         }
@@ -1027,15 +1042,6 @@ public class NativeHomeActivity extends AppCompatActivity {
     private void renderToday() {
         ScrollView sv = newScroll();
         LinearLayout col = newColumn();
-
-        // 概览卡
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackgroundResource(R.drawable.native_card_soft);
-        card.setPadding(EtNative.dp(this, 16), EtNative.dp(this, 14), EtNative.dp(this, 16), EtNative.dp(this, 14));
-        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        clp.setMargins(0, EtNative.dp(this, 4), 0, EtNative.dp(this, 4));
-        card.setLayoutParams(clp);
 
         JSONArray items = instances();
         List<JSONObject> overdue = new ArrayList<>();
@@ -1062,24 +1068,37 @@ public class NativeHomeActivity extends AppCompatActivity {
         Collections.sort(pending, byTime);
         Collections.sort(done, (a, b) -> EtNative.str(b, "doneAt", "").compareTo(EtNative.str(a, "doneAt", "")));
 
-        TextView date = EtNative.text(this, EtNative.dateLabel(today, ""), 18, EtNative.INK, true);
-        card.addView(date);
+        // 日期标题 + 一行摘要 + 细进度条（无卡片包裹，先把视觉焦点留给待办）
+        TextView date = EtNative.text(this, EtNative.dateLabel(today, ""), 25, EtNative.INK, true);
+        date.setPadding(EtNative.dp(this, 4), EtNative.dp(this, 4), 0, 0);
+        col.addView(date);
+        int totalToday = pending.size() + overdue.size() + done.size();
         TextView stats = EtNative.text(
             this,
             "今天 " + pending.size() + " 件 · 逾期 " + overdue.size() + " 件 · 已完成 " + done.size() + " 件",
-            12,
+            12.5f,
             EtNative.MUTED,
             false
         );
-        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        slp.setMargins(0, EtNative.dp(this, 6), 0, 0);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.setMargins(EtNative.dp(this, 4), EtNative.dp(this, 7), 0, 0);
         stats.setLayoutParams(slp);
-        card.addView(stats);
+        col.addView(stats);
+        android.widget.ProgressBar dayProgress = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        dayProgress.setMax(100);
+        dayProgress.setProgress(totalToday > 0 ? Math.min(100, Math.round(done.size() * 100f / totalToday)) : 0);
+        dayProgress.setProgressTintList(android.content.res.ColorStateList.valueOf(EtNative.ACCENT));
+        dayProgress.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(EtNative.TRACK));
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(EtNative.dp(this, 220), EtNative.dp(this, 6));
+        plp.setMargins(EtNative.dp(this, 4), EtNative.dp(this, 12), 0, EtNative.dp(this, 16));
+        dayProgress.setLayoutParams(plp);
+        col.addView(dayProgress);
 
+        // 两个主操作：快速记一条（唯一实心按钮）+ 开始专注（次级）
         LinearLayout quickRow = new LinearLayout(this);
         quickRow.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams qlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        qlp.setMargins(0, EtNative.dp(this, 10), 0, 0);
+        qlp.setMargins(0, 0, 0, EtNative.dp(this, 10));
         quickRow.setLayoutParams(qlp);
         TextView quickBtn = pillButton("＋ 快速记一条", true);
         quickBtn.setOnClickListener(v -> showQuickAdd(today));
@@ -1090,23 +1109,37 @@ public class NativeHomeActivity extends AppCompatActivity {
         focusBtn.setLayoutParams(flp);
         focusBtn.setOnClickListener(v -> showFocusDialog());
         quickRow.addView(focusBtn);
-        card.addView(quickRow);
+        col.addView(quickRow);
 
+        // 次要工具收为轻量胶囊，不再抢主操作
         JSONObject todayPlan = findDailyPlan(today);
         boolean ritualClosed = todayPlan != null && !todayPlan.isNull("shutdownAt");
         boolean ritualPlanned = todayPlan != null && (!todayPlan.isNull("plannedAt") || !EtNative.str(todayPlan, "planNote", "").isEmpty() || EtNative.arr(todayPlan, "focusTaskIds").length() > 0);
-        String ritualLabel = ritualClosed ? "今日已收尾 · 查看收尾" : ritualPlanned ? "今日已规划 · 查看每日规划" : "每日规划与日终收尾";
-        TextView ritualLink = EtNative.text(this, ritualLabel, 12.5f, EtNative.ACCENT, true);
-        ritualLink.setPadding(EtNative.dp(this, 2), EtNative.dp(this, 10), EtNative.dp(this, 2), EtNative.dp(this, 2));
+        String ritualLabel = ritualClosed ? "今日已收尾" : ritualPlanned ? "今日已规划" : "每日规划";
+        LinearLayout toolsRow = new LinearLayout(this);
+        toolsRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams trlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        trlp.setMargins(0, 0, 0, EtNative.dp(this, 2));
+        toolsRow.setLayoutParams(trlp);
+        TextView ritualLink = EtNative.text(this, ritualLabel, 12, ritualPlanned || ritualClosed ? EtNative.ACCENT : EtNative.INK_SOFT, ritualPlanned || ritualClosed);
+        ritualLink.setGravity(Gravity.CENTER);
+        ritualLink.setPadding(EtNative.dp(this, 10), EtNative.dp(this, 8), EtNative.dp(this, 10), EtNative.dp(this, 8));
+        ritualLink.setBackgroundResource(ritualPlanned || ritualClosed ? R.drawable.native_chip_on : R.drawable.native_chip);
         ritualLink.setClickable(true);
+        ritualLink.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         ritualLink.setOnClickListener(v -> showDailyRitual(ritualClosed ? "shutdown" : "plan"));
-        card.addView(ritualLink);
-        TextView statsLink = EtNative.text(this, "统计与复盘 ›", 12.5f, EtNative.ACCENT, true);
-        statsLink.setPadding(EtNative.dp(this, 2), EtNative.dp(this, 2), EtNative.dp(this, 2), EtNative.dp(this, 2));
+        toolsRow.addView(ritualLink);
+        TextView statsLink = EtNative.text(this, "统计与复盘", 12, EtNative.INK_SOFT, false);
+        statsLink.setGravity(Gravity.CENTER);
+        statsLink.setPadding(EtNative.dp(this, 10), EtNative.dp(this, 8), EtNative.dp(this, 10), EtNative.dp(this, 8));
+        statsLink.setBackgroundResource(R.drawable.native_chip);
         statsLink.setClickable(true);
+        LinearLayout.LayoutParams stlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        stlp.setMargins(EtNative.dp(this, 7), 0, 0, 0);
+        statsLink.setLayoutParams(stlp);
         statsLink.setOnClickListener(v -> showReviewStats("stats", 30));
-        card.addView(statsLink);
-        col.addView(card);
+        toolsRow.addView(statsLink);
+        col.addView(toolsRow);
 
         if (boot.length() == 0) {
             addEmptyCard(col, "还没有同步数据。请确认网络后到「我的 → 立即同步」重试。");
@@ -1114,19 +1147,21 @@ public class NativeHomeActivity extends AppCompatActivity {
 
         if (!overdue.isEmpty()) {
             addSectionHeader(col, "逾期", overdue.size(), EtNative.WARN);
-            for (JSONObject it : overdue) addTaskRow(col, it);
+            LinearLayout group = addRowGroup(col);
+            for (JSONObject it : overdue) addTaskRow(group, it, null, true);
         }
-        addSectionHeader(col, "今天", pending.size(), EtNative.INK);
+        addSectionHeader(col, "今天", pending.size(), EtNative.MUTED);
         if (pending.isEmpty()) {
             addEmptyCard(col, overdue.isEmpty() ? "今天空着。点右上角 ＋ 记一条。" : "今天没有待办了。");
         } else {
-            for (JSONObject it : pending) addTaskRow(col, it);
+            LinearLayout group = addRowGroup(col);
+            for (JSONObject it : pending) addTaskRow(group, it, null, true);
         }
         if (!done.isEmpty()) {
-            addSectionHeader(col, "今天已完成 / 跳过", done.size(), EtNative.MUTED);
-            for (JSONObject it : done) addTaskRow(col, it);
+            addSectionHeader(col, "已完成 / 跳过", done.size(), EtNative.MUTED);
+            LinearLayout group = addRowGroup(col);
+            for (JSONObject it : done) addTaskRow(group, it, null, true);
         }
-
         sv.addView(col);
         contentView.addView(sv);
     }
@@ -1137,7 +1172,7 @@ public class NativeHomeActivity extends AppCompatActivity {
     }
 
     private TextView pillButton(String text, boolean primary) {
-        TextView tv = EtNative.text(this, text, 13, primary ? Color.WHITE : EtNative.INK, primary);
+        TextView tv = EtNative.text(this, text, 14, primary ? Color.WHITE : EtNative.INK, primary);
         tv.setGravity(Gravity.CENTER);
         tv.setPadding(EtNative.dp(this, 12), EtNative.dp(this, 10), EtNative.dp(this, 12), EtNative.dp(this, 10));
         tv.setBackgroundResource(primary ? R.drawable.native_btn_primary : R.drawable.native_btn_ghost);
@@ -1155,6 +1190,10 @@ public class NativeHomeActivity extends AppCompatActivity {
     }
 
     private void addTaskRow(LinearLayout parent, JSONObject inst, String dragFromDate) {
+        addTaskRow(parent, inst, dragFromDate, false);
+    }
+
+    private void addTaskRow(LinearLayout parent, JSONObject inst, String dragFromDate, boolean grouped) {
         long taskId = inst.optLong("taskId", 0);
         JSONObject foundTask = findTask(taskId);
         final JSONObject task = foundTask == null ? new JSONObject() : foundTask;
@@ -1164,14 +1203,28 @@ public class NativeHomeActivity extends AppCompatActivity {
         boolean skipped = "skipped".equals(status);
         boolean overdue = "pending".equals(status) && EtNative.str(inst, "dueDate", "").compareTo(today) < 0;
 
+        if (grouped && parent.getChildCount() > 0) {
+            View divider = new View(this);
+            divider.setBackgroundColor(EtNative.LINE);
+            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, EtNative.dp(this, 1)));
+            dlp.setMargins(EtNative.dp(this, 58), 0, EtNative.dp(this, 6), 0);
+            divider.setLayoutParams(dlp);
+            parent.addView(divider);
+        }
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setBackgroundResource(R.drawable.native_card);
-        row.setPadding(EtNative.dp(this, 12), EtNative.dp(this, 10), EtNative.dp(this, 8), EtNative.dp(this, 10));
-        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rlp.setMargins(0, 0, 0, EtNative.dp(this, 8));
-        row.setLayoutParams(rlp);
+        if (grouped) {
+            row.setBackgroundColor(Color.TRANSPARENT);
+            row.setPadding(EtNative.dp(this, 8), EtNative.dp(this, 12), EtNative.dp(this, 4), EtNative.dp(this, 12));
+            row.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        } else {
+            row.setBackgroundResource(R.drawable.native_card);
+            row.setPadding(EtNative.dp(this, 12), EtNative.dp(this, 11), EtNative.dp(this, 8), EtNative.dp(this, 11));
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rlp.setMargins(0, 0, 0, EtNative.dp(this, 8));
+            row.setLayoutParams(rlp);
+        }
         row.setClickable(true);
         row.setOnClickListener(v -> showTaskDetail(task));
         if (dragFromDate != null && instId > 0 && "pending".equals(status)) {
@@ -1181,10 +1234,10 @@ public class NativeHomeActivity extends AppCompatActivity {
             });
         }
 
-        TextView check = EtNative.text(this, done ? "✓" : skipped ? "–" : "", 15, done ? Color.WHITE : EtNative.MUTED, true);
+        TextView check = EtNative.text(this, done ? "✓" : skipped ? "–" : "", 13.5f, done ? Color.WHITE : EtNative.MUTED, true);
         check.setGravity(Gravity.CENTER);
         check.setBackgroundResource(done ? R.drawable.native_circle_on : skipped ? R.drawable.native_circle_skip : R.drawable.native_circle);
-        LinearLayout.LayoutParams chlp = new LinearLayout.LayoutParams(EtNative.dp(this, 30), EtNative.dp(this, 30));
+        LinearLayout.LayoutParams chlp = new LinearLayout.LayoutParams(EtNative.dp(this, 26), EtNative.dp(this, 26));
         check.setLayoutParams(chlp);
         check.setClickable(true);
         check.setContentDescription(done ? "撤销完成" : "标记完成");
@@ -1194,11 +1247,12 @@ public class NativeHomeActivity extends AppCompatActivity {
         LinearLayout main = new LinearLayout(this);
         main.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        mlp.setMargins(EtNative.dp(this, 11), 0, EtNative.dp(this, 6), 0);
+        mlp.setMargins(EtNative.dp(this, 12), 0, EtNative.dp(this, 6), 0);
         main.setLayoutParams(mlp);
 
         String title = EtNative.str(task, "title", EtNative.str(inst, "title", "未命名任务"));
-        TextView titleView = EtNative.text(this, title, 15, done || skipped ? EtNative.MUTED : EtNative.INK, false);
+        TextView titleView = EtNative.text(this, title, 15.5f, done || skipped ? EtNative.MUTED : EtNative.INK, false);
+        titleView.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL));
         if (done || skipped) titleView.setPaintFlags(titleView.getPaintFlags() | android.graphics.Paint.STRIKE_THRU_TEXT_FLAG);
         main.addView(titleView);
 
@@ -1260,11 +1314,20 @@ public class NativeHomeActivity extends AppCompatActivity {
             if (meta.length() > 0) meta.append(" · ");
             meta.append("已跳过");
         }
-        TextView metaView = EtNative.text(this, meta.toString(), 11.5f, overdue ? EtNative.WARN : EtNative.MUTED, false);
+        String metaText = meta.toString();
+        TextView metaView = EtNative.text(this, metaText, 12f, overdue ? EtNative.WARN : EtNative.MUTED, false);
+        if (!overdue && !done && !skipped && !time.isEmpty()) {
+            int ti = metaText.indexOf(time);
+            if (ti >= 0) {
+                SpannableString span = new SpannableString(metaText);
+                span.setSpan(new ForegroundColorSpan(EtNative.ACCENT), ti, ti + time.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                metaView.setText(span);
+            }
+        }
         LinearLayout.LayoutParams mtlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         mtlp.setMargins(0, EtNative.dp(this, 4), 0, 0);
         metaView.setLayoutParams(mtlp);
-        metaView.setMaxLines(2);
+        metaView.setMaxLines(1);
         metaView.setEllipsize(android.text.TextUtils.TruncateAt.END);
         main.addView(metaView);
         row.addView(main);

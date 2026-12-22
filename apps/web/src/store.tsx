@@ -56,7 +56,7 @@ const EMPTY_STATE: AppState = {
     overduePromptDays: 7,
     overdueNudge: { enabled: true, offsets: [30, 90] },
     reminderRouting: "all",
-    mobileTabs: ["today", "calendar", "inbox", "history"],
+    mobileTabs: ["today", "calendar", "inbox"],
     dailyCapacityMinutes: 480,
     hiddenExternalCalendarIds: [],
   },
@@ -200,7 +200,7 @@ function loadSnapshot(): Snapshot | null {
     if (typeof o.state.trashCount !== "number") o.state.trashCount = 0;
     if (o.state.settings && !o.state.settings.reminderRouting) o.state.settings.reminderRouting = "all";
     if (o.state.settings && !Array.isArray(o.state.settings.mobileTabs)) {
-      o.state.settings.mobileTabs = ["today", "calendar", "inbox", "history"];
+      o.state.settings.mobileTabs = ["today", "calendar", "inbox"];
     }
     if (o.state.settings && typeof o.state.settings.dailyCapacityMinutes !== "number") {
       o.state.settings.dailyCapacityMinutes = 480;
@@ -555,7 +555,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         ...me.settings,
         mobileTabs: Array.isArray(me.settings.mobileTabs)
           ? me.settings.mobileTabs
-          : ["today", "calendar", "inbox", "history"],
+          : ["today", "calendar", "inbox"],
         dailyCapacityMinutes:
           typeof me.settings.dailyCapacityMinutes === "number"
             ? me.settings.dailyCapacityMinutes

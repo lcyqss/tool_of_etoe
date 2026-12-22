@@ -28,23 +28,23 @@ public final class EtNative {
 
     // 语义色：由 applyTheme(Context) / applySystemTheme(Context) 按深浅色刷新；
     // 同时与 res/values/colors.xml、res/values-night/colors.xml 保持同值。
-    public static int BG = Color.parseColor("#F6F5F2");
+    public static int BG = Color.parseColor("#F3F2EE");
     public static int CARD = Color.parseColor("#FFFFFF");
-    public static int INK = Color.parseColor("#1C1B18");
-    public static int INK_SOFT = Color.parseColor("#57544C");
-    public static int MUTED = Color.parseColor("#7A776F");
-    public static int MUTED_2 = Color.parseColor("#9A978E");
-    public static int LINE = Color.parseColor("#E6E3DC");
-    public static int LINE_STRONG = Color.parseColor("#D9D6CD");
-    public static int CHIP = Color.parseColor("#EEECE6");
+    public static int INK = Color.parseColor("#1B1A17");
+    public static int INK_SOFT = Color.parseColor("#4E4C45");
+    public static int MUTED = Color.parseColor("#7D7A72");
+    public static int MUTED_2 = Color.parseColor("#A5A198");
+    public static int LINE = Color.parseColor("#E8E5DE");
+    public static int LINE_STRONG = Color.parseColor("#DDD9D1");
+    public static int CHIP = Color.parseColor("#EEECE7");
     public static int ACCENT = Color.parseColor("#1F6F5C");
     public static int ACCENT_FILL = Color.parseColor("#1F6F5C");
-    public static int ACCENT_WEAK = Color.parseColor("#E9F1EE");
+    public static int ACCENT_WEAK = Color.parseColor("#EAF2EF");
     public static int WARN = Color.parseColor("#B45309");
-    public static int WARN_WEAK = Color.parseColor("#FDF4E8");
+    public static int WARN_WEAK = Color.parseColor("#FBF3E6");
     public static int DANGER = Color.parseColor("#B42318");
-    public static int HINT = Color.parseColor("#A6A197");
-    public static int TRACK = Color.parseColor("#D9E7E2");
+    public static int HINT = Color.parseColor("#A6A198");
+    public static int TRACK = Color.parseColor("#E4E7E4");
     public static boolean DARK = false;
 
     private EtNative() {}
@@ -110,23 +110,23 @@ public final class EtNative {
             HINT = Color.parseColor("#7E7B72");
             TRACK = Color.parseColor("#2E3A36");
         } else {
-            BG = Color.parseColor("#F6F5F2");
+            BG = Color.parseColor("#F3F2EE");
             CARD = Color.parseColor("#FFFFFF");
-            INK = Color.parseColor("#1C1B18");
-            INK_SOFT = Color.parseColor("#57544C");
-            MUTED = Color.parseColor("#7A776F");
-            MUTED_2 = Color.parseColor("#9A978E");
-            LINE = Color.parseColor("#E6E3DC");
-            LINE_STRONG = Color.parseColor("#D9D6CD");
-            CHIP = Color.parseColor("#EEECE6");
+            INK = Color.parseColor("#1B1A17");
+            INK_SOFT = Color.parseColor("#4E4C45");
+            MUTED = Color.parseColor("#7D7A72");
+            MUTED_2 = Color.parseColor("#A5A198");
+            LINE = Color.parseColor("#E8E5DE");
+            LINE_STRONG = Color.parseColor("#DDD9D1");
+            CHIP = Color.parseColor("#EEECE7");
             ACCENT = Color.parseColor("#1F6F5C");
             ACCENT_FILL = Color.parseColor("#1F6F5C");
-            ACCENT_WEAK = Color.parseColor("#E9F1EE");
+            ACCENT_WEAK = Color.parseColor("#EAF2EF");
             WARN = Color.parseColor("#B45309");
-            WARN_WEAK = Color.parseColor("#FDF4E8");
+            WARN_WEAK = Color.parseColor("#FBF3E6");
             DANGER = Color.parseColor("#B42318");
-            HINT = Color.parseColor("#A6A197");
-            TRACK = Color.parseColor("#D9E7E2");
+            HINT = Color.parseColor("#A6A198");
+            TRACK = Color.parseColor("#E4E7E4");
         }
     }
 

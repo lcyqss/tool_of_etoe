@@ -412,7 +412,7 @@ function Shell() {
         const configured = (
           state.settings.mobileTabs?.length
             ? state.settings.mobileTabs
-            : ["today", "calendar", "inbox", "history"]
+            : ["today", "calendar", "inbox"]
         ).slice(0, 4);
         const resolved = configured.flatMap((key): MobileTab[] => {
           if (key.startsWith("view:")) {
@@ -433,7 +433,7 @@ function Shell() {
         });
         const tabs: MobileTab[] = resolved.length
           ? resolved
-          : ["today", "calendar", "inbox", "history"].map((key) => ({
+          : ["today", "calendar", "inbox"].map((key) => ({
               key,
               ...BUILTIN_MOBILE_TABS[key],
             }));
@@ -1344,10 +1344,13 @@ function TodayView({
   return (
     <>
       <div className="day-head">
-        <div>
+        <div className="day-head-main">
           <div className="day-date">{dateLabel(today)}</div>
           <div className="day-stat">
             今天 {todayTotal} 件 · 逾期 {overdue.length} 件 · 已完成 {doneToday}/{todayTotal}
+          </div>
+          <div className="day-progress" aria-hidden>
+            <i style={{ width: `${todayTotal ? Math.min(100, Math.round((doneToday / todayTotal) * 100)) : 0}%` }} />
           </div>
         </div>
         {overdue.length + pending.length > 1 && (
@@ -1368,7 +1371,9 @@ function TodayView({
             <span className="section-title warn">逾期</span>
             <span className="section-count">{overdue.length}</span>
           </div>
-          {overdue.slice(0, selecting ? overdue.length : 7).map(rowFor)}
+          <div className="list-card">
+            {overdue.slice(0, selecting ? overdue.length : 7).map(rowFor)}
+          </div>
           {overdue.length > 7 && <div className="more">还有 {overdue.length - 7} 条逾期</div>}
         </section>
       )}
@@ -1378,7 +1383,7 @@ function TodayView({
           <span className="section-title">今天</span>
           <span className="section-count">{pending.length}</span>
         </div>
-        {pending.map(rowFor)}
+        {pending.length > 0 && <div className="list-card">{pending.map(rowFor)}</div>}
         {pending.length === 0 && (
           <div className={`empty${overdue.length > 0 ? " sm" : ""}`}>
             {overdue.length > 0 ? (
@@ -1400,7 +1405,13 @@ function TodayView({
           <span className="section-count">{done.length}</span>
           <Chevron size={14} className={showDone ? "rot" : ""} />
         </button>
-        {showDone && done.map((r) => <TaskRow key={r.inst.id} row={r} onOpen={() => onOpen(r.task)} />)}
+        {showDone && done.length > 0 && (
+          <div className="list-card">
+            {done.map((r) => (
+              <TaskRow key={r.inst.id} row={r} onOpen={() => onOpen(r.task)} />
+            ))}
+          </div>
+        )}
       </section>
 
       <div className="tip">
@@ -2564,13 +2575,13 @@ function SettingsView() {
   const sanitizedMobileTabs = (
     state.settings.mobileTabs?.length
       ? state.settings.mobileTabs
-      : ["today", "calendar", "inbox", "history"]
+      : ["today", "calendar", "inbox"]
   )
     .filter((key) => validMobileTabKeys.has(key))
     .slice(0, 4);
   const activeMobileTabs = sanitizedMobileTabs.length
     ? sanitizedMobileTabs
-    : ["today", "calendar", "inbox", "history"];
+    : ["today", "calendar", "inbox"];
   const mobileTabOptions = [
     { key: "today", label: "今日" },
     { key: "calendar", label: "日历" },

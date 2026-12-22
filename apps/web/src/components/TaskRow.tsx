@@ -105,9 +105,9 @@ export function TaskRow({
             </span>
           )}
           {inst.dueDate !== today && !done && (
-            <span className={overdue ? "warn" : ""}>{relativeDay(inst.dueDate, today)}</span>
+            <span className={overdue ? "warn when" : "when"}>{relativeDay(inst.dueDate, today)}</span>
           )}
-          {clock && <span className={overdue ? "warn" : "num"}>{clock}</span>}
+          {clock && <span className={overdue ? "warn clock" : "clock"}>{clock}</span>}
           {deadline && <span className={`due-tag ${deadline.tone}`}>{deadline.text}</span>}
           {task.estimateMinutes ? <span className="tag">预计 {durationLabel(task.estimateMinutes)}</span> : null}
           {inst.isOverridden && (inst.movedFrom?.length ?? 0) > 0 && !done && (

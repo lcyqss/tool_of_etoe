@@ -1000,10 +1000,9 @@ test("核心日常流程：初始化 → 快记 → 单次改期 → 完成 → 
   await page.locator(".settings-tabs button", { hasText: "自动化与集成" }).click();
   await expect(page.locator(".settings")).toContainText("自动化与令牌");
 
-  // 11.1 移动端自定义底部标签：把保存的视图放进底部导航，换下「回顾」
+  // 11.1 移动端自定义底部标签：默认 3 个内置入口 + 更多，把保存的视图放进底部导航
   await page.locator(".settings-tabs button", { hasText: "同步与设备" }).click();
   await expect(page.locator(".mobile-tab-options")).toBeVisible();
-  await page.locator(".mobile-tab-options .chip", { hasText: "回顾" }).click();
   await page.locator(".mobile-tab-options .chip", { hasText: "高优截止" }).click();
   await expect(page.locator(".mobile-tab-options .chip", { hasText: "高优截止" })).toHaveClass(/on/);
   await expect(page.locator(".settings")).toContainText("已选 4/4");

@@ -147,7 +147,7 @@ export const DEFAULT_SETTINGS = {
   // 多端提醒路由：all 全部设备都响；primary 主设备优先（主设备离线时其它设备延迟补位）
   reminderRouting: "all" as "all" | "primary",
   // 移动端底部导航顺序（最多 4 个，末尾固定「更多」）：内置页或 view:<savedViewId>
-  mobileTabs: ["today", "calendar", "inbox", "history"] as string[],
+  mobileTabs: ["today", "calendar", "inbox"] as string[],
   // 每日规划容量参考：60–1440 分钟，默认 8 小时
   dailyCapacityMinutes: 480,
   // 日历视图中隐藏的外部日历 id（不影响订阅抓取与其它设备设置）
