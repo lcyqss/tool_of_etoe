@@ -2982,6 +2982,68 @@ export async function registerRoutes(app: FastifyInstance) {
     return [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([name, count]) => ({ name, count }));
   });
 
+  function tagArg(v: unknown, field: string): string {
+    const tag = typeof v === "string" ? v.trim().replace(/^#/, "") : "";
+    if (!tag) throw bad("标签不能为空", field);
+    if (tag.length > 12) throw bad("每个标签最多 12 个字", field);
+    return tag;
+  }
+
+  /** 批量改名/删除标签：作用于当前用户所有未归档任务，保留其余标签并去重 */
+  function rewriteTaskTags(userId: number, rewrite: (tags: string[]) => string[]): number {
+    const rows = db
+      .prepare("SELECT id, tags FROM task WHERE user_id = ? AND status <> 'archived' AND deleted_at IS NULL")
+      .all(userId) as unknown as { id: number; tags: string }[];
+    let updated = 0;
+    const ts = nowIso();
+    const stmt = db.prepare(
+      "UPDATE task SET tags = ?, version = version + 1, updated_at = ? WHERE id = ? AND user_id = ?",
+    );
+    db.exec("BEGIN");
+    try {
+      for (const row of rows) {
+        let parsed: string[] = [];
+        try {
+          const raw = JSON.parse(row.tags ?? "[]");
+          if (Array.isArray(raw)) parsed = raw.filter((x): x is string => typeof x === "string");
+        } catch {
+          parsed = [];
+        }
+        const next: string[] = [];
+        for (const t of rewrite(parsed)) {
+          if (t && !next.includes(t)) next.push(t);
+        }
+        if (JSON.stringify(next) === JSON.stringify(parsed)) continue;
+        stmt.run(JSON.stringify(next), ts, row.id, userId);
+        updated++;
+      }
+      db.exec("COMMIT");
+    } catch (err) {
+      db.exec("ROLLBACK");
+      throw err;
+    }
+    if (updated > 0) bumpPlan(userId);
+    return updated;
+  }
+
+  app.post("/api/v1/tags/rename", async (req) => {
+    const user = requireUser(req);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const from = tagArg(body.from, "from");
+    const to = tagArg(body.to, "to");
+    if (from === to) return { ok: true, updated: 0, from, to };
+    const updated = rewriteTaskTags(user.id, (tags) => tags.map((t) => (t === from ? to : t)));
+    return { ok: true, updated, from, to };
+  });
+
+  app.post("/api/v1/tags/delete", async (req) => {
+    const user = requireUser(req);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const name = tagArg(body.name, "name");
+    const updated = rewriteTaskTags(user.id, (tags) => tags.filter((t) => t !== name));
+    return { ok: true, updated, name };
+  });
+
   // ---------- 实例 ----------
   app.get("/api/v1/instances", async (req) => {
     const user = requireUser(req);

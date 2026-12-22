@@ -203,6 +203,60 @@ test("自助注销账号：校验用户名与密码并清空全部数据", async
   assert.equal((await u.get("/auth/me")).status, 401);
 });
 
+test("标签重命名与删除：批量更新未归档任务并去重", async () => {
+  const created = await admin.post("/admin/users", {
+    username: "taguser",
+    password: "password123",
+    role: "member",
+  });
+  assert.equal(created.status, 201, created.text);
+  const u = new Client();
+  const login = await u.post("/auth/login", {
+    username: "taguser",
+    password: "password123",
+    device: { name: "标签测试设备", platform: "android" },
+  });
+  assert.equal(login.status, 200, login.text);
+  u.bearer = login.data.device.token;
+  const today = localDate("Asia/Shanghai");
+  const mk = async (title: string, tags: string[], kind = "once") => {
+    const r = await u.post("/tasks", {
+      title,
+      startDate: today,
+      tags,
+      ...(kind === "recurring" ? { kind: "recurring", rrule: { type: "daily", interval: 1 } } : {}),
+    });
+    assert.equal(r.status, 201, r.text);
+    return r.data.id as number;
+  };
+  const t1 = await mk("标签任务A", ["alpha", "beta"]);
+  const t2 = await mk("标签任务B", ["alpha"], "recurring");
+  const t3 = await mk("标签任务C", ["alpha"]);
+  assert.equal((await u.post(`/tasks/${t2}/pause`, {})).status, 200);
+  assert.equal((await u.delete(`/tasks/${t3}`)).status, 200);
+  assert.equal((await u.post("/tags/rename", { from: "", to: "x" })).status, 400);
+  assert.equal((await u.post("/tags/rename", { from: "alpha", to: "" })).status, 400);
+  const renamed = await u.post("/tags/rename", { from: "#alpha", to: "gamma" });
+  assert.equal(renamed.status, 200, renamed.text);
+  assert.equal(renamed.data.updated, 2);
+  const boot = await u.get("/bootstrap");
+  const byId = new Map(boot.data.tasks.map((t: any) => [t.id, t]));
+  assert.deepEqual(byId.get(t1).tags, ["gamma", "beta"]);
+  assert.deepEqual(byId.get(t2).tags, ["gamma"]);
+  assert.deepEqual(byId.get(t3).tags, ["alpha"]);
+  const merged = await u.post("/tags/rename", { from: "gamma", to: "beta" });
+  assert.equal(merged.status, 200, merged.text);
+  assert.deepEqual((await u.get("/bootstrap")).data.tasks.find((t: any) => t.id === t1).tags, ["beta"]);
+  const deleted = await u.post("/tags/delete", { name: "beta" });
+  assert.equal(deleted.status, 200, deleted.text);
+  const after = await u.get("/bootstrap");
+  assert.deepEqual(after.data.tasks.find((t: any) => t.id === t1).tags, []);
+  assert.deepEqual(after.data.tasks.find((t: any) => t.id === t2).tags, []);
+  assert.equal((await u.post("/tags/delete", { name: "" })).status, 400);
+  const cleanup = await admin.delete(`/admin/users/${created.data.id}`);
+  assert.equal(cleanup.status, 200, cleanup.text);
+});
+
 after(async () => {
   try {
     proc?.kill();

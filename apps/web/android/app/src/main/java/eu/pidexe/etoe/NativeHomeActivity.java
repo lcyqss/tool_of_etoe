@@ -2830,6 +2830,7 @@ public class NativeHomeActivity extends AppCompatActivity {
         addMoreItem(col, "目标", "追踪数值型目标、进度与截止日期", false, v -> showGoals());
         addMoreItem(col, "项目与标签", "新建 / 编辑 / 删除项目，按标签查看任务", false, v -> showProjectsTags());
         addMoreItem(col, "历史记录", "按天查看最近 7 / 30 天的完成与跳过记录", false, v -> showHistory());
+        addMoreItem(col, "保存的视图", "组合关键词、项目、标签、优先级与截止日期筛选", false, v -> showSavedViews());
 
         addSectionHeader(col, "日程与同步", 0, EtNative.MUTED);
         addMoreItem(col, "外部日历", "管理 ICS 订阅、刷新与启停", false, v -> showCalendarManager());
@@ -5322,6 +5323,20 @@ public class NativeHomeActivity extends AppCompatActivity {
         box.addView(fieldLabel("标题"));
         box.addView(titleInput);
 
+        // 标签
+        box.addView(fieldLabel("标签（逗号分隔，最多 5 个，每个最多 12 字）"));
+        StringBuilder taskTagsSb = new StringBuilder();
+        JSONArray oldTaskTags = task.optJSONArray("tags");
+        if (oldTaskTags != null) {
+            for (int i = 0; i < oldTaskTags.length(); i++) {
+                if (taskTagsSb.length() > 0) taskTagsSb.append(", ");
+                taskTagsSb.append(oldTaskTags.optString(i, ""));
+            }
+        }
+        final EditText tagsInput = inputField("例如：工作, 汇报", taskTagsSb.toString());
+        tagsInput.setSingleLine(true);
+        box.addView(tagsInput);
+
         // 项目
         box.addView(fieldLabel("项目"));
         final List<String> projectLabels = new ArrayList<>();
@@ -5437,6 +5452,135 @@ public class NativeHomeActivity extends AppCompatActivity {
             }, hh, mm, true).show();
         });
 
+        // 提醒提前量
+        box.addView(fieldLabel("提醒提前量（最多 5 档，不占每日次数）"));
+        final List<Integer> offsets = new ArrayList<>();
+        JSONArray oldOffsets = task.optJSONArray("remindOffsets");
+        if (oldOffsets != null) {
+            for (int i = 0; i < oldOffsets.length() && offsets.size() < 5; i++) {
+                int m = oldOffsets.optInt(i, -1);
+                if (m >= 0 && m <= 1440 && !offsets.contains(m)) offsets.add(m);
+            }
+        } else {
+            offsets.add(0);
+        }
+        final List<Integer> offsetPresets = new ArrayList<>(java.util.Arrays.asList(0, 5, 10, 30, 60, 120));
+        for (int m : offsets) if (!offsetPresets.contains(m)) offsetPresets.add(m);
+        Collections.sort(offsetPresets);
+        LinearLayout offsetRow = new LinearLayout(this);
+        offsetRow.setOrientation(LinearLayout.HORIZONTAL);
+        HorizontalScrollView offsetScroll = new HorizontalScrollView(this);
+        offsetScroll.setHorizontalScrollBarEnabled(false);
+        offsetScroll.addView(offsetRow);
+        box.addView(offsetScroll);
+        final Runnable[] renderOffsets = new Runnable[1];
+        renderOffsets[0] = () -> {
+            offsetRow.removeAllViews();
+            TextView none = chipButton("不提醒", offsets.isEmpty());
+            none.setOnClickListener(v -> {
+                offsets.clear();
+                renderOffsets[0].run();
+            });
+            offsetRow.addView(none);
+            for (int i = 0; i < offsetPresets.size(); i++) {
+                final int m = offsetPresets.get(i);
+                boolean on = offsets.contains(m);
+                TextView chip = chipButton(offsetLabel(m), on);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                lp.setMargins(EtNative.dp(this, 5), 0, 0, 0);
+                chip.setLayoutParams(lp);
+                chip.setOnClickListener(v -> {
+                    if (offsets.contains(m)) {
+                        offsets.remove(Integer.valueOf(m));
+                    } else {
+                        if (offsets.size() >= 5) {
+                            toast("最多 5 档提醒");
+                            return;
+                        }
+                        offsets.add(m);
+                        Collections.sort(offsets);
+                    }
+                    renderOffsets[0].run();
+                });
+                offsetRow.addView(chip);
+            }
+        };
+        renderOffsets[0].run();
+        LinearLayout customOffsetRow = new LinearLayout(this);
+        customOffsetRow.setOrientation(LinearLayout.HORIZONTAL);
+        customOffsetRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams corlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        corlp.setMargins(0, EtNative.dp(this, 6), 0, 0);
+        customOffsetRow.setLayoutParams(corlp);
+        final EditText customOffsetInput = inputField("自定义提前分钟（1–1440）", "");
+        customOffsetInput.setSingleLine(true);
+        customOffsetInput.setInputType(InputType.TYPE_CLASS_NUMBER);
+        customOffsetInput.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        customOffsetRow.addView(customOffsetInput);
+        TextView addOffsetBtn = cardAction("添加");
+        addOffsetBtn.setOnClickListener(v -> {
+            int m;
+            try {
+                m = Integer.parseInt(customOffsetInput.getText().toString().trim());
+            } catch (Exception e) {
+                toast("请输入 1–1440 的提前分钟数");
+                return;
+            }
+            if (m < 1 || m > 1440) {
+                toast("提前分钟数要在 1–1440 之间");
+                return;
+            }
+            if (offsets.contains(m)) {
+                toast("这一档已经在提醒里了");
+                return;
+            }
+            if (offsets.size() >= 5) {
+                toast("最多 5 档提醒");
+                return;
+            }
+            offsets.add(m);
+            Collections.sort(offsets);
+            if (!offsetPresets.contains(m)) {
+                offsetPresets.add(m);
+                Collections.sort(offsetPresets);
+            }
+            customOffsetInput.setText("");
+            hideKeyboard();
+            renderOffsets[0].run();
+        });
+        customOffsetRow.addView(addOffsetBtn);
+        box.addView(customOffsetRow);
+        final int[] remindMax = { Math.max(1, Math.min(5, task.optInt("remindMax", 3))) };
+        LinearLayout remindMaxRow = new LinearLayout(this);
+        remindMaxRow.setOrientation(LinearLayout.HORIZONTAL);
+        remindMaxRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView remindMaxLabel = EtNative.text(this, "每天最多响", 12.5f, EtNative.MUTED, false);
+        remindMaxLabel.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        remindMaxRow.addView(remindMaxLabel);
+        TextView minusMax = miniAction("−");
+        TextView maxValue = EtNative.text(this, String.valueOf(remindMax[0]), 13, EtNative.INK, true);
+        maxValue.setPadding(EtNative.dp(this, 12), 0, EtNative.dp(this, 12), 0);
+        TextView plusMax = miniAction("+");
+        minusMax.setOnClickListener(v -> {
+            if (remindMax[0] > 1) {
+                remindMax[0]--;
+                maxValue.setText(String.valueOf(remindMax[0]));
+            }
+        });
+        plusMax.setOnClickListener(v -> {
+            if (remindMax[0] < 5) {
+                remindMax[0]++;
+                maxValue.setText(String.valueOf(remindMax[0]));
+            }
+        });
+        remindMaxRow.addView(minusMax);
+        remindMaxRow.addView(maxValue);
+        remindMaxRow.addView(plusMax);
+        LinearLayout.LayoutParams rmlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rmlp.setMargins(0, EtNative.dp(this, 6), 0, 0);
+        remindMaxRow.setLayoutParams(rmlp);
+        box.addView(remindMaxRow);
+
         // 预计时长
         box.addView(fieldLabel("预计时长（分钟）"));
         EditText estimate = inputField("1–1440，留空表示不设置", task.has("estimateMinutes") && !task.isNull("estimateMinutes") ? String.valueOf(task.optInt("estimateMinutes", 0)) : "");
@@ -5499,6 +5643,39 @@ public class NativeHomeActivity extends AppCompatActivity {
         final int initialRepeatSelection = matched ? currentRepeatIdx + offset : 0;
         repeatSpinner.setSelection(initialRepeatSelection);
         box.addView(repeatSpinner);
+        final JSONObject[] customRepeatObj = { null };
+        final TextView customRepeatLabel = EtNative.text(this, "", 11.5f, EtNative.ACCENT, false);
+        customRepeatLabel.setPadding(0, EtNative.dp(this, 5), 0, 0);
+        customRepeatLabel.setVisibility(View.GONE);
+        TextView customRepeatBtn = cardAction("自定义循环…");
+        customRepeatBtn.setOnClickListener(v -> showRepeatRuleDialog(
+            customRepeatObj[0] != null ? customRepeatObj[0] : task.optJSONObject("rrule"),
+            startDate[0],
+            rr -> {
+                customRepeatObj[0] = rr;
+                customRepeatLabel.setText("保存后使用自定义循环：" + repeatRuleLabel(rr));
+                customRepeatLabel.setVisibility(View.VISIBLE);
+            }
+        ));
+        LinearLayout customRepeatRow = new LinearLayout(this);
+        customRepeatRow.setOrientation(LinearLayout.HORIZONTAL);
+        customRepeatRow.addView(customRepeatBtn);
+        box.addView(customRepeatRow);
+        box.addView(customRepeatLabel);
+        final int[] lastRepeatSelection = { initialRepeatSelection };
+        repeatSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                if (position != lastRepeatSelection[0]) {
+                    lastRepeatSelection[0] = position;
+                    customRepeatObj[0] = null;
+                    customRepeatLabel.setVisibility(View.GONE);
+                }
+            }
+
+            @Override
+            public void onNothingSelected(AdapterView<?> parent) {}
+        });
 
         // 子任务
         box.addView(fieldLabel("子任务"));
@@ -5537,6 +5714,44 @@ public class NativeHomeActivity extends AppCompatActivity {
             });
         });
         box.addView(addSub);
+
+        // 检查清单
+        box.addView(fieldLabel("检查清单"));
+        final JSONArray checklist = new JSONArray();
+        JSONArray oldChecklist = task.optJSONArray("checklist");
+        if (oldChecklist != null) {
+            for (int i = 0; i < oldChecklist.length() && i < 20; i++) {
+                JSONObject c = oldChecklist.optJSONObject(i);
+                if (c == null) continue;
+                try {
+                    JSONObject copy = new JSONObject();
+                    copy.put("text", c.optString("text", ""));
+                    copy.put("done", c.optBoolean("done", false));
+                    if (!copy.optString("text", "").trim().isEmpty()) checklist.put(copy);
+                } catch (Exception ignored) {}
+            }
+        }
+        LinearLayout checklistBox = new LinearLayout(this);
+        checklistBox.setOrientation(LinearLayout.VERTICAL);
+        box.addView(checklistBox);
+        renderChecklistRows(checklistBox, checklist);
+        TextView addChecklist = cardAction("＋ 添加清单项");
+        addChecklist.setOnClickListener(v -> {
+            if (checklist.length() >= 20) {
+                toast("检查清单最多 20 项");
+                return;
+            }
+            showTextPrompt("添加清单项", "", 60, text -> {
+                try {
+                    JSONObject c = new JSONObject();
+                    c.put("text", text);
+                    c.put("done", false);
+                    checklist.put(c);
+                    renderChecklistRows(checklistBox, checklist);
+                } catch (Exception ignored) {}
+            });
+        });
+        box.addView(addChecklist);
 
         // 备注
         box.addView(fieldLabel("备注"));
@@ -5624,34 +5839,52 @@ public class NativeHomeActivity extends AppCompatActivity {
                 if (estimateVal > 0) body.put("estimateMinutes", estimateVal);
                 else body.put("estimateMinutes", JSONObject.NULL);
                 body.put("subtasks", subtasks);
+                JSONArray parsedTags = splitTags(tagsInput.getText().toString());
+                for (int i = 0; i < parsedTags.length(); i++) {
+                    if (parsedTags.optString(i, "").length() > 12) {
+                        toast("每个标签最多 12 个字");
+                        return;
+                    }
+                }
+                body.put("tags", parsedTags);
+                body.put("checklist", checklist);
+                JSONArray offsetArr = new JSONArray();
+                for (int m : offsets) offsetArr.put(m);
+                body.put("remindOffsets", offsetArr);
+                body.put("remindMax", remindMax[0]);
 
-                int sel = Math.max(0, repeatSpinner.getSelectedItemPosition());
-                if (sel != initialRepeatSelection) {
-                    String rv = repeatValues.get(sel);
-                    if ("once".equals(rv)) {
-                        body.put("kind", "once");
-                        body.put("rrule", JSONObject.NULL);
-                    } else {
-                        JSONObject rr = new JSONObject();
-                        if ("daily1".equals(rv)) {
-                            rr.put("type", "daily");
-                            rr.put("interval", 1);
-                        } else if ("daily2".equals(rv)) {
-                            rr.put("type", "daily");
-                            rr.put("interval", 2);
-                        } else if ("weekday".equals(rv)) {
-                            rr.put("type", "weekly");
-                            rr.put("days", new JSONArray().put(1).put(2).put(3).put(4).put(5));
-                        } else if ("weekly1".equals(rv)) {
-                            rr.put("type", "weekly");
-                            rr.put("days", new JSONArray().put(1));
-                        } else if ("monthly".equals(rv)) {
-                            rr.put("type", "monthly");
-                            int day = EtNative.parseInt(startDate[0].length() >= 10 ? startDate[0].substring(8, 10) : "1", 1);
-                            rr.put("day", Math.max(1, Math.min(31, day)));
+                if (customRepeatObj[0] != null) {
+                    body.put("kind", "recurring");
+                    body.put("rrule", customRepeatObj[0]);
+                } else {
+                    int sel = Math.max(0, repeatSpinner.getSelectedItemPosition());
+                    if (sel != initialRepeatSelection) {
+                        String rv = repeatValues.get(sel);
+                        if ("once".equals(rv)) {
+                            body.put("kind", "once");
+                            body.put("rrule", JSONObject.NULL);
+                        } else {
+                            JSONObject rr = new JSONObject();
+                            if ("daily1".equals(rv)) {
+                                rr.put("type", "daily");
+                                rr.put("interval", 1);
+                            } else if ("daily2".equals(rv)) {
+                                rr.put("type", "daily");
+                                rr.put("interval", 2);
+                            } else if ("weekday".equals(rv)) {
+                                rr.put("type", "weekly");
+                                rr.put("days", new JSONArray().put(1).put(2).put(3).put(4).put(5));
+                            } else if ("weekly1".equals(rv)) {
+                                rr.put("type", "weekly");
+                                rr.put("days", new JSONArray().put(1));
+                            } else if ("monthly".equals(rv)) {
+                                rr.put("type", "monthly");
+                                int day = EtNative.parseInt(startDate[0].length() >= 10 ? startDate[0].substring(8, 10) : "1", 1);
+                                rr.put("day", Math.max(1, Math.min(31, day)));
+                            }
+                            body.put("kind", "recurring");
+                            body.put("rrule", rr);
                         }
-                        body.put("kind", "recurring");
-                        body.put("rrule", rr);
                     }
                 }
                 String repeatNow = body.has("kind") ? body.optString("kind", "once") + "|" + (body.optJSONObject("rrule") == null ? "" : body.optJSONObject("rrule").toString()) : originalRepeat;
@@ -5825,6 +6058,9 @@ public class NativeHomeActivity extends AppCompatActivity {
                 if (!task.isNull("projectId") && task.optInt("projectId", 0) > 0) payload.put("projectId", task.optInt("projectId", 0));
                 payload.put("priority", task.optInt("priority", 1));
                 payload.put("tags", task.optJSONArray("tags") == null ? new JSONArray() : task.optJSONArray("tags"));
+                payload.put("checklist", task.optJSONArray("checklist") == null ? new JSONArray() : task.optJSONArray("checklist"));
+                payload.put("remindOffsets", task.optJSONArray("remindOffsets") == null ? new JSONArray().put(0) : task.optJSONArray("remindOffsets"));
+                payload.put("remindMax", task.optInt("remindMax", 3));
                 payload.put("kind", task.optString("kind", "once"));
                 payload.put("startDate", task.optString("startDate", today));
                 if (task.has("rrule") && task.optJSONObject("rrule") != null) payload.put("rrule", task.optJSONObject("rrule"));
@@ -5882,6 +6118,30 @@ public class NativeHomeActivity extends AppCompatActivity {
             if (body.has("dueDate")) task.put("dueDate", body.isNull("dueDate") ? JSONObject.NULL : body.optString("dueDate", ""));
             if (body.has("dueTime")) task.put("dueTime", body.isNull("dueTime") ? JSONObject.NULL : body.optString("dueTime", ""));
             if (body.has("estimateMinutes")) task.put("estimateMinutes", body.isNull("estimateMinutes") ? JSONObject.NULL : body.optInt("estimateMinutes", 0));
+            if (body.has("tags")) {
+                JSONArray src = body.optJSONArray("tags");
+                task.put("tags", src == null ? new JSONArray() : src);
+            }
+            if (body.has("checklist")) {
+                JSONArray src = body.optJSONArray("checklist");
+                JSONArray out = new JSONArray();
+                if (src != null) {
+                    for (int i = 0; i < src.length(); i++) {
+                        JSONObject c = src.optJSONObject(i);
+                        if (c == null) continue;
+                        JSONObject copy = new JSONObject();
+                        copy.put("text", c.optString("text", ""));
+                        copy.put("done", c.optBoolean("done", false));
+                        out.put(copy);
+                    }
+                }
+                task.put("checklist", out);
+            }
+            if (body.has("remindOffsets")) {
+                JSONArray src = body.optJSONArray("remindOffsets");
+                task.put("remindOffsets", src == null ? new JSONArray().put(0) : src);
+            }
+            if (body.has("remindMax")) task.put("remindMax", body.optInt("remindMax", 3));
             if (body.has("kind")) task.put("kind", body.optString("kind", "once"));
             if (body.has("rrule")) task.put("rrule", body.isNull("rrule") ? JSONObject.NULL : body.optJSONObject("rrule"));
             if (body.has("subtasks")) {
@@ -9224,25 +9484,48 @@ public class NativeHomeActivity extends AppCompatActivity {
         } else {
             for (String tag : tagNames) {
                 final String tagRef = tag;
-                LinearLayout row = new LinearLayout(this);
-                row.setOrientation(LinearLayout.HORIZONTAL);
-                row.setGravity(Gravity.CENTER_VERTICAL);
-                row.setBackgroundResource(R.drawable.native_card);
-                row.setPadding(EtNative.dp(this, 14), EtNative.dp(this, 11), EtNative.dp(this, 12), EtNative.dp(this, 11));
+                LinearLayout card = new LinearLayout(this);
+                card.setOrientation(LinearLayout.VERTICAL);
+                card.setBackgroundResource(R.drawable.native_card);
+                card.setPadding(EtNative.dp(this, 13), EtNative.dp(this, 10), EtNative.dp(this, 13), EtNative.dp(this, 10));
                 LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
                 rlp.setMargins(0, 0, 0, EtNative.dp(this, 7));
-                row.setLayoutParams(rlp);
-                row.setClickable(true);
-                row.setOnClickListener(v -> showTagTasks(tagRef));
+                card.setLayoutParams(rlp);
+                LinearLayout top = new LinearLayout(this);
+                top.setOrientation(LinearLayout.HORIZONTAL);
+                top.setGravity(Gravity.CENTER_VERTICAL);
                 TextView name = EtNative.text(this, "#" + tag, 14, EtNative.ACCENT, true);
                 name.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-                row.addView(name);
+                top.addView(name);
                 int c = tagCounts.get(tag) == null ? 0 : tagCounts.get(tag);
-                row.addView(EtNative.text(this, c + " 个任务", 11.5f, EtNative.MUTED, false));
-                TextView chev = EtNative.text(this, "›", 20, EtNative.MUTED, false);
-                chev.setPadding(EtNative.dp(this, 7), 0, 0, 0);
-                row.addView(chev);
-                body.addView(row);
+                top.addView(EtNative.text(this, c + " 个任务", 11.5f, EtNative.MUTED, false));
+                card.addView(top);
+                LinearLayout actions = new LinearLayout(this);
+                actions.setOrientation(LinearLayout.HORIZONTAL);
+                LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                alp.setMargins(0, EtNative.dp(this, 8), 0, 0);
+                actions.setLayoutParams(alp);
+                TextView viewBtn = miniAction("查看任务");
+                viewBtn.setTextColor(EtNative.ACCENT);
+                LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.2f);
+                viewBtn.setLayoutParams(vlp);
+                viewBtn.setOnClickListener(v -> showTagTasks(tagRef));
+                actions.addView(viewBtn);
+                TextView renameBtn = miniAction("重命名");
+                LinearLayout.LayoutParams rnlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                rnlp.setMargins(EtNative.dp(this, 5), 0, 0, 0);
+                renameBtn.setLayoutParams(rnlp);
+                renameBtn.setOnClickListener(v -> showRenameTagDialog(tagRef, () -> renderProjectsTagsBody(body)));
+                actions.addView(renameBtn);
+                TextView delBtn = miniAction("删除");
+                delBtn.setTextColor(EtNative.DANGER);
+                LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.8f);
+                dlp.setMargins(EtNative.dp(this, 5), 0, 0, 0);
+                delBtn.setLayoutParams(dlp);
+                delBtn.setOnClickListener(v -> confirmDeleteTag(tagRef, c, () -> renderProjectsTagsBody(body)));
+                actions.addView(delBtn);
+                card.addView(actions);
+                body.addView(card);
             }
         }
     }
@@ -10160,6 +10443,1016 @@ public class NativeHomeActivity extends AppCompatActivity {
                 startActivity(Intent.createChooser(send, "分享反馈信息"));
             } catch (Exception e) {
                 toast("无法打开分享，请先复制反馈信息");
+            }
+        });
+    }
+
+    // ---------------- 标签重命名 / 删除 ----------------
+
+    private void rewriteBootTag(String from, String to) {
+        try {
+            JSONArray tasks = EtNative.arr(boot, "tasks");
+            for (int i = 0; i < tasks.length(); i++) {
+                JSONObject t = tasks.optJSONObject(i);
+                if (t == null || "archived".equals(t.optString("status", "active"))) continue;
+                JSONArray tags = t.optJSONArray("tags");
+                if (tags == null) continue;
+                JSONArray next = new JSONArray();
+                for (int k = 0; k < tags.length(); k++) {
+                    String tag = tags.optString(k, "");
+                    if (from.equals(tag)) {
+                        if (to != null && !to.isEmpty()) tag = to;
+                        else continue;
+                    }
+                    boolean exists = false;
+                    for (int j = 0; j < next.length(); j++) if (tag.equals(next.optString(j, ""))) exists = true;
+                    if (!tag.isEmpty() && !exists) next.put(tag);
+                }
+                t.put("tags", next);
+            }
+            saveLocalCache();
+        } catch (Exception ignored) {}
+    }
+
+    private void showRenameTagDialog(String tag, Runnable onChanged) {
+        LinearLayout box = sheetColumn();
+        box.addView(sheetHeader("重命名标签"));
+        box.addView(fieldLabel("原标签"));
+        TextView oldView = EtNative.text(this, "#" + tag, 14, EtNative.INK, true);
+        oldView.setPadding(0, EtNative.dp(this, 4), 0, EtNative.dp(this, 4));
+        box.addView(oldView);
+        box.addView(fieldLabel("新标签（最多 12 个字）"));
+        final EditText nameInput = inputField("例如：工作", tag);
+        nameInput.setSingleLine(true);
+        box.addView(nameInput);
+        TextView error = EtNative.text(this, "", 12.5f, EtNative.DANGER, false);
+        error.setPadding(0, EtNative.dp(this, 6), 0, 0);
+        error.setVisibility(View.GONE);
+        box.addView(error);
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        alp.setMargins(0, EtNative.dp(this, 12), 0, 0);
+        actions.setLayoutParams(alp);
+        TextView cancel = pillButton("取消", false);
+        actions.addView(cancel);
+        final TextView save = pillButton("重命名", true);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        slp.setMargins(EtNative.dp(this, 8), 0, 0, 0);
+        save.setLayoutParams(slp);
+        actions.addView(save);
+        box.addView(actions);
+        final Dialog[] holder = new Dialog[1];
+        holder[0] = showSheet(box, 0.62f);
+        cancel.setOnClickListener(v -> {
+            if (holder[0] != null) holder[0].dismiss();
+        });
+        final boolean[] busy = { false };
+        save.setOnClickListener(v -> {
+            if (busy[0]) return;
+            String nextName = nameInput.getText().toString().trim();
+            while (nextName.startsWith("#")) nextName = nextName.substring(1).trim();
+            if (nextName.isEmpty()) {
+                error.setText("标签不能为空");
+                error.setVisibility(View.VISIBLE);
+                return;
+            }
+            if (nextName.length() > 12) {
+                error.setText("每个标签最多 12 个字");
+                error.setVisibility(View.VISIBLE);
+                return;
+            }
+            if (nextName.equals(tag)) {
+                if (holder[0] != null) holder[0].dismiss();
+                return;
+            }
+            busy[0] = true;
+            save.setText("保存中…");
+            error.setVisibility(View.GONE);
+            hideKeyboard();
+            final String target = nextName;
+            new Thread(() -> {
+                try {
+                    JSONObject payload = new JSONObject();
+                    payload.put("from", tag);
+                    payload.put("to", target);
+                    JSONObject res = new JSONObject(EtApi.postForString(getApplicationContext(), "/tags/rename", payload.toString()));
+                    final int updated = res.optInt("updated", 0);
+                    runOnUiThread(() -> {
+                        if (destroyed) return;
+                        rewriteBootTag(tag, target);
+                        if (holder[0] != null) holder[0].dismiss();
+                        toast("已重命名为 #" + target + "，更新 " + updated + " 个任务");
+                        if (onChanged != null) onChanged.run();
+                        refreshAfterRemote();
+                    });
+                } catch (Exception e) {
+                    Log.w("EtNativeSync", "rename tag failed", e);
+                    final String msg = EtNative.messageOf(e);
+                    runOnUiThread(() -> {
+                        if (destroyed) return;
+                        busy[0] = false;
+                        save.setText("重命名");
+                        error.setText(msg);
+                        error.setVisibility(View.VISIBLE);
+                    });
+                }
+            }, "etoe-native-tag-rename").start();
+        });
+    }
+
+    private void confirmDeleteTag(String tag, int count, Runnable onChanged) {
+        new AlertDialog.Builder(this)
+            .setTitle("删除标签")
+            .setMessage("删除标签 #" + tag + "？会从 " + count + " 个任务中移除该标签，任务本身不受影响。")
+            .setNegativeButton("取消", null)
+            .setPositiveButton("删除", (dlg, w) -> new Thread(() -> {
+                try {
+                    JSONObject payload = new JSONObject();
+                    payload.put("name", tag);
+                    JSONObject res = new JSONObject(EtApi.postForString(getApplicationContext(), "/tags/delete", payload.toString()));
+                    final int updated = res.optInt("updated", 0);
+                    runOnUiThread(() -> {
+                        if (destroyed) return;
+                        rewriteBootTag(tag, null);
+                        toast("已删除标签 #" + tag + "，更新 " + updated + " 个任务");
+                        if (onChanged != null) onChanged.run();
+                        refreshAfterRemote();
+                    });
+                } catch (Exception e) {
+                    Log.w("EtNativeSync", "delete tag failed", e);
+                    final String msg = EtNative.messageOf(e);
+                    runOnUiThread(() -> {
+                        if (!destroyed) toast("删除失败：" + msg);
+                    });
+                }
+            }, "etoe-native-tag-delete").start())
+            .show();
+    }
+
+    // ---------------- 原生保存视图 ----------------
+
+    private String savedViewSortLabel(JSONObject filters) {
+        String sort = EtNative.str(filters, "sort", "planned");
+        String base = "due".equals(sort) ? "按截止日期" : "priority".equals(sort) ? "按优先级" : "created".equals(sort) ? "按创建时间" : "按计划日期";
+        return base + (filters.optBoolean("desc", false) ? " ↓" : " ↑");
+    }
+
+    private String savedViewSummary(JSONObject filters) {
+        List<String> parts = new ArrayList<>();
+        String q = EtNative.str(filters, "q", "").trim();
+        if (!q.isEmpty()) parts.add("关键词「" + q + "」");
+        Object pid = filters.opt("projectId");
+        String pidStr = pid == null || pid == JSONObject.NULL ? "" : String.valueOf(pid);
+        if ("none".equals(pidStr)) parts.add("收件箱");
+        else if (pid instanceof Number) parts.add("项目：" + (projectNameById(((Number) pid).longValue()).isEmpty() ? "已删除项目" : projectNameById(((Number) pid).longValue())));
+        String tag = EtNative.str(filters, "tag", "").trim();
+        if (!tag.isEmpty()) parts.add("#" + tag.replaceFirst("^#", ""));
+        int minPriority = filters.isNull("minPriority") ? -1 : filters.optInt("minPriority", -1);
+        if (minPriority == 2) parts.add("高优先级");
+        else if (minPriority == 1) parts.add("普通及以上");
+        else if (minPriority == 0) parts.add("低优先级及以上");
+        String status = EtNative.str(filters, "status", "active");
+        if ("paused".equals(status)) parts.add("已暂停");
+        else if ("all".equals(status)) parts.add("全部状态");
+        String due = EtNative.str(filters, "due", "any");
+        if ("overdue".equals(due)) parts.add("已过截止日期");
+        else if ("today".equals(due)) parts.add("今天截止");
+        else if ("week".equals(due)) parts.add("7 天内截止");
+        else if ("none".equals(due)) parts.add("未设截止日期");
+        else if ("has".equals(due)) parts.add("有截止日期");
+        if (parts.isEmpty()) parts.add("全部进行中任务");
+        parts.add(savedViewSortLabel(filters));
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < parts.size(); i++) {
+            if (i > 0) sb.append(" · ");
+            sb.append(parts.get(i));
+        }
+        return sb.toString();
+    }
+
+    private String savedViewPlannedKey(JSONObject t) {
+        String start = EtNative.str(t, "startDate", "");
+        String time = EtNative.str(t, "dueTime", "");
+        return start + " " + (time.isEmpty() ? "99:99" : time);
+    }
+
+    private List<JSONObject> filterTasksForSavedView(JSONObject filters, JSONArray tasks) {
+        List<JSONObject> out = new ArrayList<>();
+        if (filters == null) filters = new JSONObject();
+        String q = EtNative.str(filters, "q", "").trim().toLowerCase(Locale.ROOT);
+        String tagNeedle = EtNative.str(filters, "tag", "").trim().replaceFirst("^#", "").toLowerCase(Locale.ROOT);
+        Object pidObj = filters.opt("projectId");
+        String pidStr = pidObj == null || pidObj == JSONObject.NULL ? "" : String.valueOf(pidObj);
+        boolean projectNone = "none".equals(pidStr);
+        long pidNum = pidObj instanceof Number ? ((Number) pidObj).longValue() : -1L;
+        int minPriority = filters.isNull("minPriority") ? -1 : filters.optInt("minPriority", -1);
+        String statusFilter = EtNative.str(filters, "status", "active");
+        String dueFilter = EtNative.str(filters, "due", "any");
+        String weekEnd = EtNative.addDays(today, 7);
+        if (tasks == null) tasks = new JSONArray();
+        for (int i = 0; i < tasks.length(); i++) {
+            JSONObject t = tasks.optJSONObject(i);
+            if (t == null) continue;
+            String status = t.optString("status", "active");
+            if ("archived".equals(status)) continue;
+            if ("active".equals(statusFilter) && !"active".equals(status)) continue;
+            if ("paused".equals(statusFilter) && !"paused".equals(status)) continue;
+            long projectId = t.isNull("projectId") ? 0L : t.optLong("projectId", 0L);
+            if (projectNone && projectId != 0L) continue;
+            if (pidNum > 0 && projectId != pidNum) continue;
+            if (minPriority >= 0 && t.optInt("priority", 1) < minPriority) continue;
+            JSONArray tags = t.optJSONArray("tags");
+            if (!tagNeedle.isEmpty()) {
+                boolean hasTag = false;
+                if (tags != null) {
+                    for (int k = 0; k < tags.length(); k++) {
+                        if (tags.optString(k, "").toLowerCase(Locale.ROOT).equals(tagNeedle)) {
+                            hasTag = true;
+                            break;
+                        }
+                    }
+                }
+                if (!hasTag) continue;
+            }
+            String dueDate = EtNative.str(t, "dueDate", "");
+            if ("overdue".equals(dueFilter)) {
+                if (dueDate.isEmpty() || dueDate.compareTo(today) >= 0) continue;
+            } else if ("today".equals(dueFilter)) {
+                if (!dueDate.equals(today)) continue;
+            } else if ("week".equals(dueFilter)) {
+                if (dueDate.isEmpty() || dueDate.compareTo(today) < 0 || dueDate.compareTo(weekEnd) > 0) continue;
+            } else if ("none".equals(dueFilter)) {
+                if (!dueDate.isEmpty()) continue;
+            } else if ("has".equals(dueFilter)) {
+                if (dueDate.isEmpty()) continue;
+            }
+            if (!q.isEmpty()) {
+                String title = EtNative.str(t, "title", "").toLowerCase(Locale.ROOT);
+                String notes = EtNative.str(t, "notes", "").toLowerCase(Locale.ROOT);
+                String pn = projectNameById(projectId).toLowerCase(Locale.ROOT);
+                boolean hit = title.contains(q) || notes.contains(q) || pn.contains(q);
+                if (!hit && tags != null) {
+                    for (int k = 0; k < tags.length(); k++) {
+                        if (tags.optString(k, "").toLowerCase(Locale.ROOT).contains(q)) {
+                            hit = true;
+                            break;
+                        }
+                    }
+                }
+                if (!hit) continue;
+            }
+            out.add(t);
+        }
+        final String sort = EtNative.str(filters, "sort", "planned");
+        final boolean desc = filters.optBoolean("desc", false);
+        Collections.sort(out, (a, b) -> {
+            int cmp = 0;
+            if ("due".equals(sort)) {
+                String da = EtNative.str(a, "dueDate", "");
+                String db = EtNative.str(b, "dueDate", "");
+                if (da.isEmpty() && db.isEmpty()) cmp = 0;
+                else if (da.isEmpty()) return 1;
+                else if (db.isEmpty()) return -1;
+                else cmp = da.compareTo(db);
+                if (cmp == 0) cmp = savedViewPlannedKey(a).compareTo(savedViewPlannedKey(b));
+            } else if ("priority".equals(sort)) {
+                cmp = b.optInt("priority", 1) - a.optInt("priority", 1);
+                if (cmp == 0) cmp = savedViewPlannedKey(a).compareTo(savedViewPlannedKey(b));
+            } else if ("created".equals(sort)) {
+                cmp = EtNative.str(a, "createdAt", "").compareTo(EtNative.str(b, "createdAt", ""));
+            } else {
+                cmp = savedViewPlannedKey(a).compareTo(savedViewPlannedKey(b));
+            }
+            if (cmp == 0) cmp = Long.compare(a.optLong("id", 0), b.optLong("id", 0));
+            return desc ? -cmp : cmp;
+        });
+        return out;
+    }
+
+    private String savedViewTitle(JSONObject view) {
+        String icon = EtNative.str(view, "icon", "");
+        String name = EtNative.str(view, "name", "视图");
+        return icon.isEmpty() ? name : icon + " " + name;
+    }
+
+    private void putSavedViewInBoot(JSONObject view) {
+        try {
+            long id = view.optLong("id", 0);
+            JSONArray arr = EtNative.arr(boot, "savedViews");
+            JSONArray next = new JSONArray();
+            boolean replaced = false;
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject v = arr.optJSONObject(i);
+                if (v != null && v.optLong("id", 0) == id) {
+                    next.put(view);
+                    replaced = true;
+                } else if (v != null) next.put(v);
+            }
+            if (!replaced) next.put(view);
+            boot.put("savedViews", next);
+            saveLocalCache();
+        } catch (Exception ignored) {}
+    }
+
+    private void removeSavedViewFromBoot(long id) {
+        try {
+            JSONArray arr = EtNative.arr(boot, "savedViews");
+            JSONArray next = new JSONArray();
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject v = arr.optJSONObject(i);
+                if (v != null && v.optLong("id", 0) != id) next.put(v);
+            }
+            boot.put("savedViews", next);
+            saveLocalCache();
+        } catch (Exception ignored) {}
+    }
+
+    private void showSavedViews() {
+        LinearLayout box = sheetColumn();
+        box.addView(sheetHeader("保存的视图"));
+        TextView desc = EtNative.text(this, "把常用筛选条件保存为视图，一键查看匹配任务；视图随账号同步，也包含在导出备份中。", 12, EtNative.MUTED, false);
+        desc.setLineSpacing(EtNative.dp(this, 2), 1f);
+        desc.setPadding(0, 0, 0, EtNative.dp(this, 8));
+        box.addView(desc);
+        final Dialog[] holder = new Dialog[1];
+        final LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        TextView addBtn = pillButton("＋ 新建视图", true);
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        alp.setMargins(0, 0, 0, EtNative.dp(this, 8));
+        addBtn.setLayoutParams(alp);
+        addBtn.setOnClickListener(v -> showSavedViewEditor(null, () -> loadSavedViewsList(body)));
+        box.addView(addBtn);
+        box.addView(body);
+        TextView close = pillButton("关闭", false);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        clp.setMargins(0, EtNative.dp(this, 10), 0, 0);
+        close.setLayoutParams(clp);
+        box.addView(close);
+        holder[0] = showSheet(box, 0.9f);
+        close.setOnClickListener(v -> {
+            if (holder[0] != null) holder[0].dismiss();
+        });
+        loadSavedViewsList(body);
+    }
+
+    private void loadSavedViewsList(LinearLayout body) {
+        body.removeAllViews();
+        TextView loading = EtNative.text(this, "加载中…", 13, EtNative.MUTED, false);
+        loading.setGravity(Gravity.CENTER);
+        loading.setPadding(0, EtNative.dp(this, 20), 0, EtNative.dp(this, 20));
+        body.addView(loading);
+        new Thread(() -> {
+            try {
+                JSONObject root = new JSONObject(EtApi.get(getApplicationContext(), "/saved-views"));
+                final JSONArray items = root.optJSONArray("items");
+                final JSONArray list = items == null ? new JSONArray() : items;
+                runOnUiThread(() -> {
+                    if (destroyed) return;
+                    try {
+                        boot.put("savedViews", list);
+                        saveLocalCache();
+                    } catch (Exception ignored) {}
+                    renderSavedViewsList(body, list);
+                });
+            } catch (Exception e) {
+                Log.w("EtNativeSync", "load saved views failed", e);
+                final String msg = EtNative.messageOf(e);
+                runOnUiThread(() -> {
+                    if (destroyed) return;
+                    body.removeAllViews();
+                    TextView err = EtNative.text(this, "加载失败：" + msg, 13, EtNative.DANGER, false);
+                    err.setGravity(Gravity.CENTER);
+                    err.setPadding(0, EtNative.dp(this, 18), 0, EtNative.dp(this, 10));
+                    body.addView(err);
+                    TextView retry = pillButton("重试", false);
+                    retry.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                    retry.setOnClickListener(v -> loadSavedViewsList(body));
+                    body.addView(retry);
+                });
+            }
+        }, "etoe-native-views").start();
+    }
+
+    private void renderSavedViewsList(LinearLayout body, JSONArray views) {
+        body.removeAllViews();
+        if (views.length() == 0) {
+            TextView empty = EtNative.text(this, "还没有保存的视图。点「＋ 新建视图」组合常用筛选条件。", 13, EtNative.MUTED, false);
+            empty.setGravity(Gravity.CENTER);
+            empty.setBackgroundResource(R.drawable.native_card);
+            empty.setPadding(EtNative.dp(this, 16), EtNative.dp(this, 22), EtNative.dp(this, 16), EtNative.dp(this, 22));
+            body.addView(empty);
+            return;
+        }
+        for (int i = 0; i < views.length(); i++) {
+            final JSONObject view = views.optJSONObject(i);
+            if (view == null) continue;
+            JSONObject filters = view.optJSONObject("filters");
+            if (filters == null) filters = new JSONObject();
+            List<JSONObject> matched = filterTasksForSavedView(filters, EtNative.arr(boot, "tasks"));
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setBackgroundResource(R.drawable.native_card);
+            card.setPadding(EtNative.dp(this, 13), EtNative.dp(this, 10), EtNative.dp(this, 13), EtNative.dp(this, 10));
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            clp.setMargins(0, 0, 0, EtNative.dp(this, 7));
+            card.setLayoutParams(clp);
+            LinearLayout top = new LinearLayout(this);
+            top.setOrientation(LinearLayout.HORIZONTAL);
+            top.setGravity(Gravity.CENTER_VERTICAL);
+            TextView name = EtNative.text(this, savedViewTitle(view), 14, EtNative.INK, true);
+            name.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            top.addView(name);
+            top.addView(EtNative.text(this, matched.size() + " 个任务", 11.5f, EtNative.MUTED, false));
+            card.addView(top);
+            TextView summary = EtNative.text(this, savedViewSummary(filters), 11.5f, EtNative.MUTED, false);
+            summary.setPadding(0, EtNative.dp(this, 4), 0, 0);
+            summary.setMaxLines(2);
+            summary.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            card.addView(summary);
+            LinearLayout actions = new LinearLayout(this);
+            actions.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            alp.setMargins(0, EtNative.dp(this, 8), 0, 0);
+            actions.setLayoutParams(alp);
+            TextView open = miniAction("查看任务");
+            open.setTextColor(EtNative.ACCENT);
+            open.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            open.setBackgroundResource(R.drawable.native_chip_on);
+            LinearLayout.LayoutParams olp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.2f);
+            open.setLayoutParams(olp);
+            open.setOnClickListener(v -> showSavedViewTasks(view));
+            actions.addView(open);
+            TextView edit = miniAction("编辑");
+            LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            elp.setMargins(EtNative.dp(this, 5), 0, 0, 0);
+            edit.setLayoutParams(elp);
+            edit.setOnClickListener(v -> showSavedViewEditor(view, () -> loadSavedViewsList(body)));
+            actions.addView(edit);
+            TextView del = miniAction("删除");
+            del.setTextColor(EtNative.DANGER);
+            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.8f);
+            dlp.setMargins(EtNative.dp(this, 5), 0, 0, 0);
+            del.setLayoutParams(dlp);
+            del.setOnClickListener(v -> confirmDeleteSavedView(view, () -> loadSavedViewsList(body)));
+            actions.addView(del);
+            card.addView(actions);
+            body.addView(card);
+        }
+    }
+
+    private void showSavedViewTasks(JSONObject view) {
+        JSONObject filters = view.optJSONObject("filters");
+        if (filters == null) filters = new JSONObject();
+        List<JSONObject> matched = filterTasksForSavedView(filters, EtNative.arr(boot, "tasks"));
+        LinearLayout box = sheetColumn();
+        box.addView(sheetHeader(savedViewTitle(view)));
+        TextView summary = EtNative.text(this, savedViewSummary(filters) + " · " + matched.size() + " 个任务", 11.5f, EtNative.MUTED, false);
+        summary.setPadding(0, 0, 0, EtNative.dp(this, 8));
+        box.addView(summary);
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        box.addView(body);
+        if (matched.isEmpty()) {
+            TextView empty = EtNative.text(this, "没有匹配当前筛选条件的任务。", 13, EtNative.MUTED, false);
+            empty.setGravity(Gravity.CENTER);
+            empty.setBackgroundResource(R.drawable.native_card);
+            empty.setPadding(EtNative.dp(this, 16), EtNative.dp(this, 22), EtNative.dp(this, 16), EtNative.dp(this, 22));
+            body.addView(empty);
+        } else {
+            for (JSONObject t : matched) addViewTaskCard(body, t);
+        }
+        TextView close = pillButton("关闭", false);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        clp.setMargins(0, EtNative.dp(this, 10), 0, 0);
+        close.setLayoutParams(clp);
+        box.addView(close);
+        final Dialog[] holder = new Dialog[1];
+        holder[0] = showSheet(box, 0.9f);
+        close.setOnClickListener(v -> {
+            if (holder[0] != null) holder[0].dismiss();
+        });
+    }
+
+    private void addViewTaskCard(LinearLayout body, final JSONObject task) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackgroundResource(R.drawable.native_card);
+        card.setPadding(EtNative.dp(this, 13), EtNative.dp(this, 10), EtNative.dp(this, 13), EtNative.dp(this, 10));
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        clp.setMargins(0, 0, 0, EtNative.dp(this, 7));
+        card.setLayoutParams(clp);
+        card.setClickable(true);
+        card.setOnClickListener(v -> showTaskDetail(task));
+        card.addView(EtNative.text(this, EtNative.str(task, "title", "未命名任务"), 14, EtNative.INK, true));
+        StringBuilder meta = new StringBuilder();
+        String pn = projectNameById(task.optLong("projectId", 0));
+        if (!pn.isEmpty()) meta.append(pn).append(" · ");
+        int pr = task.optInt("priority", 1);
+        meta.append(pr == 2 ? "高优先级" : pr == 0 ? "低优先级" : "普通");
+        String dueDate = EtNative.str(task, "dueDate", "");
+        if (!dueDate.isEmpty()) meta.append(" · 截止 ").append(EtNative.dateShort(dueDate, today));
+        if ("paused".equals(task.optString("status", "active"))) meta.append(" · 已暂停");
+        JSONArray tags = task.optJSONArray("tags");
+        if (tags != null) {
+            for (int k = 0; k < tags.length() && k < 3; k++) meta.append(" · #").append(tags.optString(k, ""));
+        }
+        TextView metaView = EtNative.text(this, meta.toString(), 11.5f, EtNative.MUTED, false);
+        metaView.setPadding(0, EtNative.dp(this, 4), 0, 0);
+        card.addView(metaView);
+        body.addView(card);
+    }
+
+    private void confirmDeleteSavedView(JSONObject view, Runnable onChanged) {
+        final long id = view.optLong("id", 0);
+        String name = savedViewTitle(view);
+        new AlertDialog.Builder(this)
+            .setTitle("删除视图")
+            .setMessage("删除视图「" + name + "」？不会删除任何任务。")
+            .setNegativeButton("取消", null)
+            .setPositiveButton("删除", (dlg, w) -> new Thread(() -> {
+                try {
+                    EtApi.delete(getApplicationContext(), "/saved-views/" + id);
+                    runOnUiThread(() -> {
+                        if (destroyed) return;
+                        removeSavedViewFromBoot(id);
+                        toast("已删除视图");
+                        if (onChanged != null) onChanged.run();
+                        refreshAfterRemote();
+                    });
+                } catch (Exception e) {
+                    Log.w("EtNativeSync", "delete saved view failed", e);
+                    final String msg = EtNative.messageOf(e);
+                    runOnUiThread(() -> {
+                        if (!destroyed) toast("删除失败：" + msg);
+                    });
+                }
+            }, "etoe-native-view-delete").start())
+            .show();
+    }
+
+    private void showSavedViewEditor(JSONObject view, Runnable onChanged) {
+        final boolean isNew = view == null;
+        final long viewId = isNew ? 0 : view.optLong("id", 0);
+        JSONObject f = isNew ? null : view.optJSONObject("filters");
+        if (f == null) f = new JSONObject();
+        final JSONObject filters = f;
+        LinearLayout box = sheetColumn();
+        box.addView(sheetHeader(isNew ? "新建视图" : "编辑视图"));
+
+        box.addView(fieldLabel("视图名称（最多 30 字）"));
+        final EditText nameInput = inputField("例如：高优先级工作", isNew ? "" : EtNative.str(view, "name", ""));
+        nameInput.setSingleLine(true);
+        box.addView(nameInput);
+
+        box.addView(fieldLabel("图标"));
+        final String[] icons = { "", "📌", "⭐", "🔥", "🎯", "📚", "💼", "🧘" };
+        final String[] selectedIcon = { EtNative.str(view, "icon", "") };
+        LinearLayout iconRow = new LinearLayout(this);
+        iconRow.setOrientation(LinearLayout.HORIZONTAL);
+        final Runnable[] renderIcons = new Runnable[1];
+        renderIcons[0] = () -> {
+            iconRow.removeAllViews();
+            for (int i = 0; i < icons.length; i++) {
+                final String ic = icons[i];
+                TextView chip = chipButton(ic.isEmpty() ? "无" : ic, ic.equals(selectedIcon[0]));
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                if (i > 0) lp.setMargins(EtNative.dp(this, 4), 0, 0, 0);
+                chip.setLayoutParams(lp);
+                chip.setOnClickListener(v -> {
+                    selectedIcon[0] = ic;
+                    renderIcons[0].run();
+                });
+                iconRow.addView(chip);
+            }
+        };
+        renderIcons[0].run();
+        box.addView(iconRow);
+
+        box.addView(fieldLabel("关键词（标题 / 备注 / 标签 / 项目）"));
+        final EditText qInput = inputField("不筛选留空", EtNative.str(filters, "q", ""));
+        qInput.setSingleLine(true);
+        box.addView(qInput);
+
+        // 项目
+        final List<Long> projectIds = new ArrayList<>();
+        final List<String> projectNames = new ArrayList<>();
+        projectIds.add(-1L);
+        projectNames.add("any");
+        List<String> projectLabels = new ArrayList<>();
+        projectLabels.add("不限项目");
+        projectLabels.add("收件箱（无项目）");
+        projectIds.add(0L);
+        projectNames.add("none");
+        int projectSel = 0;
+        Object pidObj = filters.opt("projectId");
+        if (pidObj instanceof Number) projectSel = -1;
+        else if ("none".equals(String.valueOf(pidObj))) projectSel = 1;
+        JSONArray projects = EtNative.arr(boot, "projects");
+        for (int i = 0; i < projects.length(); i++) {
+            JSONObject p = projects.optJSONObject(i);
+            if (p == null) continue;
+            long id = p.optLong("id", 0);
+            projectIds.add(id);
+            projectNames.add(String.valueOf(id));
+            projectLabels.add(p.optString("name", "项目"));
+            if (pidObj instanceof Number && ((Number) pidObj).longValue() == id) projectSel = projectIds.size() - 1;
+        }
+        if (projectSel < 0) projectSel = 0;
+        box.addView(fieldLabel("项目"));
+        final Spinner projectSpinner = spinner(projectLabels);
+        projectSpinner.setSelection(projectSel);
+        box.addView(projectSpinner);
+
+        box.addView(fieldLabel("标签（可选，最多 12 字）"));
+        final EditText tagInput = inputField("例如：工作", EtNative.str(filters, "tag", ""));
+        tagInput.setSingleLine(true);
+        box.addView(tagInput);
+
+        box.addView(fieldLabel("优先级"));
+        final Spinner prioritySpinner = spinner(java.util.Arrays.asList("不限优先级", "普通及以上", "仅高优先级"));
+        int minPrio = filters.isNull("minPriority") ? -1 : filters.optInt("minPriority", -1);
+        prioritySpinner.setSelection(minPrio == 2 ? 2 : minPrio == 1 ? 1 : 0);
+        box.addView(prioritySpinner);
+
+        box.addView(fieldLabel("任务状态"));
+        List<String> statusLabels = java.util.Arrays.asList("进行中", "已暂停", "全部（不含归档）");
+        final Spinner statusSpinner = spinner(statusLabels);
+        String curStatus = EtNative.str(filters, "status", "active");
+        statusSpinner.setSelection("paused".equals(curStatus) ? 1 : "all".equals(curStatus) ? 2 : 0);
+        box.addView(statusSpinner);
+
+        box.addView(fieldLabel("截止日期"));
+        final Spinner dueSpinner = spinner(java.util.Arrays.asList("不限截止日期", "有截止日期", "未设截止日期", "已过截止日期", "今天截止", "7 天内截止"));
+        final String[] dueValues = { "any", "has", "none", "overdue", "today", "week" };
+        String curDue = EtNative.str(filters, "due", "any");
+        int dueIdx = 0;
+        for (int i = 0; i < dueValues.length; i++) if (dueValues[i].equals(curDue)) dueIdx = i;
+        dueSpinner.setSelection(dueIdx);
+        box.addView(dueSpinner);
+
+        box.addView(fieldLabel("排序"));
+        final Spinner sortSpinner = spinner(java.util.Arrays.asList("按计划日期", "按截止日期", "按优先级", "按创建时间"));
+        final String[] sortValues = { "planned", "due", "priority", "created" };
+        String curSort = EtNative.str(filters, "sort", "planned");
+        int sortIdx = 0;
+        for (int i = 0; i < sortValues.length; i++) if (sortValues[i].equals(curSort)) sortIdx = i;
+        sortSpinner.setSelection(sortIdx);
+        box.addView(sortSpinner);
+
+        box.addView(fieldLabel("排序方向"));
+        final Spinner dirSpinner = spinner(java.util.Arrays.asList("正序 ↑", "倒序 ↓"));
+        dirSpinner.setSelection(filters.optBoolean("desc", false) ? 1 : 0);
+        box.addView(dirSpinner);
+
+        TextView error = EtNative.text(this, "", 12.5f, EtNative.DANGER, false);
+        error.setPadding(0, EtNative.dp(this, 6), 0, 0);
+        error.setVisibility(View.GONE);
+        box.addView(error);
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        alp.setMargins(0, EtNative.dp(this, 12), 0, 0);
+        actions.setLayoutParams(alp);
+        TextView cancel = pillButton("取消", false);
+        actions.addView(cancel);
+        final TextView save = pillButton(isNew ? "创建视图" : "保存修改", true);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        slp.setMargins(EtNative.dp(this, 8), 0, 0, 0);
+        save.setLayoutParams(slp);
+        actions.addView(save);
+        box.addView(actions);
+
+        final Dialog[] holder = new Dialog[1];
+        holder[0] = showSheet(box, 0.94f);
+        cancel.setOnClickListener(v -> {
+            if (holder[0] != null) holder[0].dismiss();
+        });
+        final boolean[] busy = { false };
+        save.setOnClickListener(v -> {
+            if (busy[0]) return;
+            String name = nameInput.getText().toString().trim();
+            if (name.isEmpty()) {
+                error.setText("给视图起个名字");
+                error.setVisibility(View.VISIBLE);
+                return;
+            }
+            if (name.length() > 30) {
+                error.setText("视图名称最多 30 个字");
+                error.setVisibility(View.VISIBLE);
+                return;
+            }
+            busy[0] = true;
+            save.setText("保存中…");
+            error.setVisibility(View.GONE);
+            hideKeyboard();
+            new Thread(() -> {
+                try {
+                    JSONObject payload = new JSONObject();
+                    payload.put("name", name);
+                    payload.put("icon", selectedIcon[0].isEmpty() ? JSONObject.NULL : selectedIcon[0]);
+                    JSONObject filtersOut = new JSONObject();
+                    filtersOut.put("q", qInput.getText().toString().trim());
+                    String projKey = projectNames.get(Math.max(0, Math.min(projectNames.size() - 1, projectSpinner.getSelectedItemPosition())));
+                    if ("any".equals(projKey)) filtersOut.put("projectId", JSONObject.NULL);
+                    else if ("none".equals(projKey)) filtersOut.put("projectId", "none");
+                    else filtersOut.put("projectId", Long.parseLong(projKey));
+                    String tag = tagInput.getText().toString().trim().replaceFirst("^#", "");
+                    filtersOut.put("tag", tag);
+                    int prioIdx = prioritySpinner.getSelectedItemPosition();
+                    if (prioIdx == 1) filtersOut.put("minPriority", 1);
+                    else if (prioIdx == 2) filtersOut.put("minPriority", 2);
+                    else filtersOut.put("minPriority", JSONObject.NULL);
+                    filtersOut.put("status", statusSpinner.getSelectedItemPosition() == 1 ? "paused" : statusSpinner.getSelectedItemPosition() == 2 ? "all" : "active");
+                    filtersOut.put("due", dueValues[Math.max(0, Math.min(dueValues.length - 1, dueSpinner.getSelectedItemPosition()))]);
+                    filtersOut.put("sort", sortValues[Math.max(0, Math.min(sortValues.length - 1, sortSpinner.getSelectedItemPosition()))]);
+                    filtersOut.put("desc", dirSpinner.getSelectedItemPosition() == 1);
+                    payload.put("filters", filtersOut);
+                    final JSONObject saved;
+                    if (isNew) {
+                        saved = new JSONObject(EtApi.postForString(getApplicationContext(), "/saved-views", payload.toString()));
+                    } else {
+                        saved = new JSONObject(EtApi.patchForString(getApplicationContext(), "/saved-views/" + viewId, payload.toString(), null));
+                    }
+                    runOnUiThread(() -> {
+                        if (destroyed) return;
+                        putSavedViewInBoot(saved);
+                        if (holder[0] != null) holder[0].dismiss();
+                        toast(isNew ? "视图已创建" : "视图已保存");
+                        if (onChanged != null) onChanged.run();
+                        refreshAfterRemote();
+                    });
+                } catch (Exception e) {
+                    Log.w("EtNativeSync", "save saved view failed", e);
+                    final String msg = EtNative.messageOf(e);
+                    runOnUiThread(() -> {
+                        if (destroyed) return;
+                        busy[0] = false;
+                        save.setText(isNew ? "创建视图" : "保存修改");
+                        error.setText(msg);
+                        error.setVisibility(View.VISIBLE);
+                    });
+                }
+            }, "etoe-native-view-save").start();
+        });
+    }
+
+    // ---------------- 任务高级编辑工具 ----------------
+
+    private void renderChecklistRows(LinearLayout box, JSONArray checklist) {
+        box.removeAllViews();
+        for (int i = 0; i < checklist.length(); i++) {
+            final int idx = i;
+            JSONObject c = checklist.optJSONObject(i);
+            if (c == null) continue;
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(0, EtNative.dp(this, 4), 0, EtNative.dp(this, 4));
+            android.widget.CheckBox cb = new android.widget.CheckBox(this);
+            cb.setChecked(c.optBoolean("done", false));
+            cb.setOnCheckedChangeListener((buttonView, isChecked) -> {
+                try {
+                    c.put("done", isChecked);
+                } catch (Exception ignored) {}
+            });
+            row.addView(cb);
+            TextView title = EtNative.text(this, c.optString("text", ""), 13.5f, cb.isChecked() ? EtNative.MUTED : EtNative.INK, false);
+            title.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            row.addView(title);
+            TextView del = EtNative.text(this, "×", 18, EtNative.MUTED, false);
+            del.setPadding(EtNative.dp(this, 10), EtNative.dp(this, 2), EtNative.dp(this, 4), EtNative.dp(this, 2));
+            del.setClickable(true);
+            del.setOnClickListener(v -> {
+                JSONArray next = new JSONArray();
+                for (int j = 0; j < checklist.length(); j++) {
+                    if (j == idx) continue;
+                    JSONObject o = checklist.optJSONObject(j);
+                    if (o != null) next.put(o);
+                }
+                checklist.remove(0);
+                for (int j = 0; j < next.length(); j++) checklist.put(next.opt(j));
+                renderChecklistRows(box, checklist);
+            });
+            row.addView(del);
+            box.addView(row);
+        }
+    }
+
+    private String offsetLabel(int minutes) {
+        if (minutes <= 0) return "到点";
+        if (minutes == 60) return "提前 1 小时";
+        if (minutes == 120) return "提前 2 小时";
+        return "提前 " + minutes + " 分钟";
+    }
+
+    private String repeatRuleLabel(JSONObject rrule) {
+        if (rrule == null) return "不循环";
+        try {
+            JSONObject tmp = new JSONObject();
+            tmp.put("kind", "recurring");
+            tmp.put("rrule", rrule);
+            String label = EtNative.repeatLabel(tmp);
+            return label == null || label.isEmpty() || "循环".equals(label) ? "自定义循环" : label;
+        } catch (Exception e) {
+            return "自定义循环";
+        }
+    }
+
+    private boolean isValidDateKey(String value) {
+        if (value == null || !value.matches("\\d{4}-\\d{2}-\\d{2}")) return false;
+        try {
+            SimpleDateFormat f = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
+            f.setLenient(false);
+            f.parse(value);
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private void showRepeatRuleDialog(JSONObject existing, String startDate, java.util.function.Consumer<JSONObject> onDone) {
+        final String[] type = { existing != null && ("daily".equals(existing.optString("type")) || "weekly".equals(existing.optString("type")) || "monthly".equals(existing.optString("type"))) ? existing.optString("type") : "daily" };
+        LinearLayout box = sheetColumn();
+        box.addView(sheetHeader("自定义循环"));
+        box.addView(fieldLabel("循环类型"));
+        final LinearLayout typeRow = new LinearLayout(this);
+        typeRow.setOrientation(LinearLayout.HORIZONTAL);
+        final String[] typeValues = { "daily", "weekly", "monthly" };
+        final String[] typeLabels = { "每天", "每周", "每月" };
+        box.addView(typeRow);
+
+        final EditText intervalInput = inputField("例如 1", String.valueOf(Math.max(1, Math.min(30, existing != null && "daily".equals(existing.optString("type")) ? existing.optInt("interval", 1) : 1))));
+        intervalInput.setSingleLine(true);
+        intervalInput.setInputType(InputType.TYPE_CLASS_NUMBER);
+        final LinearLayout dailyRow = new LinearLayout(this);
+        dailyRow.setOrientation(LinearLayout.VERTICAL);
+        dailyRow.addView(fieldLabel("间隔天数（1–30）"));
+        dailyRow.addView(intervalInput);
+        box.addView(dailyRow);
+
+        final LinearLayout weeklyRow = new LinearLayout(this);
+        weeklyRow.setOrientation(LinearLayout.VERTICAL);
+        weeklyRow.addView(fieldLabel("每周重复（至少选一天）"));
+        final LinearLayout dayRow = new LinearLayout(this);
+        dayRow.setOrientation(LinearLayout.HORIZONTAL);
+        weeklyRow.addView(dayRow);
+        box.addView(weeklyRow);
+        final List<Integer> selectedDays = new ArrayList<>();
+        if (existing != null && "weekly".equals(existing.optString("type"))) {
+            JSONArray oldDays = existing.optJSONArray("days");
+            if (oldDays != null) {
+                for (int i = 0; i < oldDays.length(); i++) {
+                    int d = oldDays.optInt(i, 0);
+                    if (d >= 1 && d <= 7 && !selectedDays.contains(d)) selectedDays.add(d);
+                }
+            }
+        }
+        if (selectedDays.isEmpty()) selectedDays.add(1);
+        Collections.sort(selectedDays);
+        final String[] dayLabels = { "一", "二", "三", "四", "五", "六", "日" };
+        final Runnable[] renderDays = new Runnable[1];
+        renderDays[0] = () -> {
+            dayRow.removeAllViews();
+            for (int d = 1; d <= 7; d++) {
+                final int dayVal = d;
+                TextView chip = chipButton(dayLabels[d - 1], selectedDays.contains(dayVal));
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                if (d > 1) lp.setMargins(EtNative.dp(this, 4), 0, 0, 0);
+                chip.setLayoutParams(lp);
+                chip.setOnClickListener(v -> {
+                    if (selectedDays.contains(dayVal)) {
+                        if (selectedDays.size() > 1) selectedDays.remove(Integer.valueOf(dayVal));
+                    } else {
+                        selectedDays.add(dayVal);
+                        Collections.sort(selectedDays);
+                    }
+                    renderDays[0].run();
+                });
+                dayRow.addView(chip);
+            }
+        };
+        renderDays[0].run();
+
+        int defaultMonthDay = EtNative.parseInt(startDate != null && startDate.length() >= 10 ? startDate.substring(8, 10) : "1", 1);
+        final EditText monthDayInput = inputField("例如 15", String.valueOf(existing != null && "monthly".equals(existing.optString("type")) ? Math.max(1, Math.min(31, existing.optInt("day", defaultMonthDay))) : defaultMonthDay));
+        monthDayInput.setSingleLine(true);
+        monthDayInput.setInputType(InputType.TYPE_CLASS_NUMBER);
+        final LinearLayout monthlyRow = new LinearLayout(this);
+        monthlyRow.setOrientation(LinearLayout.VERTICAL);
+        monthlyRow.addView(fieldLabel("每月几号（1–31）"));
+        monthlyRow.addView(monthDayInput);
+        box.addView(monthlyRow);
+
+        box.addView(fieldLabel("循环结束日期（YYYY-MM-DD，可留空）"));
+        final EditText untilInput = inputField("留空表示一直循环", existing == null ? "" : EtNative.str(existing, "until", ""));
+        untilInput.setSingleLine(true);
+        box.addView(untilInput);
+        LinearLayout untilActions = new LinearLayout(this);
+        untilActions.setOrientation(LinearLayout.HORIZONTAL);
+        TextView clearUntil = cardAction("不设结束");
+        clearUntil.setOnClickListener(v -> untilInput.setText(""));
+        untilActions.addView(clearUntil);
+        box.addView(untilActions);
+
+        TextView error = EtNative.text(this, "", 12.5f, EtNative.DANGER, false);
+        error.setPadding(0, EtNative.dp(this, 6), 0, 0);
+        error.setVisibility(View.GONE);
+        box.addView(error);
+
+        final Runnable[] applyType = new Runnable[1];
+        applyType[0] = () -> {
+            typeRow.removeAllViews();
+            for (int i = 0; i < typeValues.length; i++) {
+                final String val = typeValues[i];
+                TextView chip = chipButton(typeLabels[i], val.equals(type[0]));
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                if (i > 0) lp.setMargins(EtNative.dp(this, 6), 0, 0, 0);
+                chip.setLayoutParams(lp);
+                chip.setOnClickListener(v -> {
+                    type[0] = val;
+                    applyType[0].run();
+                });
+                typeRow.addView(chip);
+            }
+            dailyRow.setVisibility("daily".equals(type[0]) ? View.VISIBLE : View.GONE);
+            weeklyRow.setVisibility("weekly".equals(type[0]) ? View.VISIBLE : View.GONE);
+            monthlyRow.setVisibility("monthly".equals(type[0]) ? View.VISIBLE : View.GONE);
+        };
+        applyType[0].run();
+
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        alp.setMargins(0, EtNative.dp(this, 12), 0, 0);
+        actions.setLayoutParams(alp);
+        TextView cancel = pillButton("取消", false);
+        actions.addView(cancel);
+        TextView save = pillButton("使用此循环", true);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        slp.setMargins(EtNative.dp(this, 8), 0, 0, 0);
+        save.setLayoutParams(slp);
+        actions.addView(save);
+        box.addView(actions);
+
+        final Dialog[] holder = new Dialog[1];
+        holder[0] = showSheet(box, 0.82f);
+        cancel.setOnClickListener(v -> {
+            if (holder[0] != null) holder[0].dismiss();
+        });
+        save.setOnClickListener(v -> {
+            try {
+                JSONObject rr = new JSONObject();
+                if ("daily".equals(type[0])) {
+                    int n = Integer.parseInt(intervalInput.getText().toString().trim());
+                    if (n < 1 || n > 30) {
+                        error.setText("间隔天数要在 1–30 之间");
+                        error.setVisibility(View.VISIBLE);
+                        return;
+                    }
+                    rr.put("type", "daily");
+                    rr.put("interval", n);
+                } else if ("weekly".equals(type[0])) {
+                    if (selectedDays.isEmpty()) {
+                        error.setText("每周循环至少选一天");
+                        error.setVisibility(View.VISIBLE);
+                        return;
+                    }
+                    JSONArray days = new JSONArray();
+                    for (int d : selectedDays) days.put(d);
+                    rr.put("type", "weekly");
+                    rr.put("days", days);
+                } else {
+                    int d = Integer.parseInt(monthDayInput.getText().toString().trim());
+                    if (d < 1 || d > 31) {
+                        error.setText("每月日期要在 1–31 之间");
+                        error.setVisibility(View.VISIBLE);
+                        return;
+                    }
+                    rr.put("type", "monthly");
+                    rr.put("day", d);
+                }
+                String until = untilInput.getText().toString().trim();
+                if (!until.isEmpty()) {
+                    if (!isValidDateKey(until)) {
+                        error.setText("结束日期格式应为 YYYY-MM-DD");
+                        error.setVisibility(View.VISIBLE);
+                        return;
+                    }
+                    if (startDate != null && startDate.length() == 10 && until.compareTo(startDate) < 0) {
+                        error.setText("结束日期不能早于计划日期");
+                        error.setVisibility(View.VISIBLE);
+                        return;
+                    }
+                    rr.put("until", until);
+                }
+                hideKeyboard();
+                if (holder[0] != null) holder[0].dismiss();
+                if (onDone != null) onDone.accept(rr);
+            } catch (Exception e) {
+                error.setText("请检查循环参数");
+                error.setVisibility(View.VISIBLE);
             }
         });
     }
