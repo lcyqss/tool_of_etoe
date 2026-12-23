@@ -16,7 +16,7 @@ internal static class MainSmoke
         var log = new System.Text.StringBuilder();
         try
         {
-            var server = Environment.GetEnvironmentVariable("ETOE_SMOKE_SERVER") ?? "https://etoe.pidexe.eu.org";
+            var server = Environment.GetEnvironmentVariable("ETOE_SMOKE_SERVER") ?? "https://etoe.example.com";
             var token = Environment.GetEnvironmentVariable("ETOE_SMOKE_TOKEN") ?? "";
             if (string.IsNullOrEmpty(token))
             {

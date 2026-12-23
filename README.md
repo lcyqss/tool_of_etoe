@@ -2,11 +2,10 @@
 
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
-eToe 是一个自托管的个人任务、日历与提醒工具：数据只保存在自己的服务器，提供 **Web 管理端**、**Android 原生 App** 与 **Windows 桌面客户端**，覆盖任务规划、日程、提醒、专注、复盘、自动化集成、协作共享与 BYOK AI。
+eToe 是一个自托管的个人执行与时间管理系统：把任务、日历、提醒、专注、复盘、自动化集成、协作共享与 BYOK AI 放在一套自己的服务器上，提供 **Web 管理端**、**Android 原生 App** 与 **Windows 桌面客户端**。
 
-**线上实例：<https://etoe.pidexe.eu.org>**
-
-> 部署、服务器维护、排障与交接说明见 **[接手.md](接手.md)**；本地凭据放在 `凭据.md`（已 gitignore，不会进入仓库）。
+> 在线地址与发布地址请替换为你自己的部署域名（文档与代码默认使用示例地址 `https://etoe.example.com`）。
+> 部署、服务器维护、排障与交接说明见 **[接手.md](接手.md)**；请使用自己的域名、服务器与凭据，敏感信息不要提交到仓库。
 
 ## 功能概览
 
@@ -99,12 +98,14 @@ cd apps/web/android
 
 ## 发布物
 
+以下为示例下载地址（部署后由服务器 `/download/*` 提供）：
+
 | 端 | 下载 |
 |---|---|
-| Android APK（release 签名，v2.1.0） | <https://etoe.pidexe.eu.org/download/etoe-release.apk> |
-| Android 更新元数据 | <https://etoe.pidexe.eu.org/download/android-update.json> |
-| Windows 客户端（v2.3.0，标准版需要 .NET 8 Desktop Runtime） | <https://etoe.pidexe.eu.org/download/eToe.exe> |
-| Windows 便携版（免运行时） | <https://etoe.pidexe.eu.org/download/eToe-standalone.exe> |
+| Android APK（release 签名，v2.1.0） | <https://etoe.example.com/download/etoe-release.apk> |
+| Android 更新元数据 | <https://etoe.example.com/download/android-update.json> |
+| Windows 客户端（v2.3.0，标准版需要 .NET 8 Desktop Runtime） | <https://etoe.example.com/download/eToe.exe> |
+| Windows 便携版（免运行时） | <https://etoe.example.com/download/eToe-standalone.exe> |
 
 ## 目录结构
 
@@ -117,7 +118,6 @@ docs/
   spec/                锁版设计规格与决策记录（DR-01…DR-16）
   设计文档.md          架构取舍
   运维.md              备份 / 校验 / 恢复 / 日志
-  screens/             界面截图
 deploy/                部署说明、Caddyfile、host-caddy-site.caddy、.env.example
 tools/                 verify-backup.mjs、ws-check.mjs、conflict-check.mjs、make-logo.py
 tests/                 API 回归测试
@@ -125,7 +125,6 @@ docker-compose.yml           干净机器（自带 Caddy，占 80/443）
 docker-compose.hostproxy.yml 宿主机已有 Caddy 时使用（线上采用）
 接手.md                交接与部署手册（必读）
 LICENSE                GNU General Public License v3.0
-凭据.md                本机凭据（gitignore，不随仓库发布）
 ```
 
 ## 测试与 CI
@@ -158,7 +157,6 @@ dotnet run --project apps/windows/eToe.csproj -c Release --no-build -- --self-te
 | [deploy/README.md](deploy/README.md) | 首次部署与拓扑 |
 | [apps/web/android/SIGNING.md](apps/web/android/SIGNING.md) | Android 签名密钥与证书指纹 |
 | [apps/windows/README.md](apps/windows/README.md) | Windows 客户端构建、功能与预览 |
-| [docs/screens/](docs/screens/) | 界面截图 |
 
 ## 已知限制
 

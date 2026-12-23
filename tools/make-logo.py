@@ -1,12 +1,12 @@
-﻿"""生成三端统一的 eToe 图标：绿色圆角方块 + 白色对勾。"""
+"""生成三端统一的 eToe 图标：绿色圆角方块 + 白色对勾。"""
 from pathlib import Path
 
 from PIL import Image, ImageDraw
 
 GREEN = (31, 111, 92, 255)   # #1F6F5C，和网页主色一致
 WHITE = (255, 255, 255, 255)
-RES = Path(r"D:\code\tool_of_eToe\apps\web\android\app\src\main\res")
-OUT = Path(r"D:\code\tool_of_eToe\apps\windows")
+RES = Path(__file__).resolve().parent.parent / "apps" / "web" / "android" / "app" / "src" / "main" / "res"
+OUT = Path(__file__).resolve().parent.parent / "apps" / "windows"
 
 # 对勾的三个点（单位坐标，0~1）；整体略微上移，视觉更居中
 CHECK = [(0.27, 0.50), (0.44, 0.67), (0.75, 0.31)]

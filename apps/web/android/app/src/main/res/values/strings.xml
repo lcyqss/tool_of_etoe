@@ -2,6 +2,6 @@
 <resources>
     <string name="app_name">eToe</string>
     <string name="title_activity_main">eToe</string>
-    <string name="package_name">eu.pidexe.etoe</string>
-    <string name="custom_url_scheme">eu.pidexe.etoe</string>
+    <string name="package_name">app.etoe.mobile</string>
+    <string name="custom_url_scheme">app.etoe.mobile</string>
 </resources>

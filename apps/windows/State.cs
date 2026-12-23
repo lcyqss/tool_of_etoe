@@ -278,7 +278,7 @@ public sealed class QuietHours
 /// <summary>本地状态：登录信息 + 提醒计划 + 已经弹过的提醒</summary>
 public sealed class AppState
 {
-    public string Server { get; set; } = "https://etoe.pidexe.eu.org";
+    public string Server { get; set; } = "https://etoe.example.com";
     public string? Token { get; set; }
     public long PlanVersion { get; set; }
     public List<PlanItem> Items { get; set; } = new();

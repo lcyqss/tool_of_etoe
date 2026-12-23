@@ -39,7 +39,7 @@ cd apps/web/android
 从调试签名换到正式签名，**同一台设备上必须卸载旧包再装新包**：
 
 ```bash
-adb uninstall eu.pidexe.etoe   # 或者长按图标卸载
+adb uninstall app.etoe.mobile   # 或者长按图标卸载
 ```
 
 数据都在服务端，卸载不丢；但小部件和本地设置需要重新添加。
@@ -50,8 +50,4 @@ adb uninstall eu.pidexe.etoe   # 或者长按图标卸载
 apksigner verify --print-certs app-release.apk
 ```
 
-当前证书指纹（SHA-256）：
-
-```
-f98ed182f95332b4d9c910f50d27968ea8d1748e2d4b0fa31eae56e0033bdc8b
-```
+当前证书指纹可用上方 `apksigner` 命令查看（请以你自己的签名证书输出为准）。

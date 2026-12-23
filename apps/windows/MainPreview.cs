@@ -16,7 +16,7 @@ internal static class EditorPreview
         {
             var dir = Path.GetDirectoryName(Path.GetFullPath(path));
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-            var state = new AppState { Server = "https://etoe.pidexe.eu.org", Token = "preview" };
+            var state = new AppState { Server = "https://etoe.example.com", Token = "preview" };
             var projects = new List<ProjectBrief> { new() { Id = 1, Name = "工作" }, new() { Id = 2, Name = "学习" } };
             using var taskForm = new TaskEditorForm(new Api(), state, null, projects);
             taskForm.StartPosition = FormStartPosition.Manual;
@@ -45,7 +45,7 @@ internal static class EditorPreview
             goalForm.DrawToBitmap(bmp3, new Rectangle(0, 0, goalForm.Width, goalForm.Height));
             bmp3.Save(Path.ChangeExtension(path, null) + "-goal.png", System.Drawing.Imaging.ImageFormat.Png);
             goalForm.Close();
-            using var loginForm = new LoginForm("https://etoe.pidexe.eu.org");
+            using var loginForm = new LoginForm("https://etoe.example.com");
             loginForm.StartPosition = FormStartPosition.Manual;
             loginForm.Location = new Point(40, 40);
             loginForm.TopMost = true;
@@ -93,7 +93,7 @@ internal static class MainPreview
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
             var state = new AppState
             {
-                Server = "https://etoe.pidexe.eu.org",
+                Server = "https://etoe.example.com",
                 Token = "preview",
                 Username = "etoe",
                 Role = "admin",

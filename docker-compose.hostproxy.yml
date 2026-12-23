@@ -4,7 +4,7 @@
 #   docker compose -f docker-compose.hostproxy.yml up -d --build
 #
 # 宿主机 Caddyfile 里加：
-#   etoe.pidexe.eu.org {
+#   etoe.example.com {
 #       reverse_proxy 127.0.0.1:8088
 #   }
 

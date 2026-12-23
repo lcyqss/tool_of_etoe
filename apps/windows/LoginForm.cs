@@ -7,7 +7,7 @@ namespace EtEToe;
 
 public sealed class LoginForm : Form
 {
-    private readonly UiTextBox _server = new("https://etoe.pidexe.eu.org");
+    private readonly UiTextBox _server = new("https://etoe.example.com");
     private readonly UiTextBox _user = new("用户名");
     private readonly UiTextBox _pass = new("密码", password: true);
     private readonly UiTextBox _totp = new("两步验证码或恢复码（未开启可留空）");
@@ -38,7 +38,7 @@ public sealed class LoginForm : Form
         Controls.Add(sub);
         Controls.Add(cancel);
 
-        _server.Value = string.IsNullOrEmpty(server) ? "https://etoe.pidexe.eu.org" : server;
+        _server.Value = string.IsNullOrEmpty(server) ? "https://etoe.example.com" : server;
         _totp.Inner.MaxLength = 24;
         var y = 96;
         y = AddField("服务器", _server, y);

@@ -8,7 +8,7 @@ export function AuthScreen() {
   const { initialized, login, setup, reload } = useStore();
   const native = isNative();
 
-  const [server, setServer] = useState(getBase() || "https://etoe.pidexe.eu.org");
+  const [server, setServer] = useState(getBase() || "https://etoe.example.com");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");

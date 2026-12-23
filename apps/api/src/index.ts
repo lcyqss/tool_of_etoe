@@ -55,7 +55,7 @@ await app.register(cors, {
     "https://localhost",
     "http://localhost",
     "capacitor://localhost",
-    "https://etoe.pidexe.eu.org",
+    "https://etoe.example.com",
     "http://127.0.0.1:5177",
   ],
   methods: ["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS", "PROPFIND", "REPORT", "PROPPATCH", "MKCOL"],

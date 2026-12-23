@@ -2,6 +2,7 @@
   "name": "api",
   "private": true,
   "version": "0.1.0",
+  "description": "eToe API 服务（Fastify 5 + node:sqlite）",
   "license": "GPL-3.0-only",
   "type": "module",
   "scripts": {

@@ -28,7 +28,7 @@ import { addDays, isoWeekday, localDate, localTime, nowIso, zonedToUtc } from ".
 const CALDAV_ROOT = "/api/v1/caldav";
 const DAV_HEADER = "1, 2, 3, calendar-access, sync-collection";
 const ALLOW_HEADER = "OPTIONS, GET, HEAD, PROPFIND, REPORT, PUT, DELETE, PROPPATCH, MKCOL, MKCALENDAR";
-const SYNC_PREFIX = "http://etoe.pidexe.eu.org/ns/sync/";
+const SYNC_PREFIX = "http://etoe.example.com/ns/sync/";
 const MAX_SYNC_REVS = 1000;
 
 type Collection = "tasks" | "events";

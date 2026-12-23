@@ -2,6 +2,7 @@
   "name": "web",
   "private": true,
   "version": "0.1.0",
+  "description": "eToe Web 管理端（React 19 + Vite 7）",
   "license": "GPL-3.0-only",
   "type": "module",
   "scripts": {

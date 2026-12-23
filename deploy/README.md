@@ -107,7 +107,7 @@ docker compose up -d --build
 
 ## 已经有 Caddy 的机器（当前这台就是这样）
 
-这台 VPS 上原本就有一个宿主 Caddy 在管 `debug.pidexe.eu.org`（→ `127.0.0.1:8080`），80/443 被它占着。所以 eToe 不能用 `docker-compose.yml`，改用 `docker-compose.hostproxy.yml`：
+这台 VPS 上原本就有一个宿主 Caddy 在管 `other.example.com`（→ `127.0.0.1:8080`），80/443 被它占着。所以 eToe 不能用 `docker-compose.yml`，改用 `docker-compose.hostproxy.yml`：
 
 - 容器只监听 `127.0.0.1:8088`（web，纯 HTTP），API 只在容器网络里
 - 证书和 TLS 全部交给宿主机 Caddy
@@ -127,7 +127,7 @@ systemctl reload caddy
 
 | 项 | 值 |
 |---|---|
-| 地址 | `https://etoe.pidexe.eu.org` |
+| 地址 | `https://etoe.example.com` |
 | 代码 | `/opt/etoe`（部署方式：本地打包 tar 上传，不是 git clone） |
 | 数据 | `/opt/etoe/data/app.db`；备份在 `data/backup`，每 6 小时一次，保留 28 份（见 docs/运维.md） |
 | 拓扑 | 宿主机 Caddy:80/443 → `127.0.0.1:8088` → web 容器 → api:3000 |

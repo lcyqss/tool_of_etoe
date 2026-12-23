@@ -2447,7 +2447,7 @@ test("CalDAV 双向同步第一阶段：发现、任务 VTODO、时间块 VEVENT
   // 网页 PATCH 任务后，CalDAV 增量同步能看到变更且 token 前进
   assert.equal((await admin.patch(`/tasks/${t1.id}`, { title: "CalDAV 联调任务-网页改" })).status, 200);
   const syncAfterWebPatch = await dav("REPORT", tasksPath, {
-    body: syncBody(`http://etoe.pidexe.eu.org/ns/sync/tasks/${rev1}`),
+    body: syncBody(`http://etoe.example.com/ns/sync/tasks/${rev1}`),
   });
   assert.equal(syncAfterWebPatch.status, 207, syncAfterWebPatch.text);
   assert.ok(syncAfterWebPatch.text.includes("SUMMARY:CalDAV 联调任务-网页改"));
@@ -2501,7 +2501,7 @@ test("CalDAV 双向同步第一阶段：发现、任务 VTODO、时间块 VEVENT
   });
   assert.equal(putTask2.status, 201, putTask2.text);
   const syncMid = await dav("REPORT", tasksPath, {
-    body: syncBody(`http://etoe.pidexe.eu.org/ns/sync/tasks/${rev2}`),
+    body: syncBody(`http://etoe.example.com/ns/sync/tasks/${rev2}`),
   });
   assert.equal(syncMid.status, 207, syncMid.text);
   assert.ok(syncMid.text.includes("dav-task-2.ics"));
@@ -2521,7 +2521,7 @@ test("CalDAV 双向同步第一阶段：发现、任务 VTODO、时间块 VEVENT
   const archived = await admin.get("/tasks?status=archived");
   assert.ok(archived.data.some((t: any) => t.title === "CalDAV 完成测试任务"));
   const syncDeleted = await dav("REPORT", tasksPath, {
-    body: syncBody(`http://etoe.pidexe.eu.org/ns/sync/tasks/${rev3}`),
+    body: syncBody(`http://etoe.example.com/ns/sync/tasks/${rev3}`),
   });
   assert.equal(syncDeleted.status, 207, syncDeleted.text);
   assert.ok(syncDeleted.text.includes("/caldav/calendars/admin/tasks/dav-task-2.ics"));
@@ -2541,13 +2541,13 @@ test("CalDAV 双向同步第一阶段：发现、任务 VTODO、时间块 VEVENT
   );
   assert.equal((await dav("GET", `${tasksPath}dav-task-1.ics`)).status, 404);
   const syncDeleted2 = await dav("REPORT", tasksPath, {
-    body: syncBody(`http://etoe.pidexe.eu.org/ns/sync/tasks/${rev4}`),
+    body: syncBody(`http://etoe.example.com/ns/sync/tasks/${rev4}`),
   });
   assert.equal(syncDeleted2.status, 207, syncDeleted2.text);
   assert.ok(syncDeleted2.text.includes("/caldav/calendars/admin/tasks/dav-task-1.ics"));
   assert.ok(syncDeleted2.text.includes("HTTP/1.1 404 Not Found"));
   const badToken = await dav("REPORT", tasksPath, {
-    body: syncBody("http://etoe.pidexe.eu.org/ns/sync/tasks/not-a-number"),
+    body: syncBody("http://etoe.example.com/ns/sync/tasks/not-a-number"),
   });
   assert.equal(badToken.status, 403, badToken.text);
   assert.ok(badToken.text.includes("valid-sync-token"));
@@ -2665,7 +2665,7 @@ test("CalDAV 双向同步第一阶段：发现、任务 VTODO、时间块 VEVENT
   assert.ok(rruleEvent.text.includes("CALDAV_UNSUPPORTED"));
 
   const eventsSync2 = await dav("REPORT", eventsPath, {
-    body: syncBody(`http://etoe.pidexe.eu.org/ns/sync/events/${evRev1}`),
+    body: syncBody(`http://etoe.example.com/ns/sync/events/${evRev1}`),
   });
   assert.equal(eventsSync2.status, 207, eventsSync2.text);
   assert.ok(eventsSync2.text.includes("CalDAV 联调日程-改"));
@@ -2684,7 +2684,7 @@ test("CalDAV 双向同步第一阶段：发现、任务 VTODO、时间块 VEVENT
   assert.ok(!blocksAfterDelete.data.blocks.some((b: any) => b.title === "CalDAV 联调日程-改"));
   assert.ok(blocksAfterDelete.data.blocks.some((b: any) => b.title === "跨午夜日程"));
   const eventsSync3 = await dav("REPORT", eventsPath, {
-    body: syncBody(`http://etoe.pidexe.eu.org/ns/sync/events/${evRev2}`),
+    body: syncBody(`http://etoe.example.com/ns/sync/events/${evRev2}`),
   });
   assert.equal(eventsSync3.status, 207, eventsSync3.text);
   assert.ok(eventsSync3.text.includes("/caldav/calendars/admin/events/dav-event-1.ics"));
