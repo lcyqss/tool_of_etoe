@@ -9,6 +9,7 @@
     <AssemblyName>eToe</AssemblyName>
     <RootNamespace>EtEToe</RootNamespace>
     <Version>2.3.0</Version>
+    <PackageLicenseExpression>GPL-3.0-only</PackageLicenseExpression>
     <!-- exe 与任务栏用的图标，和 Android / 网页同一套 -->
     <ApplicationIcon>app.ico</ApplicationIcon>
   </PropertyGroup>

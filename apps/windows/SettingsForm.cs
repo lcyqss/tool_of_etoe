@@ -243,6 +243,7 @@ public sealed class SettingsForm : Form
         // ---------- 关于 ----------
         Section(helpTable, "关于");
         Hint(helpTable, "eToe Windows 客户端 · 提醒在本地触发，断网也能响");
+        Hint(helpTable, "开源许可：GPL-3.0-only（GNU GPL v3），完整文本见项目根目录 LICENSE");
         Row(helpTable, "", new Label
         {
             Text = $"版本 {typeof(SettingsForm).Assembly.GetName().Version?.ToString(3) ?? "0.1.0"}",

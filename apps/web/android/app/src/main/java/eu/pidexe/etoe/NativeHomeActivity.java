@@ -12026,7 +12026,8 @@ public class NativeHomeActivity extends AppCompatActivity {
             "  许可：Apache License 2.0\n\n" +
             "· Web 管理端（仅网页版使用，Android App 不内置 WebView）：Node.js、Fastify、React、Vite 等，分别遵循其 MIT / Apache-2.0 等许可。\n\n" +
             "· 系统组件：Android SDK / Google Play services 等由设备系统提供，遵循各自许可。\n\n" +
-            "开源许可全文可在各项目官方仓库或其许可证文件中查看。eToe 自身代码与文案版权归项目作者及部署者所有。";
+            "开源许可全文可在各项目官方仓库或其许可证文件中查看。\n\n" +
+            "eToe 自身代码以 GNU General Public License v3.0（GPL-3.0-only）开源发布：你可以按 GPLv3 条款使用、修改与分发，但需保留版权与许可声明，并在分发时向接收者提供对应源代码。完整许可文本见项目仓库根目录 LICENSE。";
         showDocumentSheet("开源许可", text);
     }
 

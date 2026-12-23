@@ -3375,7 +3375,7 @@ function SettingsView() {
       )}
 
       <p className="foot-note">
-        已连接 <code>/api/v1</code>，数据存在服务器的 SQLite 里。计划版本 {state.planVersion}。
+        已连接 <code>/api/v1</code>，数据存在服务器的 SQLite 里。计划版本 {state.planVersion} · eToe 以 GPL-3.0-only 许可开源（见项目根目录 LICENSE）。
       </p>
 
       {clearScope && <ClearDialog scope={clearScope} onClose={() => setClearScope(null)} />}

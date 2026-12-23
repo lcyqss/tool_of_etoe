@@ -25,7 +25,11 @@ dotnet publish -c Release -r win-x64 --self-contained true /p:PublishSingleFile=
 .\publish.ps1 -Mode standalone
 ```
 
-需要 **.NET 8 SDK**（含 Desktop Runtime）。当前版本 `2.0.0`。
+需要 **.NET 8 SDK**（含 Desktop Runtime）。当前版本 `2.3.0`，支持 `--self-test` 自检（37 条断言）：
+
+```powershell
+dotnet run --project eToe.csproj -c Release --no-build -- --self-test
+```
 
 发布产物上传到生产服务器（宿主机 Caddy `/download/*` 映射 `/opt/etoe/apk/`）：
 
@@ -91,3 +95,4 @@ eToe.exe --main-smoke .smoke-win
 - 外部日历订阅、CalDAV 写入、保存视图/模板的高级编辑与管理后台仍在网页版；Windows 已覆盖外部日历订阅管理、只读事件、视图新建/编辑/查看、模板使用/覆盖/改名/删除与项目标签管理。
 - 任务编辑日期/时间选择沿用原生 DateTimePicker 外观（其余控件已统一为自绘圆角风格）
 - 邮件提醒 / 复盘邮件、异地备份待配置 SMTP 与目标存储
+- 本项目以 GNU GPL v3（`GPL-3.0-only`）开源，完整许可证见仓库根目录 `LICENSE`
